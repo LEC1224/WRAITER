@@ -8,9 +8,9 @@ export async function readCases(file) {
   return lines.map((line, index) => {
     const row = JSON.parse(line);
     const invalid = typeof row.text !== 'string' || !row.text.trim() || seen.has(row.text) ||
-      !Array.isArray(row.edits) || row.edits.some(({ start, end, replacement }) =>
+      !Array.isArray(row.edits) || row.edits.some(({ start, end, replacement, alternatives }) =>
         !Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end < start ||
-        end > row.text.length || typeof replacement !== 'string' || row.text.slice(start, end) === replacement);
+        end > row.text.length || (alternatives !== undefined && (!Array.isArray(alternatives) || alternatives.some(v => typeof v !== 'string'))) || typeof replacement !== 'string' || row.text.slice(start, end) === replacement);
     if (invalid) throw new Error('Invalid or duplicate example at line ' + (index + 1) + ' of ' + file);
     seen.add(row.text);
     return row;

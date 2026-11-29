@@ -62,9 +62,17 @@ and score the rendered underlines. The harness opens a synthetic document
 under a new local profile, disables optional AI, blocks network requests and
 verifies that each underline matches the original text. Scoring ignores
 spelling (including five typo-only controls in `eval-terra.jsonl`) and charges
-one point per missed issue and two per unsupported
-grammar underline. A highlight can match a gold issue without applying the
-exact same correction; inspect the recorded replacements as well.
+one point per missed issue and two points per unsupported grammar underline.
+Detection and first-choice correction are reported
+separately. A first fix must produce an annotated acceptable sentence, including
+any alternatives specified for that edit. Each underline can claim one issue.
+Clean-passage words and false underlines are also counted to report noise per
+1,000 clean words. A suite without clean words has no rate.
+
+`eval-fiction-constructions.jsonl` is a frozen, synthetic fiction evaluation
+set for clause boundaries, tense, agreement, repetition, dialogue and fragments.
+Use it and the existing 120-passage holdout to compare packaged executables.
+Keep both out of calibration and training.
 
 ```powershell
 node tools/grammar-model/benchmark-app.cjs PATH-TO-OLD-EXE tools/grammar-model/eval-terra.jsonl test-output/before.json

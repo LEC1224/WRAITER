@@ -1,0 +1,28 @@
+{"text":"We have have crossed rougher water.","category":"repetition","edits":[{"start":3,"end":12,"replacement":"have"}]}
+{"text":"The maps we have have outlasted three captains.","category":"repetition","edits":[]}
+{"text":"The oars that they have have never splintered.","category":"repetition","edits":[]}
+{"text":"She had had the compass since childhood.","category":"repetition","edits":[]}
+{"text":"The the bell rang once from the tower.","category":"repetition","edits":[{"start":0,"end":7,"replacement":"The"}]}
+{"text":"She knew that that was the last boat.","category":"repetition","edits":[]}
+{"text":"The couriers have rode all night.","category":"verb-form","edits":[{"start":18,"end":22,"replacement":"ridden"}]}
+{"text":"The shutters had already fallen by the time he woke.","category":"verb-form","edits":[]}
+{"text":"The rim of the wheels are bent.","category":"agreement","edits":[{"start":22,"end":25,"replacement":"is"}]}
+{"text":"The labels on the bottle have faded in the sun.","category":"agreement","edits":[]}
+{"text":"The handles of the case has rusted.","category":"agreement","edits":[{"start":24,"end":27,"replacement":"have"}]}
+{"text":"The face in the photographs was familiar.","category":"agreement","edits":[]}
+{"text":"They was halfway across the bridge when the rope snapped.","category":"agreement","edits":[{"start":5,"end":8,"replacement":"were"}]}
+{"text":"I is ready to hear the verdict.","category":"agreement","edits":[{"start":2,"end":4,"replacement":"am"}]}
+{"text":"By then, unease have settled over the cabin.","category":"tense","edits":[{"start":16,"end":21,"replacement":"had ","alternatives":["has ",""]}]}
+{"text":"By the time she reached the orchard, the frost had lifted.","category":"tense","edits":[]}
+{"text":"“We was waiting,” the ferryman muttered.","category":"dialogue","edits":[]}
+{"text":"“Again? After all that?” She shook her head.","category":"dialogue","edits":[]}
+{"text":"“Never, never,” he whispered, pulling the hatch shut.","category":"dialogue","edits":[]}
+{"text":"A tap. Then silence. Then another, closer this time.","category":"fragment","edits":[]}
+{"text":"He could of carried the parcel himself.","category":"confusion","edits":[{"start":3,"end":11,"replacement":"could have"}]}
+{"text":"He could of course carry the parcel himself.","category":"confusion","edits":[]}
+{"text":"Did the keeper took the key?","category":"verb-form","edits":[{"start":15,"end":19,"replacement":"take"}]}
+{"text":"A pocketful of nails lay beside her, wrapped in a page torn from the ledger.","category":"clean","edits":[]}
+{"text":"The only friends I have live beyond the pass. I visit them when the weather allows.","category":"clean","edits":[]}
+{"text":"Salt whitened the leather on both boots. Nothing stirred beyond the line of reeds.","category":"clean","edits":[]}
+{"text":"At noon the sky cleared. Against the blue, the old lighthouse looked almost new.","category":"clean","edits":[]}
+{"text":"He let the mare choose her footing. Under the snow, the track was scarcely wider than a plank.","category":"clean","edits":[]}
