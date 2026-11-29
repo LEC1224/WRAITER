@@ -124,6 +124,8 @@ async function run() {
     let manager = await personalDictionary(app, page, false);
     await manager.dialog.getByRole('tab', { name: 'Grammar exceptions', exact: true }).click();
     await manager.button(/^Edit exception for /i).click();
+    await manager.dialog.getByLabel('Match', { exact: true }).selectOption('phrase');
+    await manager.dialog.getByLabel('Exact phrase', { exact: true }).fill('I is tired');
     await manager.dialog.getByLabel('Suggested replacement', { exact: true }).fill('am');
     await manager.button('Save entry', { exact: true }).click();
     await manager.dialog.getByRole('tab', { name: 'Words', exact: true }).click();
@@ -166,10 +168,12 @@ async function run() {
     await manager.dialog.getByRole('combobox', { name: /^Language/ }).selectOption('en');
     await manager.dialog.getByLabel('Flagged text', { exact: true }).fill('is');
     await manager.dialog.getByLabel('Suggested replacement', { exact: true }).fill('are');
+    assert.ok(await manager.button('Save entry', { exact: true }).isDisabled());
+    await manager.dialog.getByLabel('Exact phrase', { exact: true }).fill('We is here');
     await manager.button('Save entry', { exact: true }).click();
     await manager.button(/^Edit exception for /i).waitFor();
     await manager.close();
-    await expectMarks(page, 'Second manuscript', 0);
+    await expectMarks(page, 'Second manuscript', 1);
     manager = await personalDictionary(app, page, false);
     await manager.dialog.getByRole('tab', { name: 'Grammar exceptions', exact: true }).click();
     await manager.button(/^Delete exception for /i).click();

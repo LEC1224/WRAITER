@@ -57,8 +57,9 @@ export default function LocalGrammarDialog({ Modal, editor, language, onClose })
         {alternatives.map((replacement, index) => <button key={`${index}:${replacement}`} type="button" className="secondary-button" onClick={() => apply(hint, replacement)} title="Apply this local correction to the marked text. You can undo it.">{index ? `Apply alternative: ${replacement || 'Remove'}` : 'Apply suggestion'}</button>)}
         {hint.category === 'spelling' && /^\p{L}+(?:[’'-]\p{L}+)*$/u.test(hint.original) && hint.original.length <= 100 && <button type="button" className="secondary-button" onClick={() => addWord(hint)}>Add to personal dictionary</button>}
         <button type="button" className="secondary-button" onClick={() => ignore(hint, false)}>Ignore this suggestion</button>
-        <button type="button" className="secondary-button" onClick={() => ignore(hint, true)}>Ignore matching suggestions in this chapter</button>
-        {hint.category === 'grammar' && <button type="button" className="secondary-button" onClick={() => saveException(hint)}>Add grammar exception to personal dictionary</button>}
+        {(hint.scope || hint.category === 'spelling') && <button type="button" className="secondary-button" onClick={() => ignore(hint, true)}>Ignore matching suggestions in this chapter</button>}
+        {hint.scope && <button type="button" className="secondary-button" onClick={() => saveException(hint)}>
+          {hint.scope.kind === 'pattern' ? 'Remember this pattern' : 'Remember this exact phrase'} in personal dictionary</button>}
       </div>;
     })}
     {hints.length > 100 && <p className="small-muted">Showing the first 100 suggestions in this chapter.</p>}

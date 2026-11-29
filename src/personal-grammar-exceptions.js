@@ -1,3 +1,5 @@
+import { grammarDismissal } from './grammar-dismissal.js';
+
 // The desktop bridge lives for the window's lifetime. A browser login creates
 // a new adapter, so each account gets its own cache and subscriptions.
 const profiles = new WeakMap();
@@ -18,8 +20,12 @@ function publish(state, entries) {
   if (!Array.isArray(entries)) throw new Error('Could not read the personal grammar exceptions.');
   const keys = new Map();
   for (const entry of entries) {
-    if (!keys.has(entry.language)) keys.set(entry.language, new Set());
-    keys.get(entry.language).add(entry.key);
+    if (!entry.scope) continue;
+    if (!keys.has(entry.language)) keys.set(entry.language, new Map());
+    const edits = keys.get(entry.language);
+    const { key } = grammarDismissal({ ...entry, category: 'grammar', from: 0, to: entry.original.length });
+    if (!edits.has(key)) edits.set(key, []);
+    edits.get(key).push(entry.scope);
   }
   state.entries = entries;
   state.keys = keys;
@@ -56,8 +62,8 @@ function update(state, action) {
 
 export function addGrammarException(language, hint) {
   if (hint.category !== 'grammar') return Promise.reject(new Error('Choose a local grammar suggestion.'));
-  const { original, replacement, rule, reason } = hint;
-  return update(profile(), api => api.addPersonalGrammarException({ language, original, replacement, rule, reason }));
+  const { original, replacement, rule, reason, scope } = hint;
+  return update(profile(), api => api.addPersonalGrammarException({ language, original, replacement, rule, reason, scope }));
 }
 
 export function removeGrammarException({ language, key }) {

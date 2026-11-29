@@ -19,6 +19,7 @@ import org.languagetool.Languages;
 import org.languagetool.rules.ITSIssueType;
 import org.languagetool.rules.Rule;
 import org.languagetool.rules.RuleMatch;
+import org.languagetool.rules.patterns.AbstractPatternRule;
 
 /** A bounded, stdio-only wrapper around the locally bundled LanguageTool rules. */
 public final class WraiterGrammar {
@@ -217,6 +218,16 @@ public final class WraiterGrammar {
       item.put("replacement", alternatives.get(0).asText()); item.set("alternatives", alternatives);
       item.put("reason", match.getMessage().replaceAll("<[^>]*>", "").replace('\n', ' ').replace('\r', ' '));
       item.put("category", "grammar"); item.put("rule", "lt:" + match.getRule().getId());
+      if (match.getRule() instanceof AbstractPatternRule pattern) {
+        // A rule group can contain many distinct constructions. Its full ID
+        // identifies the matched subrule in this pinned LanguageTool release.
+        item.put("pattern", "lt6.8/" + pattern.getFullId());
+        int first = match.getPatternFromPos(), last = match.getPatternToPos();
+        if (first >= 0 && first <= from && last >= to && last <= text.length()) {
+          ObjectNode evidence = item.putObject("evidence");
+          evidence.put("from", first); evidence.put("to", last);
+        }
+      }
     }
     return results;
   }

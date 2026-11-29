@@ -67,7 +67,7 @@ self.onmessage = event => {
         // A pasted identifier thousands of characters long is not a useful
         // dictionary lookup. Mask it without changing offsets or joining text.
         const safe = text.replace(/[\p{L}\p{N}_]{128,}/gu, word => '\ufffc'.repeat(word.length));
-        const local = grammarHints(safe, request.language).map(hint => ({ ...hint, category: 'grammar', rule: 'wraiter' }));
+        const local = grammarHints(safe, request.language);
         results.push([...local, ...await analyzeHarper(linter, safe, dictionary, request.words), ...learnedGrammarHints(safe, request.language)]);
       }
       self.postMessage(job.cancelled ? { id: request.id, cancelled: true } : { id: request.id, results });

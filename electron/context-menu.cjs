@@ -14,7 +14,8 @@ function editorMenuContext(value) {
   const local = value.localHint;
   if (!context.blocked && ['spelling', 'grammar'].includes(local?.category) && Array.isArray(local.previews) && local.previews.length <= 5 &&
       local.previews.every(preview => typeof preview?.preview === 'string' && preview.preview.length <= 104 && typeof preview.reviewOnly === 'boolean' && !/[\p{Cc}\p{Bidi_Control}\u2028\u2029]/u.test(preview.preview))) {
-    context.localHint = { category: local.category, previews: local.previews, canAdd: local.canAdd === true };
+    context.localHint = { category: local.category, previews: local.previews, canAdd: local.canAdd === true,
+      ...(['pattern', 'phrase'].includes(local.scopeKind) && { scopeKind: local.scopeKind }) };
   }
   return context;
 }
@@ -58,8 +59,10 @@ function contextMenuTemplate(params, context, handlers, shortcuts = {}) {
         reviewOnly ? 'review-local-hint' : `apply-local-hint-${index}`));
     });
     if (category === 'spelling' && canAdd) items.push(action('Add to personal dictionary', 'add-local-word'));
-    items.push(action('Ignore this suggestion', 'ignore-local-hint'), action('Ignore matching suggestions in this chapter', 'ignore-local-matching'));
-    if (category === 'grammar') items.push(action('Add grammar exception to personal dictionary', 'add-grammar-exception'));
+    items.push(action('Ignore this suggestion', 'ignore-local-hint'));
+    if (category === 'spelling' || editor.localHint.scopeKind) items.push(action('Ignore matching suggestions in this chapter', 'ignore-local-matching'));
+    if (category === 'grammar' && editor.localHint.scopeKind) items.push(action(
+      editor.localHint.scopeKind === 'pattern' ? 'Remember this pattern in personal dictionary' : 'Remember this exact phrase in personal dictionary', 'add-grammar-exception'));
     items.push(action('Review local spelling and grammar…', 'review-local-hint'), separator);
   }
   if (params.isEditable && editor?.grammarHint) {

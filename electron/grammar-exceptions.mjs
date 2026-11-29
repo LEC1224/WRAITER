@@ -1,4 +1,5 @@
 import { grammarDismissal } from '../src/grammar-dismissal.js';
+import { enoughWording, flaggedOccurrences, scopeKey } from '../src/grammar-pattern.js';
 
 const maximumEntries = 1000;
 export const maximumExceptionBytes = 1024 * 1024;
@@ -14,15 +15,28 @@ function textField(value, limit) {
   return typeof value === 'string' && value.length <= limit && !/[\u0000-\u0008\u000a-\u001f\u007f]/u.test(value);
 }
 
-function entryFor(value) {
+function entryFor(value, reading = false) {
   const { language, original, replacement, rule, reason } = value || {};
   if (!textField(original, 3500) || !original.length || !(replacement === null || textField(replacement, 3500)) ||
       !textField(rule, 256) || !rule || !textField(reason, 2000) || (replacement === null && !reason) ||
       (value.category && value.category !== 'grammar')) {
     throw new Error('Choose a local grammar suggestion to save as an exception.');
   }
-  const { key } = grammarDismissal({ from: 0, to: original.length, category: 'grammar', original, replacement, rule, reason });
-  return { language: languageOf(language), original, replacement, rule, reason, key };
+  const edit = grammarDismissal({ from: 0, to: original.length, category: 'grammar', original, replacement, rule, reason });
+  const entry = { language: languageOf(language), original, replacement, rule, reason };
+  const scope = value.scope;
+  // Previous releases never stored the context. Retain the entry for review
+  // without letting it silence unrelated findings or rewriting it on read.
+  if (reading && scope === undefined) return { ...entry, key: edit.key };
+  if (!scope || !['pattern', 'phrase'].includes(scope.kind) || !textField(scope.example, 4000) ||
+      !Number.isInteger(scope.offset) || !flaggedOccurrences(scope.example, edit.original).includes(scope.offset) ||
+      (scope.kind === 'phrase' && !enoughWording(scope.example)) ||
+      (scope.kind === 'pattern' && (!textField(scope.id, 256) || !scope.id))) {
+    throw new Error('Choose a grammar pattern or enter an exact phrase containing the flagged text and its context.');
+  }
+  entry.scope = { kind: scope.kind, example: scope.example, offset: scope.offset };
+  if (scope.kind === 'pattern') entry.scope.id = scope.id;
+  return { ...entry, key: scopeKey(edit.key, entry.scope) };
 }
 
 function findEntry(entries, identity) {
@@ -40,7 +54,7 @@ export function grammarExceptionStore({ read, write, lock }) {
     if (json === null) return [];
     const values = JSON.parse(json);
     if (!Array.isArray(values) || values.length > maximumEntries) throw new Error('The grammar dictionary could not be read.');
-    return values.map(entryFor);
+    return values.map(value => entryFor(value, true));
   }
   function update(change) {
     const run = async () => {

@@ -3,11 +3,13 @@ import assert from 'node:assert/strict';
 import { grammarExceptionStore } from '../electron/grammar-exceptions.mjs';
 import { nativeSpellingDictionary } from '../electron/personal-spelling.mjs';
 import { grammarDismissal } from '../src/grammar-dismissal.js';
+import { scopeKey } from '../src/grammar-pattern.js';
 import { sealGrammarDictionary, openGrammarDictionary } from '../src/cloud-vault.js';
 import { createBrowserAdapter } from '../src/web/adapter.js';
 
 const suggestion = (original, replacement, language = 'en-US') => ({
-  language, original, replacement, rule: 'wraiter', reason: 'Check this wording.'
+  language, original, replacement, rule: 'wraiter', reason: 'Check this wording.',
+  scope: { kind: 'phrase', example: 'They ' + original.trim() + ' arrived', offset: 5 }
 });
 
 test('saved exceptions preserve the proposed edit, scope and language after a restart', async () => {
@@ -15,7 +17,7 @@ test('saved exceptions preserve the proposed edit, scope and language after a re
   const open = () => grammarExceptionStore({ read: () => disk, write: json => { disk = json; } });
   const store = open(), hint = suggestion('had ', '');
   const [entry] = await store.add(hint);
-  assert.equal(entry.key, grammarDismissal({ ...hint, from: 0, to: 4, category: 'grammar' }).key);
+  assert.equal(entry.key, scopeKey(grammarDismissal({ ...hint, from: 0, to: 4, category: 'grammar' }).key, hint.scope));
   await Promise.all([
     store.add({ ...hint, original: 'had', rule: 'other', language: 'en-GB' }),
     store.add(suggestion('had', 'has')), store.add(suggestion('had', '', 'sv-SE'))
@@ -26,6 +28,19 @@ test('saved exceptions preserve the proposed edit, scope and language after a re
   await assert.rejects(store.edit(entry, suggestion('another', 'word')), /already changed/);
   await store.remove((await store.list())[0]);
   assert.deepEqual((await open().list()).map(e => e.language), ['sv']);
+});
+
+test('contextless legacy deletions remain editable without becoming active or being overwritten on read', async () => {
+  const { scope, ...legacy } = suggestion('have ', '');
+  let disk = JSON.stringify([legacy]);
+  const store = grammarExceptionStore({ read: () => disk, write: json => { disk = json; } });
+  const [old] = await store.list();
+  assert.equal(old.scope, undefined);
+  assert.deepEqual(JSON.parse(disk), [legacy]);
+  await assert.rejects(store.add(legacy), /exact phrase/);
+  await assert.rejects(store.edit(old, { ...legacy, scope: { kind: 'phrase', example: 'have', offset: 0 } }), /exact phrase/);
+  await store.edit(old, { ...legacy, scope: { ...scope, example: 'we have arrived', offset: 3 } });
+  assert.equal((await store.list())[0].scope.example, 'we have arrived');
 });
 
 test('invalid changes and failed or malformed storage preserve existing data', async () => {

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { languageName } from './languages.js';
+import { enoughWording, flaggedOccurrences } from './grammar-pattern.js';
 import { personalDictionary, subscribeDictionary, addPersonalWord, updatePersonalWord, removePersonalWord } from './offline-grammar-client.js';
 import { loadGrammarExceptions, subscribeGrammarExceptions, addGrammarException, updateGrammarException, removeGrammarException } from './personal-grammar-exceptions.js';
 import './personal-dictionary.css';
@@ -9,10 +10,14 @@ function visibleText(text) {
 }
 
 function describeException(entry) {
-  const original = visibleText(entry.original);
-  if (entry.replacement === null) return original + ' — ' + entry.reason;
-  if (entry.replacement === '') return 'Delete “' + original + '”';
-  return original + ' → ' + visibleText(entry.replacement);
+  if (entry.scope) return (entry.scope.kind === 'pattern' ? 'Keep patterns like “' : 'Keep the exact phrase “') + entry.scope.example + '”';
+  return 'Review “' + visibleText(entry.original).trim() + '”';
+}
+
+function editDescription(entry) {
+  const original = visibleText(entry.original).trim();
+  if (entry.replacement === null) return entry.reason;
+  return entry.replacement ? original + ' → ' + visibleText(entry.replacement) : 'Suggested deletion of “' + original + '”';
 }
 
 function kindOf(entry) {
@@ -28,7 +33,15 @@ function EntryForm({ words, entry, defaultLanguage, pending, onSave, onCancel })
   const [replacement, setReplacement] = useState(entry?.replacement || '');
   const [rule, setRule] = useState(entry?.rule || '');
   const [reason, setReason] = useState(entry?.reason || '');
-  const valid = words ? !!original.trim() : !!original && (kind === 'delete' ||
+  const [matchKind, setMatchKind] = useState(entry?.scope?.kind || 'phrase');
+  const [example, setExample] = useState(entry?.scope?.example || '');
+  const [which, setWhich] = useState(entry?.scope?.offset ?? 0);
+  const target = kind === 'delete' ? original.trim() : original;
+  const phrase = example || original;
+  const offsets = words ? [] : flaggedOccurrences(phrase, target);
+  const offset = offsets.includes(which) ? which : offsets[0];
+  const pattern = matchKind === 'pattern' && entry?.scope?.kind === 'pattern' && original === entry.original;
+  const valid = words ? !!original.trim() : !!target && (pattern || (offset !== undefined && enoughWording(phrase))) && (kind === 'delete' ||
     (kind === 'replace' ? !!replacement && replacement !== original : !!rule.trim() && !!reason.trim()));
   function submit(event) {
     event.preventDefault();
@@ -36,7 +49,8 @@ function EntryForm({ words, entry, defaultLanguage, pending, onSave, onCancel })
     const value = kind === 'replace' ? replacement : kind === 'delete' ? '' : null;
     return onSave({
       category: 'grammar', original, language, replacement: value,
-      rule: rule || 'personal', reason: reason || 'Personal grammar exception.'
+      rule: rule || 'personal', reason: reason || 'Personal grammar exception.',
+      scope: pattern ? entry.scope : { kind: 'phrase', example: phrase, offset }
     });
   }
   return <form className="dictionary-form" onSubmit={submit}>
@@ -45,6 +59,20 @@ function EntryForm({ words, entry, defaultLanguage, pending, onSave, onCancel })
         value={original} onChange={e => setOriginal(e.target.value)} />
     </label>
     {!words && <>
+      {entry && !entry.scope && <p className="small-muted">This older exception is inactive. Enter the phrase you wanted to keep to use it again.</p>}
+      {entry?.scope?.kind === 'pattern' && original === entry.original && <label>Match
+        <select aria-label="Match" className="field-input" value={matchKind} onChange={e => setMatchKind(e.target.value)}>
+          <option value="pattern">Same grammatical pattern and correction</option><option value="phrase">Exact phrase</option>
+        </select>
+      </label>}
+      {pattern ? <p>{entry.reason} <q>{entry.scope.example}</q></p> : <>
+        <label>Exact phrase<input className="field-input" maxLength={4000} value={example}
+          placeholder={original} onChange={e => setExample(e.target.value)} /></label>
+        <p className="small-muted">Include the flagged text and its surrounding words. Capitalization and punctuation must match.</p>
+        {offsets.length > 1 && <label>Flagged occurrence<select aria-label="Flagged occurrence" className="field-input" value={offset}
+          onChange={e => setWhich(Number(e.target.value))}>{offsets.map((at, i) =>
+            <option key={at} value={at}>{i + 1} of {offsets.length}</option>)}</select></label>}
+      </>}
       <div className="dictionary-fields">
         <label>Language<select aria-label="Language" className="field-input" value={language} onChange={e => setLanguage(e.target.value)}>
           <option value="en">English</option><option value="sv">Swedish</option>
@@ -114,7 +142,7 @@ export default function PersonalDictionary({ Modal, onClose, language = 'en' }) 
     });
   }
   const filter = query.trim().toLowerCase();
-  const filtered = entries?.filter(entry => !filter || (words ? entry : describeException(entry) + ' ' + languageName(entry.language)).toLowerCase().includes(filter));
+  const filtered = entries?.filter(entry => !filter || (words ? entry : [describeException(entry), editDescription(entry), languageName(entry.language)].join(' ')).toLowerCase().includes(filter));
   return <Modal title="Personal dictionary" onClose={onClose} wide>
     <div className="settings-tabs" role="tablist" aria-label="Dictionary entries">
       {['Words', 'Grammar exceptions'].map(name => <button key={name} type="button" role="tab"
@@ -139,7 +167,8 @@ export default function PersonalDictionary({ Modal, onClose, language = 'en' }) 
           const label = words ? entry : describeException(entry);
           const target = words ? 'word ' + entry : 'exception for ' + label + ' (' + languageName(entry.language) + ')';
           return <li key={words ? entry : entry.language + entry.key}>
-            <span>{label}{!words && <small>{languageName(entry.language)}</small>}</span>
+            <span>{label}{!words && <small>{languageName(entry.language)} · {editDescription(entry)}
+              {!entry.scope && ' · Needs review (inactive)'}</small>}</span>
             <button type="button" className="secondary-button" disabled={pending} aria-label={'Edit ' + target}
               onClick={() => { setForm({ entry }); setError(''); }}>Edit</button>
             <button type="button" className="danger-button subtle" disabled={pending} aria-label={'Delete ' + target}

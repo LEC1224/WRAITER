@@ -32,7 +32,9 @@ test('cached manuscript hints update when an exception changes language, correct
   assert.deepEqual(corrections('en-GB'), ['am']);
   const [swedish] = await updateGrammarException(entry, { ...entry, language: 'sv' });
   assert.deepEqual(corrections(), ['are', 'are', 'am']);
-  const entries = await updateGrammarException(swedish, { ...entry, replacement: 'am' });
+  const [changed] = await updateGrammarException(swedish, { ...entry, replacement: 'am' });
+  assert.deepEqual(corrections(), ['are', 'are', 'am'], 'Changing a replacement must not exempt a different construction');
+  const entries = await updateGrammarException(changed, { ...changed, scope: { kind: 'phrase', example: 'I is tired', offset: 2 } });
   assert.deepEqual(corrections(), ['are', 'are']);
   globalThis.window.wraiter = grammarBridge();
   assert.deepEqual(await loadGrammarExceptions(), []);
@@ -50,7 +52,8 @@ test('a delayed initial exception read cannot restore hints suppressed by a late
   useBridge(t, bridge);
   const initial = loadGrammarExceptions();
   await Promise.resolve();
-  const entries = await addGrammarException('en', { category: 'grammar', original: 'is', replacement: 'are', rule: 'test', reason: '' });
+  const entries = await addGrammarException('en', { category: 'grammar', original: 'is', replacement: 'are', rule: 'test', reason: '',
+    scope: { kind: 'phrase', example: 'They is ready', offset: 5 } });
   resolveList([]);
   assert.deepEqual(await initial, entries);
   await assert.rejects(addGrammarException('en', { category: 'spelling' }));

@@ -5,6 +5,7 @@ import { Plugin, PluginKey } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { updateHintDecorations } from './grammar-decorations.js';
 import { grammarDismissal, mapGrammarDismissal } from './grammar-dismissal.js';
+import { editAt, grammarScope, matchesGrammarException, scopeKey } from './grammar-pattern.js';
 import { grammarExceptionKeys, loadGrammarExceptions, subscribeGrammarExceptions } from './personal-grammar-exceptions.js';
 import { checkAdvancedOffline, checkOffline, currentDictionaryVersion, subscribeDictionary } from './offline-grammar-client.js';
 
@@ -103,15 +104,25 @@ export function documentGrammar(doc, language = 'en-US', { spelling = false, gra
     const entry = data.advanced.get(entryKey);
     let merged = data.merged.get(cacheKey);
     if (!merged || merged.revision !== (entry?.revision ?? -1) || merged.exceptions !== exceptions) {
-      const local = grammar ? data.local.get(language).map(hint => ({ ...hint, category: 'grammar', rule: 'wraiter' })) : [];
-      const advanced = entry ? entry.chunks.flatMap(chunk => [...chunk.hints, ...chunk.deepHints].map(hint => ({ ...hint, from: hint.from + chunk.from, to: hint.to + chunk.from }))) : [];
-      const candidates = [...local.map(hint => ({ ...hint, priority: 0 })), ...advanced.filter(hint => hint.category === 'spelling' ? spelling : grammar).map(hint => ({ ...hint, priority: hint.rule === 'wraiter' ? 0 : hint.category === 'spelling' ? 4 : hint.rule?.startsWith('neural:') ? 3 : hint.rule?.startsWith('learned:') ? 2 : 1 }))];
+      const local = grammar ? data.local.get(language) : [];
+      const advanced = entry ? entry.chunks.flatMap(chunk => [...chunk.hints, ...chunk.deepHints].map(hint => ({
+        ...hint, from: hint.from + chunk.from, to: hint.to + chunk.from,
+        ...(hint.evidence && { evidence: { from: hint.evidence.from + chunk.from, to: hint.evidence.to + chunk.from } })
+      }))) : [];
+      const candidates = [...local.map(hint => ({ ...hint, priority: 0 })), ...advanced.filter(hint => hint.category === 'spelling' ? spelling : grammar).map(hint => ({ ...hint, priority: hint.rule?.startsWith('wraiter:') ? 0 : hint.category === 'spelling' ? 4 : hint.rule?.startsWith('neural:') ? 3 : hint.rule?.startsWith('learned:') ? 2 : 1 }))];
       // Established grammar checks win on overlap; spelling comes last.
       const chosen = [], occupied = candidates.length > 32 ? new Uint8Array(data.text.length) : null;
+      const edits = new Set();
       for (const hint of candidates.sort((a, b) => a.priority - b.priority || a.from - b.from || a.to - b.to)) {
         if (!data.keepHint(hint)) continue;
         if (hint.from < 0 || hint.to > data.text.length || hint.to <= hint.from || data.text.slice(hint.from, hint.to) !== hint.original) continue;
-        if (hint.category === 'grammar' && exceptions?.has(grammarDismissal(hint).key)) continue;
+        if (hint.category === 'grammar') {
+          const edit = editAt(hint);
+          if (edits.has(edit)) continue;
+          edits.add(edit);
+          if (matchesGrammarException(exceptions, hint, data.text)) continue;
+          hint.scope = grammarScope(data.text, hint);
+        }
         let overlaps = false;
         if (occupied) { for (let position = hint.from; position < hint.to && !overlaps; position++) overlaps = !!occupied[position]; }
         else overlaps = chosen.some(other => hint.from < other.to && hint.to > other.from);
@@ -202,7 +213,8 @@ export const LocalGrammar = Extension.create({
         const requested = update?.ignore;
         if (requested && state.allHints.some(hint => hint.id === requested.id && hint.original === requested.original)) {
           const dismissal = grammarDismissal(requested);
-          if (requested.all) ignoredAll = new Set(ignoredAll).add(dismissal.key);
+          if (requested.all && (requested.scope || requested.category === 'spelling'))
+            ignoredAll = new Set(ignoredAll).add(requested.scope ? scopeKey(dismissal.key, requested.scope) : dismissal.key);
           else ignoredOnce = [...ignoredOnce, dismissal];
         }
         const collect = tr.docChanged || update?.refresh || changedOptions;
@@ -212,7 +224,8 @@ export const LocalGrammar = Extension.create({
         const allHints = !needsFiltering ? state.allHints : !ignoredAll.size && !ignoredOnce.length ? rawHints :
           rawHints.filter(hint => {
             const { from, to, key } = grammarDismissal(hint);
-            return !ignoredAll.has(key) && !ignoredOnce.some(ignored => ignored.from === from && ignored.to === to && ignored.key === key);
+            const group = hint.scope ? scopeKey(key, hint.scope) : key;
+            return !ignoredAll.has(group) && !ignoredOnce.some(ignored => ignored.from === from && ignored.to === to && ignored.key === key);
           });
         const hints = allHints === state.allHints && !changedOptions ? state.hints : options.spelling && options.enabled ? allHints :
           allHints.filter(hint => hint.category === 'spelling' ? options.spelling : options.enabled);

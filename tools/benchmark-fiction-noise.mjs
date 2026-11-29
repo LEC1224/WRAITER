@@ -29,7 +29,7 @@ try {
     while (offset < paragraphs.length && batch.length < 16 && length + paragraphs[offset].length <= 12000) { const text = paragraphs[offset++]; batch.push(text); length += text.length; }
     const additional = await deep.check({ language, texts: batch });
     for (let index = 0; index < batch.length; index++) {
-      const text = batch[index], basic = grammarHints(text, language).map(hint => ({ ...hint, rule: 'wraiter' }));
+      const text = batch[index], basic = grammarHints(text, language);
       const harper = (await analyzeHarper(linter, text, dictionary)).filter(hint => hint.category === 'grammar');
       for (const hint of [...basic, ...harper, ...additional[index]]) {
         counts[hint.rule] = (counts[hint.rule] || 0) + 1;

@@ -132,6 +132,7 @@
       "electron/**/*",
       "src/tabs.js",
       "src/grammar-dismissal.js",
+      "src/grammar-pattern.js",
       "src/named-styles.js",
       "src/cloud-vault.js",
       "package.json",
