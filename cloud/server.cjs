@@ -7,7 +7,7 @@ const auth = require('./auth.cjs');
 const mail = require('./mail.cjs');
 const { siteOrigins } = require('./site-origins.cjs');
 const { createSuggestions } = require('./suggestions.cjs');
-const VERSION = '0.21.0-rc.4';
+const { version: VERSION } = require('../package.json');
 const HOUR = 3600000;
 const MIME = { '.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json','.wasm':'application/wasm','.svg':'image/svg+xml','.png':'image/png','.jpg':'image/jpeg','.ico':'image/x-icon','.woff2':'font/woff2','.txt':'text/plain; charset=utf-8','.aff':'text/plain','.dic':'text/plain' };
 function createApplication(options = {}) {
