@@ -19,9 +19,17 @@ instead of manufacturing singular spellings such as "movy" or "tomatoe". The
 weights are unchanged. The model card declares Apache-2.0; bundled licenses and
 publisher-provided training attribution are in `licenses/`.
 
-WRAITER retains its existing rules, Harper, and LanguageTool. Established
-grammar marks win over overlapping compact-model marks, then neural marks;
-grammar marks win over spelling. Neural inference runs in a shared Node worker
+WRAITER combines its own rules, Harper, LanguageTool and both models. To
+reproduce English arbitration counts with the bundled engines, run
+`node tools/grammar-model/calibrate.mjs`. This checks every candidate before
+overlap removal on the two Terra development files and the construction
+calibration file. The generated `src/grammar-edit-quality.json` records
+accepted first fixes and total proposals per engine and edit family.
+A four-observation prior smooths small samples. Independent sources agreeing
+on a repair can promote it to a live hint. A single model suggesting a
+meaning-changing deletion or a sparsely supported tense change stays in
+chapter review. The English calibration does not measure Swedish.
+Neural inference runs in a shared Node worker
 on the CPU, with two inference threads, bounded chunks, at most 32 queued
 requests, a 30-second request timeout, and disposal after two idle minutes.
 Stopping skips queued checks, lets the active native operation finish, and
@@ -63,8 +71,9 @@ under a new local profile, disables optional AI, blocks network requests and
 verifies that each underline matches the original text. Scoring ignores
 spelling (including five typo-only controls in `eval-terra.jsonl`) and charges
 one point per missed issue and two points per unsupported grammar underline.
-Detection and first-choice correction are reported
-separately. A first fix must produce an annotated acceptable sentence, including
+The report breaks down detection and first-choice correction by category and
+scores chapter review separately when both captures include it. A first fix
+must produce an annotated acceptable sentence, including
 any alternatives specified for that edit. Each underline can claim one issue.
 Clean-passage words and false underlines are also counted to report noise per
 1,000 clean words. A suite without clean words has no rate.
@@ -73,6 +82,19 @@ Clean-passage words and false underlines are also counted to report noise per
 set for clause boundaries, tense, agreement, repetition, dialogue and fragments.
 Use it and the existing 120-passage holdout to compare packaged executables.
 Keep both out of calibration and training.
+
+The two 0.21.0-rc.4 Windows packages (`main` and `grammar-patterns`) produced
+the following live results. Chapter review had the same totals on these sets.
+
+| Fiction set | Issues detected, before → after | Acceptable first fixes, before → after | False underlines per 1,000 clean words, before → after |
+|---|---:|---:|---:|
+| 28 construction passages, 10 issues | 8 → 9 | 8 → 8 | 21.62 → 10.81 (4 → 2 in 185 words) |
+| 120 mixed passages, 60 issues | 40 → 39 | 36 → 37 | 6.48 → 6.48 (4 in 617 words) |
+
+The mixed set gained correct first suggestions for countability and a verb
+form, and lost one detection of a present perfect with a finished past time.
+A diagnostic that asks the author to choose a tense earns detection credit
+only. These counts come from short synthetic passages.
 
 ```powershell
 node tools/grammar-model/benchmark-app.cjs PATH-TO-OLD-EXE tools/grammar-model/eval-terra.jsonl test-output/before.json

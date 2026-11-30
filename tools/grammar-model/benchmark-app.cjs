@@ -52,7 +52,9 @@ const executablePath = path.resolve(appPath), resultsPath = path.resolve(result)
       const state = element.editor.state;
       const grammar = state.plugins.find(item => item.key.startsWith('localGrammar$')).getState(state);
       const hintsById = new Map(grammar.hints.map(item => [item.id, item]));
-      const paragraphs = Array.from(element.querySelectorAll(':scope > p'), para => {
+      const reviewed = grammar.allHints || grammar.hints;
+      let blockOffset = 0, reviewIndex = 0;
+      const paragraphs = Array.from(element.querySelectorAll(':scope > p'), (para, i) => {
         const byId = new Map();
         for (const span of para.querySelectorAll('.local-grammar-hint, .local-spelling-hint')) {
           const id = span.dataset.localGrammarId, item = hintsById.get(id);
@@ -71,15 +73,25 @@ const executablePath = path.resolve(appPath), resultsPath = path.resolve(result)
             reason: item.reason, replacement: item.replacement, rule: item.rule, title: span.title
           });
         }
-        return { text: para.textContent, underlines: Array.from(byId.values()) };
+        const start = blockOffset + 1;
+        blockOffset += state.doc.child(i).nodeSize;
+        const reviewFindings = [];
+        while (reviewIndex < reviewed.length && reviewed[reviewIndex].from < blockOffset) {
+          const hint = reviewed[reviewIndex++];
+          const from = hint.from - start, to = hint.to - start;
+          if (from < 0 || para.textContent.slice(from, to) !== hint.original) throw new Error('Review finding does not match paragraph');
+          reviewFindings.push({ from, to, span: hint.original, kind: hint.category, rule: hint.rule, replacement: hint.replacement,
+            alternatives: hint.alternatives, requiresChoice: !!hint.requiresChoice });
+        }
+        return { text: para.textContent, underlines: Array.from(byId.values()), reviewFindings };
       });
       return { paragraphs, status: grammar.status, visibleHintCount: paragraphs.reduce((total, para) => total + para.underlines.length, 0), stateHintCount: grammar.hints.length };
     });
     const results = corpus.map(({ id, text }, i) => {
-      const { text: rendered, underlines } = paragraphs[i];
+      const { text: rendered, underlines, reviewFindings } = paragraphs[i];
       assert.equal(rendered, text, `Text drift in passage ${id}`);
       for (const mark of underlines) assert.equal(text.slice(mark.from, mark.to), mark.span, `Span mismatch in passage ${id}`);
-      return { id, text, underlines };
+      return { id, text, underlines, reviewFindings };
     });
     assert.equal(status, 'ready');
     assert.equal(visibleHintCount, stateHintCount, 'A checker hint did not map to a rendered span');
