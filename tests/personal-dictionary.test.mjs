@@ -2,14 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { grammarExceptionStore } from '../electron/grammar-exceptions.mjs';
 import { nativeSpellingDictionary } from '../electron/personal-spelling.mjs';
-import { grammarDismissal } from '../src/grammar-dismissal.js';
-import { scopeKey } from '../src/grammar-pattern.js';
 import { sealGrammarDictionary, openGrammarDictionary } from '../src/cloud-vault.js';
 import { createBrowserAdapter } from '../src/web/adapter.js';
 
 const suggestion = (original, replacement, language = 'en-US') => ({
   language, original, replacement, rule: 'wraiter', reason: 'Check this wording.',
-  scope: { kind: 'phrase', example: 'They ' + original.trim() + ' arrived', offset: 5 }
+  scope: { kind: 'pattern', id: replacement ? 'lt6.8/TEST_REPLACE[1]' : 'lt6.8/TEST_DELETE[1]', example: 'They ' + original.trim() + ' arrived', offset: 5 }
 });
 
 test('saved exceptions preserve the proposed edit, scope and language after a restart', async () => {
@@ -17,7 +15,7 @@ test('saved exceptions preserve the proposed edit, scope and language after a re
   const open = () => grammarExceptionStore({ read: () => disk, write: json => { disk = json; } });
   const store = open(), hint = suggestion('had ', '');
   const [entry] = await store.add(hint);
-  assert.equal(entry.key, scopeKey(grammarDismissal({ ...hint, from: 0, to: 4, category: 'grammar' }).key, hint.scope));
+  assert.equal(entry.key, hint.scope.id);
   await Promise.all([
     store.add({ ...hint, original: 'had', rule: 'other', language: 'en-GB' }),
     store.add(suggestion('had', 'has')), store.add(suggestion('had', '', 'sv-SE'))
@@ -31,16 +29,33 @@ test('saved exceptions preserve the proposed edit, scope and language after a re
 });
 
 test('contextless legacy deletions remain editable without becoming active or being overwritten on read', async () => {
-  const { scope, ...legacy } = suggestion('have ', '');
+  const { scope, ...legacy } = { ...suggestion('have ', ''), rule: 'neural:$DELETE' };
   let disk = JSON.stringify([legacy]);
   const store = grammarExceptionStore({ read: () => disk, write: json => { disk = json; } });
   const [old] = await store.list();
   assert.equal(old.scope, undefined);
   assert.deepEqual(JSON.parse(disk), [legacy]);
-  await assert.rejects(store.add(legacy), /exact phrase/);
-  await assert.rejects(store.edit(old, { ...legacy, scope: { kind: 'phrase', example: 'have', offset: 0 } }), /exact phrase/);
-  await store.edit(old, { ...legacy, scope: { ...scope, example: 'we have arrived', offset: 3 } });
-  assert.equal((await store.list())[0].scope.example, 'we have arrived');
+  await assert.rejects(store.add(legacy), /matching pattern/);
+  await assert.rejects(store.edit(old, { ...legacy, scope: { kind: 'phrase', example: 'have', offset: 0 } }), /matching pattern/);
+  await store.edit(old, { ...legacy, scope: { kind: 'phrase', example: 'we looked have at it', offset: 10 } });
+  assert.equal((await store.list())[0].scope.id, 'context/delete/have/past-verb/preposition');
+});
+
+test('legacy phrases that describe one construction merge and unidentified entries stay inactive', async () => {
+  const legacy = (example, rule = 'personal') => ({ language: 'en', original: 'went', replacement: 'go', rule, reason: 'Verb form',
+    scope: { kind: 'phrase', example, offset: example.indexOf('went') } });
+  const rows = [legacy('you did went'), legacy('I did not went'), legacy('the word went')];
+  let disk = JSON.stringify(rows);
+  const store = grammarExceptionStore({ read: () => disk, write: json => { disk = json; } });
+  const [active, inactive] = await store.list();
+  assert.equal(active.scope.id, 'did-base');
+  assert.equal(inactive.scope.kind, 'phrase');
+  assert.deepEqual(JSON.parse(disk), rows);
+  await store.add(suggestion('has', ''));
+  assert.equal(JSON.parse(disk).length, 3);
+  assert.equal(JSON.parse(disk)[0].scope.kind, 'pattern');
+  await store.remove(inactive);
+  assert.equal((await store.list()).length, 2);
 });
 
 test('invalid changes and failed or malformed storage preserve existing data', async () => {

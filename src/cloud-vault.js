@@ -194,7 +194,7 @@ export async function openMetadata(key, userId, id, metadata) {
   finally { raw?.fill(0); }
 }
 
-// Grammar exceptions can contain exact phrases from a private manuscript.
+// Grammar exceptions can include example text from a manuscript.
 export async function sealGrammarDictionary(key, userId, json) {
   const bytes = encoder.encode(json);
   try { return await encrypt(key, userId, '', 'personal-grammar-dictionary', bytes); }

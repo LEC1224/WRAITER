@@ -1,4 +1,4 @@
-import { generateGrammarCandidates, scoreGrammarCandidate } from './grammar-model.js';
+import { generateGrammarCandidates, learnedConstruction, scoreGrammarCandidate } from './grammar-model.js';
 import model from './grammar-model-weights.js';
 
 const reasons = {
@@ -31,7 +31,8 @@ export function learnedGrammarHints(text, language) {
     if (!reason || threshold == null) continue;
     const confidence = scoreGrammarCandidate(candidate, model);
     if (confidence < threshold) continue;
-    hints.push({ from, to, original, replacement, reason, confidence, alternatives: [replacement], category: 'grammar', rule: 'learned:' + category });
+    hints.push({ from, to, original, replacement, reason, confidence, alternatives: [replacement], category: 'grammar',
+      rule: 'learned:' + category, pattern: learnedConstruction(candidate) });
   }
   return hints;
 }

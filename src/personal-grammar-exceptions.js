@@ -1,5 +1,3 @@
-import { scopedEditKey } from './grammar-pattern.js';
-
 // The desktop bridge lives for the window's lifetime. A browser login creates
 // a new adapter, so each account gets its own cache and subscriptions.
 const profiles = new WeakMap();
@@ -17,15 +15,12 @@ function profile() {
 }
 
 function publish(state, entries) {
-  if (!Array.isArray(entries)) throw new Error('Could not read the personal grammar exceptions.');
+  if (!Array.isArray(entries)) throw new Error('Could not read the grammar exceptions.');
   const keys = new Map();
   for (const entry of entries) {
-    if (!entry.scope) continue;
-    if (!keys.has(entry.language)) keys.set(entry.language, new Map());
-    const edits = keys.get(entry.language);
-    const key = scopedEditKey({ ...entry, category: 'grammar', from: 0, to: entry.original.length }, entry.scope);
-    if (!edits.has(key)) edits.set(key, []);
-    edits.get(key).push(entry.scope);
+    if (entry.scope?.kind !== 'pattern') continue;
+    if (!keys.has(entry.language)) keys.set(entry.language, new Set());
+    keys.get(entry.language).add(entry.scope.id);
   }
   state.entries = entries;
   state.keys = keys;

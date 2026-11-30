@@ -136,12 +136,18 @@ test('bundled rule process returns exact additional findings and shuts down', { 
     for (let i = 0; i < narrative.length; i++) assert.deepEqual(narrativeResults[i], [], narrative[i]);
     const participle = await checker.check({ language: 'en-GB', texts: ['She was angry at being spoke to.'] });
     assert.ok(participle[0].some(hint => hint.original === 'spoke' && hint.replacement === 'spoken'));
-    const swedish = ['🙂 Det var ett mörk kväll.', 'Det var en mörkt rum.', 'Han brukade att komma sent.', 'Det var en mörk kväll.', 'Det var ett mörkt rum.', 'Han brukade komma sent.'];
+    const swedish = ['🙂 Det var ett mörk kväll.', 'Det var en mörkt rum.', 'Han brukade att komma sent.', 'Det var ett kall vinter.',
+      'Det var en mörk kväll.', 'Det var ett mörkt rum.', 'Han brukade komma sent.'];
     const swedishResults = await checker.check({ language: 'sv-SE', texts: swedish });
     assert.ok(swedishResults[0].some(hint => hint.original === 'ett mörk kväll' && hint.replacement === 'en mörk kväll' && swedish[0].slice(hint.from, hint.to) === hint.original));
     assert.ok(swedishResults[1].some(hint => hint.replacement === 'ett mörkt rum'));
     assert.ok(swedishResults[2].some(hint => hint.replacement === 'brukade'));
-    for (let i = 3; i < swedish.length; i++) assert.deepEqual(swedishResults[i], [], swedish[i]);
+    const { grammarPatternId } = await import('../src/grammar-pattern.js');
+    const pattern = index => grammarPatternId(swedish[index], swedishResults[index][0], 'sv-SE');
+    assert.equal(pattern(0), pattern(3));
+    assert.notEqual(pattern(0), pattern(1));
+    assert.notEqual(pattern(0), pattern(2));
+    for (let i = 4; i < swedish.length; i++) assert.deepEqual(swedishResults[i], [], swedish[i]);
   } finally { checker.stop(); }
   assert.equal(checker.child, null);
 });

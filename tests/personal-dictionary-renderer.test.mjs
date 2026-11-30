@@ -21,7 +21,7 @@ function grammarBridge() {
   };
 }
 
-test('cached manuscript hints update when an exception changes language, correction or profile', async t => {
+test('cached manuscript hints update when an exception changes language, construction or profile', async t => {
   const first = grammarBridge();
   useBridge(t, first);
   const doc = schema.node('doc', null, schema.node('paragraph', null, schema.text('They is ready. We is here. I is tired.')));
@@ -32,9 +32,8 @@ test('cached manuscript hints update when an exception changes language, correct
   assert.deepEqual(corrections('en-GB'), ['am']);
   const [swedish] = await updateGrammarException(entry, { ...entry, language: 'sv' });
   assert.deepEqual(corrections(), ['are', 'are', 'am']);
-  const [changed] = await updateGrammarException(swedish, { ...entry, replacement: 'am' });
-  assert.deepEqual(corrections(), ['are', 'are', 'am'], 'Changing a replacement must not exempt a different construction');
-  const entries = await updateGrammarException(changed, { ...changed, scope: { kind: 'phrase', example: 'I is tired', offset: 2 } });
+  const different = documentGrammar(doc)[2];
+  const entries = await updateGrammarException(swedish, { ...different, language: 'en' });
   assert.deepEqual(corrections(), ['are', 'are']);
   globalThis.window.wraiter = grammarBridge();
   assert.deepEqual(await loadGrammarExceptions(), []);
@@ -52,8 +51,8 @@ test('a delayed initial exception read cannot restore hints suppressed by a late
   useBridge(t, bridge);
   const initial = loadGrammarExceptions();
   await Promise.resolve();
-  const entries = await addGrammarException('en', { category: 'grammar', original: 'is', replacement: 'are', rule: 'test', reason: '',
-    scope: { kind: 'phrase', example: 'They is ready', offset: 5 } });
+  const entries = await addGrammarException('en', { category: 'grammar', original: 'is', replacement: 'are', rule: 'wraiter:pronoun-agreement', reason: '',
+    scope: { kind: 'pattern', id: 'pronoun-agreement/plural', example: 'They is ready', offset: 5 } });
   resolveList([]);
   assert.deepEqual(await initial, entries);
   await assert.rejects(addGrammarException('en', { category: 'spelling' }));
@@ -62,7 +61,7 @@ test('a delayed initial exception read cannot restore hints suppressed by a late
 
 test('a named tense diagnostic matches its construction across subjects and keeps unrelated deletions', async t => {
   useBridge(t, grammarBridge());
-  const text = 'Dread have started to grow. Grief have started have to fade. They have have finished.';
+  const text = 'Dread have already begun to grow. Grief have started have to fade. They have have finished.';
   const doc = schema.node('doc', null, schema.node('paragraph', null, schema.text(text)));
   const before = documentGrammar(doc);
   assert.equal(before.filter(h => h.requiresChoice).length, 2);

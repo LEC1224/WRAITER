@@ -5,7 +5,7 @@ import { Plugin, PluginKey } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { updateHintDecorations } from './grammar-decorations.js';
 import { grammarDismissal, mapGrammarDismissal } from './grammar-dismissal.js';
-import { grammarScope, matchesGrammarException, scopedEditKey, scopeKey } from './grammar-pattern.js';
+import { grammarPatternId, grammarScope } from './grammar-pattern.js';
 import { rankedGrammarHints } from './grammar-ranking.js';
 import { grammarExceptionKeys, loadGrammarExceptions, subscribeGrammarExceptions } from './personal-grammar-exceptions.js';
 import { checkAdvancedOffline, checkOffline, currentDictionaryVersion, subscribeDictionary } from './offline-grammar-client.js';
@@ -85,6 +85,46 @@ function prepareLocalRules(node, language) {
   return data;
 }
 
+function selectGrammarHints(candidates, text, language, keepHint, exceptions) {
+  const valid = candidates.filter(hint => hint.from >= 0 && hint.to <= text.length && hint.to > hint.from &&
+    text.slice(hint.from, hint.to) === hint.original && keepHint(hint));
+  const chosen = [], reserved = [], occupied = valid.length > 32 ? new Uint8Array(text.length) : null;
+  for (const group of rankedGrammarHints(valid, text, language)) {
+    const hint = group.hint;
+    let overlaps = false;
+    if (occupied) { for (let position = hint.from; position < hint.to && !overlaps; position++) overlaps = !!occupied[position]; }
+    else overlaps = reserved.some(other => hint.from < other.to && hint.to > other.from);
+    if (overlaps) continue;
+    if (occupied) occupied.fill(1, hint.from, hint.to);
+    else reserved.push(hint);
+    if (hint.category !== 'grammar') { chosen.push(hint); continue; }
+    if (exceptions?.size && group.members.some(item => exceptions.has(grammarPatternId(text, item, language)))) continue;
+    // An equivalent correction can have a precise checker rule even when the
+    // displayed candidate came from a generic token edit with a different span.
+    let id = grammarPatternId(text, hint, language);
+    if (group.members.length > 1 && (!id || id.startsWith('context/'))) {
+      const named = group.members.map(item => grammarPatternId(text, item, language)).find(key => key && !key.startsWith('context/'));
+      id = named || id;
+    }
+    chosen.push({ ...hint, scope: grammarScope(text, hint, language, id), reviewOnly: group.reviewOnly });
+  }
+  return chosen.sort((a, b) => a.from - b.from);
+}
+
+export async function dictionaryExampleHints(text, language, signal) {
+  const candidates = grammarHints(text, language);
+  const [basic, advanced] = await Promise.allSettled([
+    checkOffline([text], language, currentDictionaryVersion(), signal), checkAdvancedOffline([text], language, signal)
+  ]);
+  signal.throwIfAborted();
+  for (const result of [basic, advanced]) {
+    if (result.status === 'fulfilled') candidates.push(...(result.value[0] || []));
+  }
+  if (!candidates.length && advanced.status === 'rejected' && (basic.status === 'rejected' || !english(language))) throw advanced.reason;
+  return selectGrammarHints(candidates.filter(hint => hint.category === 'grammar'), text, language, grammarVoiceFilter(text))
+    .filter(hint => hint.scope);
+}
+
 export function documentGrammar(doc, language = 'en-US', { spelling = false, grammar = true, dictionaryVersion = currentDictionaryVersion(), deferred } = {}) {
   if (!supported(language)) return [];
   const hints = [];
@@ -110,23 +150,8 @@ export function documentGrammar(doc, language = 'en-US', { spelling = false, gra
         ...hint, from: hint.from + chunk.from, to: hint.to + chunk.from,
         ...(hint.evidence && { evidence: { from: hint.evidence.from + chunk.from, to: hint.evidence.to + chunk.from } })
       }))) : [];
-      const candidates = [...local, ...advanced.filter(hint => hint.category === 'spelling' ? spelling : grammar)]
-        .filter(hint => hint.from >= 0 && hint.to <= data.text.length && hint.to > hint.from &&
-          data.text.slice(hint.from, hint.to) === hint.original && data.keepHint(hint));
-      const chosen = [], occupied = candidates.length > 32 ? new Uint8Array(data.text.length) : null;
-      const reserved = [];
-      for (const group of rankedGrammarHints(candidates, data.text, language)) {
-        const hint = group.hint;
-        let overlaps = false;
-        if (occupied) { for (let position = hint.from; position < hint.to && !overlaps; position++) overlaps = !!occupied[position]; }
-        else overlaps = reserved.some(other => hint.from < other.to && hint.to > other.from);
-        if (overlaps) continue;
-        if (occupied) occupied.fill(1, hint.from, hint.to);
-        else reserved.push(hint);
-        if (exceptions && group.members.some(item => item.category === 'grammar' && matchesGrammarException(exceptions, item, data.text))) continue;
-        chosen.push(hint.category === 'grammar' ? { ...hint, scope: grammarScope(data.text, hint), reviewOnly: group.reviewOnly } : hint);
-      }
-      merged = { revision: entry?.revision ?? -1, exceptions, hints: chosen.sort((a, b) => a.from - b.from) };
+      const candidates = [...local, ...advanced.filter(hint => hint.category === 'spelling' ? spelling : grammar)];
+      merged = { revision: entry?.revision ?? -1, exceptions, hints: selectGrammarHints(candidates, data.text, language, data.keepHint, exceptions) };
       data.merged.set(cacheKey, merged);
     }
     if (merged.hints.length) {
@@ -168,8 +193,7 @@ function reserveChunks(tasks, status, signal) {
 
 export const grammarKey = new PluginKey('localGrammar');
 function chapterGroup(hint, language) {
-  const edit = scopedEditKey(hint, hint.scope);
-  return language.toLowerCase().split('-')[0] + ':' + (hint.scope ? scopeKey(edit, hint.scope) : edit);
+  return language.toLowerCase().split('-')[0] + ':' + (hint.scope?.id ?? grammarDismissal(hint).key);
 }
 export function localDecorationWindow(hints, position, maximum = 1000) {
   if (hints.length <= maximum) return hints;

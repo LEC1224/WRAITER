@@ -1,5 +1,5 @@
 import { grammarDismissal } from '../src/grammar-dismissal.js';
-import { enoughWording, flaggedOccurrences, scopedEditKey, scopeKey } from '../src/grammar-pattern.js';
+import { recoverPattern } from '../src/grammar-pattern.js';
 
 const maximumEntries = 1000;
 export const maximumExceptionBytes = 1024 * 1024;
@@ -30,14 +30,17 @@ function entryFor(value, reading = false) {
   // without letting it silence unrelated findings or rewriting it on read.
   if (reading && scope === undefined) return { ...entry, key: edit.key };
   if (!scope || !['pattern', 'phrase'].includes(scope.kind) || !textField(scope.example, 4000) ||
-      !Number.isInteger(scope.offset) || !flaggedOccurrences(scope.example, edit.original).includes(scope.offset) ||
-      (scope.kind === 'phrase' && !enoughWording(scope.example)) ||
+      !Number.isInteger(scope.offset) || scope.offset < 0 || !edit.original || !scope.example.startsWith(edit.original, scope.offset) ||
       (scope.kind === 'pattern' && (!textField(scope.id, 256) || !scope.id))) {
-    throw new Error('Choose a grammar pattern or enter an exact phrase containing the flagged text and its context.');
+    throw new Error('Choose a grammar suggestion with a matching pattern.');
   }
-  entry.scope = { kind: scope.kind, example: scope.example, offset: scope.offset };
-  if (scope.kind === 'pattern') entry.scope.id = scope.id;
-  return { ...entry, key: scopeKey(scopedEditKey(hint, entry.scope), entry.scope) };
+  const id = recoverPattern(entry, scope);
+  if (!id && !reading) throw new Error('Choose a grammar suggestion with a matching pattern.');
+  // A phrase that cannot be identified stays editable. It never filters a
+  // suggestion. The next successful change saves any recovered patterns.
+  entry.scope = id ? { kind: 'pattern', id, example: scope.example, offset: scope.offset } :
+    { kind: 'phrase', example: scope.example, offset: scope.offset };
+  return { ...entry, key: id || JSON.stringify(['inactive', edit.key, scope.example, scope.offset]) };
 }
 
 function findEntry(entries, identity) {
@@ -55,7 +58,13 @@ export function grammarExceptionStore({ read, write, lock }) {
     if (json === null) return [];
     const values = JSON.parse(json);
     if (!Array.isArray(values) || values.length > maximumEntries) throw new Error('The grammar dictionary could not be read.');
-    return values.map(value => entryFor(value, true));
+    const entries = new Map();
+    for (const value of values) {
+      const entry = entryFor(value, true);
+      const identity = JSON.stringify([entry.language, entry.key]);
+      if (!entries.has(identity)) entries.set(identity, entry);
+    }
+    return [...entries.values()];
   }
   function update(change) {
     const run = async () => {

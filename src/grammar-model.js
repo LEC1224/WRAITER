@@ -73,6 +73,35 @@ function auxiliary(word) {
 }
 const MODAL = new Set(['can', 'could', 'will', 'would', 'shall', 'should', 'may', 'might', 'must', 'did', 'does', 'do']);
 
+// Use the same vocabulary as the candidate generators when a token-edit
+// model supplies an operation but no grammatical rule.
+export function englishGrammarRole(token) {
+  const word = auxiliary(token.toLowerCase());
+  if (word === 'i') return 'first-person';
+  if (/^(?:we|they)$/u.test(word)) return 'plural-subject';
+  if (/^(?:he|she|it)$/u.test(word)) return 'singular-subject';
+  if (word === 'you') return 'second-person';
+  if (HAVE.has(word)) return 'have';
+  if (/^(?:am|is|are|was|were|be|been|being)$/u.test(word)) return 'be';
+  if (/^(?:do|does|did)$/u.test(word)) return 'do';
+  if (MODAL.has(word)) return 'modal';
+  if (word === 'to') return 'to';
+  if (PREPOSITIONS.has(word) || /^(?:into|onto|across|through|towards?|over|around|along|against|between)$/u.test(word)) return 'preposition';
+  if (DETERMINERS.has(word)) return 'determiner';
+  if (QUANTIFIERS.has(word) || /^\d+$/u.test(word)) return 'quantity';
+  if (word === 'not' || word === 'never') return 'negation';
+  if (MODIFIERS.has(word) || /[a-z]{2}ly$/u.test(word)) return 'adverb';
+  if (Object.hasOwn(PARTICIPLES, word) || REGULAR_PAST.has(word) || /[a-z]{2}ed$/u.test(word)) return 'past-verb';
+  if (Object.hasOwn(BASE, word)) return 'participle';
+  if (/[a-z]{2}ing$/u.test(word)) return 'ing-form';
+  if (PLURAL_NOUNS.has(word)) return 'plural-noun';
+  if (COUNT_NOUNS.has(word) || UNCOUNTABLE.has(word)) return 'noun';
+  if (PLURAL_TO_SINGULAR_VERB.has(word)) return 'base-verb';
+  if (SINGULAR_TO_PLURAL_VERB.has(word)) return 'third-person-verb';
+  if (PHRASE_MODIFIERS.has(word)) return 'adjective';
+  return null;
+}
+
 function tokensFor(text) {
   return Array.from(text.matchAll(WORD), match => ({ word: match[0], lower: match[0].toLowerCase(), from: match.index, to: match.index + match[0].length }));
 }
@@ -215,6 +244,24 @@ export function generateGrammarCandidates(text) {
     countNouns: COUNT_NOUNS, pluralNouns: PLURAL_NOUNS, plural,
     pluralToSingularVerb: PLURAL_TO_SINGULAR_VERB, singularToPluralVerb: SINGULAR_TO_PLURAL_VERB, ambiguousNumber: AMBIGUOUS_NUMBER
   })];
+}
+
+// Several learned categories share a scorer across distinct constructions.
+// Only the structural features emitted by the matching generator identify
+// the dictionary rule; subject heads and other example words do not.
+export function learnedConstruction({ category, features, original, replacement }) {
+  const cues = features.filter(value => /^(?:subject-number|subject-quantifier|subject-inverted|coordinated|homophone-pattern|finite-pattern)=/u.test(value));
+  if (category === 'local-number-agreement' && cues.length === 1) return 'noun-agreement/' + cues[0].split('=')[1];
+  if (category === 'subject-case' && cues.includes('coordinated=true')) return 'compound-subject';
+  if (cues.length) return ['learned', category, ...cues].join('/');
+  if (category === 'noun-agreement') {
+    const plural = SINGULAR_TO_PLURAL_VERB.has(original.toLowerCase());
+    return 'agreement-across-pp/' + (plural ? 'plural' : 'singular');
+  }
+  if (category === 'countability') return 'mass-noun/' + (original.toLowerCase() === 'many' ? 'quantifier' : 'article');
+  if (category === 'mass-noun') return 'mass-noun/' + (replacement.includes(' ') ? 'units' : 'plural');
+  if (category === 'quantified-noun') return 'counted-noun';
+  return null;
 }
 
 // A sparse logistic model: { bias: number, weights: { [feature]: number } }.

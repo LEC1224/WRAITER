@@ -19,7 +19,9 @@ function assess(hint, text, language) {
 }
 
 function specificity(hint) {
-  if (!hint.pattern) return 0;
+  // Learned subrules identify dictionary exceptions without changing which
+  // source presents an otherwise equivalent edit.
+  if (!hint.pattern || hint.rule.startsWith('learned:')) return 0;
   return hint.rule.startsWith('wraiter:') ? 2 : 1;
 }
 
