@@ -5,7 +5,8 @@ import { Plugin, PluginKey } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { updateHintDecorations } from './grammar-decorations.js';
 import { grammarDismissal, mapGrammarDismissal } from './grammar-dismissal.js';
-import { editAt, grammarScope, matchesGrammarException, scopeKey } from './grammar-pattern.js';
+import { grammarScope, matchesGrammarException, scopedEditKey, scopeKey } from './grammar-pattern.js';
+import { rankedGrammarHints } from './grammar-ranking.js';
 import { grammarExceptionKeys, loadGrammarExceptions, subscribeGrammarExceptions } from './personal-grammar-exceptions.js';
 import { checkAdvancedOffline, checkOffline, currentDictionaryVersion, subscribeDictionary } from './offline-grammar-client.js';
 
@@ -109,26 +110,21 @@ export function documentGrammar(doc, language = 'en-US', { spelling = false, gra
         ...hint, from: hint.from + chunk.from, to: hint.to + chunk.from,
         ...(hint.evidence && { evidence: { from: hint.evidence.from + chunk.from, to: hint.evidence.to + chunk.from } })
       }))) : [];
-      const candidates = [...local.map(hint => ({ ...hint, priority: 0 })), ...advanced.filter(hint => hint.category === 'spelling' ? spelling : grammar).map(hint => ({ ...hint, priority: hint.rule?.startsWith('wraiter:') ? 0 : hint.category === 'spelling' ? 4 : hint.rule?.startsWith('neural:') ? 3 : hint.rule?.startsWith('learned:') ? 2 : 1 }))];
-      // Established grammar checks win on overlap; spelling comes last.
+      const candidates = [...local, ...advanced.filter(hint => hint.category === 'spelling' ? spelling : grammar)]
+        .filter(hint => hint.from >= 0 && hint.to <= data.text.length && hint.to > hint.from &&
+          data.text.slice(hint.from, hint.to) === hint.original && data.keepHint(hint));
       const chosen = [], occupied = candidates.length > 32 ? new Uint8Array(data.text.length) : null;
-      const edits = new Set();
-      for (const hint of candidates.sort((a, b) => a.priority - b.priority || a.from - b.from || a.to - b.to)) {
-        if (!data.keepHint(hint)) continue;
-        if (hint.from < 0 || hint.to > data.text.length || hint.to <= hint.from || data.text.slice(hint.from, hint.to) !== hint.original) continue;
-        if (hint.category === 'grammar') {
-          const edit = editAt(hint);
-          if (edits.has(edit)) continue;
-          edits.add(edit);
-          if (matchesGrammarException(exceptions, hint, data.text)) continue;
-          hint.scope = grammarScope(data.text, hint);
-        }
+      const reserved = [];
+      for (const group of rankedGrammarHints(candidates, data.text, language)) {
+        const hint = group.hint;
         let overlaps = false;
         if (occupied) { for (let position = hint.from; position < hint.to && !overlaps; position++) overlaps = !!occupied[position]; }
-        else overlaps = chosen.some(other => hint.from < other.to && hint.to > other.from);
+        else overlaps = reserved.some(other => hint.from < other.to && hint.to > other.from);
         if (overlaps) continue;
         if (occupied) occupied.fill(1, hint.from, hint.to);
-        chosen.push(hint);
+        else reserved.push(hint);
+        if (exceptions && group.members.some(item => item.category === 'grammar' && matchesGrammarException(exceptions, item, data.text))) continue;
+        chosen.push(hint.category === 'grammar' ? { ...hint, scope: grammarScope(data.text, hint), reviewOnly: group.reviewOnly } : hint);
       }
       merged = { revision: entry?.revision ?? -1, exceptions, hints: chosen.sort((a, b) => a.from - b.from) };
       data.merged.set(cacheKey, merged);
@@ -171,6 +167,10 @@ function reserveChunks(tasks, status, signal) {
 }
 
 export const grammarKey = new PluginKey('localGrammar');
+function chapterGroup(hint, language) {
+  const edit = scopedEditKey(hint, hint.scope);
+  return language.toLowerCase().split('-')[0] + ':' + (hint.scope ? scopeKey(edit, hint.scope) : edit);
+}
 export function localDecorationWindow(hints, position, maximum = 1000) {
   if (hints.length <= maximum) return hints;
   let low = 0, high = hints.length;
@@ -180,7 +180,8 @@ export function localDecorationWindow(hints, position, maximum = 1000) {
 }
 
 function hintDecoration(hint) {
-  const description = hint.reason + (hint.replacement === null ? '' : ' Suggested: ' + hint.replacement);
+  const description = hint.reason + (hint.replacement === null ? '' : hint.replacement === '' ?
+    ' Remove “' + hint.original.trim() + '”.' : ' Suggested wording is “' + hint.replacement + '”.');
   return Decoration.inline(hint.from, hint.to, {
     class: hint.category === 'spelling' ? 'local-spelling-hint' : 'local-grammar-hint',
     'data-local-grammar-id': hint.id, title: description, 'aria-description': description
@@ -214,7 +215,7 @@ export const LocalGrammar = Extension.create({
         if (requested && state.allHints.some(hint => hint.id === requested.id && hint.original === requested.original)) {
           const dismissal = grammarDismissal(requested);
           if (requested.all && (requested.scope || requested.category === 'spelling'))
-            ignoredAll = new Set(ignoredAll).add(requested.scope ? scopeKey(dismissal.key, requested.scope) : dismissal.key);
+            ignoredAll = new Set(ignoredAll).add(chapterGroup(requested, options.language));
           else ignoredOnce = [...ignoredOnce, dismissal];
         }
         const collect = tr.docChanged || update?.refresh || changedOptions;
@@ -224,11 +225,10 @@ export const LocalGrammar = Extension.create({
         const allHints = !needsFiltering ? state.allHints : !ignoredAll.size && !ignoredOnce.length ? rawHints :
           rawHints.filter(hint => {
             const { from, to, key } = grammarDismissal(hint);
-            const group = hint.scope ? scopeKey(key, hint.scope) : key;
-            return !ignoredAll.has(group) && !ignoredOnce.some(ignored => ignored.from === from && ignored.to === to && ignored.key === key);
+            return !ignoredAll.has(chapterGroup(hint, options.language)) && !ignoredOnce.some(ignored => ignored.from === from && ignored.to === to && ignored.key === key);
           });
-        const hints = allHints === state.allHints && !changedOptions ? state.hints : options.spelling && options.enabled ? allHints :
-          allHints.filter(hint => hint.category === 'spelling' ? options.spelling : options.enabled);
+        const hints = allHints === state.allHints && !changedOptions ? state.hints :
+          allHints.filter(hint => !hint.reviewOnly && (hint.category === 'spelling' ? options.spelling : options.enabled));
         const visible = localDecorationWindow(hints, options.viewport ?? tr.selection.head);
         const decorations = updateHintDecorations(tr, state.decorations, state.visible, visible, hintDecoration);
         return { ...options, deferred, ignoredOnce, ignoredAll, rawHints, hints, allHints, visible, decorations };

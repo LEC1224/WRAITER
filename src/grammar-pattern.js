@@ -14,7 +14,7 @@ function wholePhrase(text, start, phrase) {
 export function flaggedOccurrences(example, original) {
   if (!original) return [];
   const matches = [];
-  for (let at = example.indexOf(original); at >= 0; at = example.indexOf(original, at + original.length)) {
+  for (let at = example.indexOf(original); at >= 0; at = example.indexOf(original, at + 1)) {
     matches.push(at);
   }
   return matches;
@@ -46,8 +46,9 @@ export function grammarScope(text, hint) {
     if (end < text.length && wordCharacter.test(text[end - 1]) && wordCharacter.test(text[end])) end = to;
   }
   const example = text.slice(start, end);
-  if (!hint.pattern && !enoughWording(example)) return null;
-  return hint.pattern ? { kind: 'pattern', id: hint.pattern, example, offset: from - start } :
+  const pattern = typeof hint.pattern === 'string' && hint.pattern.length <= 256 && hint.pattern;
+  if (!pattern && !enoughWording(example)) return null;
+  return pattern ? { kind: 'pattern', id: pattern, example, offset: from - start } :
     { kind: 'phrase', example, offset: from - start };
 }
 
@@ -57,22 +58,37 @@ export function scopeKey(editKey, scope) {
     [editKey, 'phrase', scope.example, scope.offset]);
 }
 
+export function scopedEditKey(hint, scope) {
+  // Named diagnostics can describe different subjects in their messages.
+  // Their construction and flagged wording still identify the same warning.
+  return hint.replacement === null && scope?.kind === 'pattern'
+    ? JSON.stringify([hint.category, hint.original.toLowerCase(), 'review', scope.id])
+    : grammarDismissal(hint).key;
+}
+
 // Different engines sometimes replace a whole phrase to make the same edit
 // to one word. Compare the actual text change before applying an exception.
-export function editAt(hint) {
+export function editAt(hint, text) {
   if (typeof hint.replacement !== 'string') return JSON.stringify([hint.from, hint.to, hint.rule, hint.reason]);
-  let { from, to, original, replacement } = hint;
+  const { original, replacement } = hint;
   let left = 0;
   while (left < original.length && left < replacement.length && original[left] === replacement[left]) left++;
   let right = 0;
   while (right < original.length - left && right < replacement.length - left &&
     original[original.length - right - 1] === replacement[replacement.length - right - 1]) right++;
-  return JSON.stringify([from + left, to - right, replacement.slice(left, replacement.length - right)]);
+  let from = hint.from + left, to = hint.to - right;
+  const inserted = replacement.slice(left, replacement.length - right);
+  if (!inserted && from < to) {
+    const limit = Math.max(0, from - 120);
+    while (from > limit && text[from - 1] === text[to - 1]) { from--; to--; }
+  }
+  return JSON.stringify([from, to, inserted]);
 }
 
 export function matchesGrammarException(index, hint, text) {
   if (!index?.size) return false;
   const { key, from } = grammarDismissal(hint);
+  if (hint.replacement === null && hint.pattern && index.has(scopedEditKey(hint, { kind: 'pattern', id: hint.pattern }))) return true;
   return index.get(key)?.some(scope => scope.kind === 'pattern' ? scope.id === hint.pattern :
     wholePhrase(text, from - scope.offset, scope.example)) || false;
 }

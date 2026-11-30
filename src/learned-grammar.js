@@ -28,8 +28,10 @@ export function learnedGrammarHints(text, language) {
     const { from, to, original, replacement, category } = candidate;
     const reason = reasons[category];
     const threshold = model.thresholds[category];
-    if (!reason || threshold == null || scoreGrammarCandidate(candidate, model) < threshold) continue;
-    hints.push({ from, to, original, replacement, reason, alternatives: [replacement], category: 'grammar', rule: 'learned:' + category });
+    if (!reason || threshold == null) continue;
+    const confidence = scoreGrammarCandidate(candidate, model);
+    if (confidence < threshold) continue;
+    hints.push({ from, to, original, replacement, reason, confidence, alternatives: [replacement], category: 'grammar', rule: 'learned:' + category });
   }
   return hints;
 }

@@ -60,6 +60,16 @@ test('a delayed initial exception read cannot restore hints suppressed by a late
   assert.deepEqual(await loadGrammarExceptions(), entries);
 });
 
+test('a named tense diagnostic matches its construction across subjects and keeps unrelated deletions', async t => {
+  useBridge(t, grammarBridge());
+  const text = 'Dread have started to grow. Grief have started have to fade. They have have finished.';
+  const doc = schema.node('doc', null, schema.node('paragraph', null, schema.text(text)));
+  const before = documentGrammar(doc);
+  assert.equal(before.filter(h => h.requiresChoice).length, 2);
+  await addGrammarException('en-US', before[0]);
+  assert.deepEqual(documentGrammar(doc).map(h => h.rule), ['wraiter:interrupted-infinitive', 'wraiter:repeated-auxiliary']);
+});
+
 test('a change from another browser window updates already cached manuscript hints', async t => {
   const bridge = grammarBridge();
   let externalChange;

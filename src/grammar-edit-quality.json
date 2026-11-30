@@ -1,0 +1,78 @@
+{
+  "language": "en",
+  "passages": 170,
+  "groups": {
+    "harper/other": {
+      "accepted": 7,
+      "proposed": 7
+    },
+    "harper/verb-form": {
+      "accepted": 1,
+      "proposed": 1
+    },
+    "learned/agreement": {
+      "accepted": 7,
+      "proposed": 9
+    },
+    "learned/other": {
+      "accepted": 9,
+      "proposed": 10
+    },
+    "learned/verb-form": {
+      "accepted": 7,
+      "proposed": 7
+    },
+    "lt/agreement": {
+      "accepted": 15,
+      "proposed": 17
+    },
+    "lt/other": {
+      "accepted": 11,
+      "proposed": 15
+    },
+    "lt/tense": {
+      "accepted": 0,
+      "proposed": 1
+    },
+    "neural/agreement": {
+      "accepted": 4,
+      "proposed": 4
+    },
+    "neural/other": {
+      "accepted": 9,
+      "proposed": 9
+    },
+    "neural/repetition": {
+      "accepted": 4,
+      "proposed": 5
+    },
+    "neural/tense": {
+      "accepted": 1,
+      "proposed": 1
+    },
+    "neural/verb-form": {
+      "accepted": 11,
+      "proposed": 11
+    },
+    "wraiter/agreement": {
+      "accepted": 1,
+      "proposed": 1
+    },
+    "wraiter/article": {
+      "accepted": 5,
+      "proposed": 5
+    },
+    "wraiter/other": {
+      "accepted": 1,
+      "proposed": 2
+    },
+    "wraiter/repetition": {
+      "accepted": 5,
+      "proposed": 5
+    },
+    "wraiter/verb-form": {
+      "accepted": 1,
+      "proposed": 1
+    }
+  }
+}

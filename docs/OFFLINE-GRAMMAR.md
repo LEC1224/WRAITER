@@ -35,9 +35,15 @@ threads, bounded text chunks and a bounded request queue. It starts on demand
 for English and unloads after two idle minutes. Shutdown lets active native
 inference finish and releases the model session; it does not forcibly terminate
 a worker during inference. App exit waits for shutdown after saving, with a
-ten-second bound. Established rule suggestions
-take precedence over overlapping compact-model suggestions, which take
-precedence over neural suggestions; grammar takes precedence over spelling.
+ten-second bound. The checker groups proposals that produce the same edit. For competing English edits,
+it ranks each source using its measured first-choice accuracy for that kind of edit
+and gives additional weight to independent agreement. A specific matching rule
+supplies the example and explanation for equivalent edits. A confirmed agreement
+issue can be underlined while the choice of tense is left to chapter review.
+Uncorroborated auxiliary deletions and other uncertain model edits can appear
+in review without interrupting typing. High-confidence grammar takes precedence
+over spelling. Swedish uses the bundled Swedish rules independently of English
+calibration.
 Pending tracked-change blocks and code are skipped. The chapter review reports
 when an engine cannot start, and retries after a delay. Other checks remain
 available while it recovers. Swedish spelling uses the native editor menu;

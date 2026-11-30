@@ -23,7 +23,9 @@ export default function LocalGrammarDialog({ Modal, editor, language, initialHin
   const shown = selected ? [selected, ...hints.filter(hint => hint !== selected).slice(0, 99)] : hints.slice(0, 100);
   const english = /^en(?:-|$)/i.test(language), swedish = /^sv(?:-|$)/i.test(language);
   function apply(hint, replacement) {
-    if (!editor || editor.isDestroyed || editor.state.doc !== doc || !grammarKey.getState(editor.state)?.allHints.some(item => item.id === hint.id && item.original === hint.original)) { setError('The passage changed. Wait for a fresh check.'); return; }
+    const current = editor && !editor.isDestroyed && editor.state.doc === doc &&
+      grammarKey.getState(editor.state)?.allHints.find(item => item.id === hint.id && item.original === hint.original);
+    if (!current || !(current.alternatives || [current.replacement]).includes(replacement)) { setError('The suggestion changed. Wait for a fresh check.'); return; }
     try { editor.view.dispatch(grammarCorrectionTransaction(editor.state, { ...hint, replacement })); setError(''); }
     catch (problem) { setError(problem.message); }
   }

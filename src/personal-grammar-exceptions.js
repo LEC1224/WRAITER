@@ -1,4 +1,4 @@
-import { grammarDismissal } from './grammar-dismissal.js';
+import { scopedEditKey } from './grammar-pattern.js';
 
 // The desktop bridge lives for the window's lifetime. A browser login creates
 // a new adapter, so each account gets its own cache and subscriptions.
@@ -23,7 +23,7 @@ function publish(state, entries) {
     if (!entry.scope) continue;
     if (!keys.has(entry.language)) keys.set(entry.language, new Map());
     const edits = keys.get(entry.language);
-    const { key } = grammarDismissal({ ...entry, category: 'grammar', from: 0, to: entry.original.length });
+    const key = scopedEditKey({ ...entry, category: 'grammar', from: 0, to: entry.original.length }, entry.scope);
     if (!edits.has(key)) edits.set(key, []);
     edits.get(key).push(entry.scope);
   }

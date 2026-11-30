@@ -1,5 +1,5 @@
 import { grammarDismissal } from '../src/grammar-dismissal.js';
-import { enoughWording, flaggedOccurrences, scopeKey } from '../src/grammar-pattern.js';
+import { enoughWording, flaggedOccurrences, scopedEditKey, scopeKey } from '../src/grammar-pattern.js';
 
 const maximumEntries = 1000;
 export const maximumExceptionBytes = 1024 * 1024;
@@ -22,7 +22,8 @@ function entryFor(value, reading = false) {
       (value.category && value.category !== 'grammar')) {
     throw new Error('Choose a local grammar suggestion to save as an exception.');
   }
-  const edit = grammarDismissal({ from: 0, to: original.length, category: 'grammar', original, replacement, rule, reason });
+  const hint = { from: 0, to: original.length, category: 'grammar', original, replacement, rule, reason };
+  const edit = grammarDismissal(hint);
   const entry = { language: languageOf(language), original, replacement, rule, reason };
   const scope = value.scope;
   // Previous releases never stored the context. Retain the entry for review
@@ -36,7 +37,7 @@ function entryFor(value, reading = false) {
   }
   entry.scope = { kind: scope.kind, example: scope.example, offset: scope.offset };
   if (scope.kind === 'pattern') entry.scope.id = scope.id;
-  return { ...entry, key: scopeKey(edit.key, entry.scope) };
+  return { ...entry, key: scopeKey(scopedEditKey(hint, entry.scope), entry.scope) };
 }
 
 function findEntry(entries, identity) {
