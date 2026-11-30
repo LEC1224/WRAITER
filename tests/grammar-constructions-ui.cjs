@@ -106,8 +106,6 @@ async function run() {
     await dictionary.getByRole('listitem').filter({ hasText: 'Keep the exact phrase “I might have to leave”' }).waitFor();
     assert.equal(await old.count(), 0);
     console.log('PASS packaged grammar constructions, scoped ignores, review-only wording and explicit tense choices');
-  } finally {
-    try { await (await app.firstWindow()).evaluate(() => window.wraiter.finishClose()); } finally { await app.close(); }
-  }
+  } finally { await app.close(); }
 }
 run().catch(error => { console.error(error); process.exitCode = 1; });

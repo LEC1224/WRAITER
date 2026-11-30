@@ -23,7 +23,10 @@ const root = path.resolve(__dirname, '..');
     await editor.evaluate(element => { const current = element.editor, first = current.state.doc.firstChild; current.view.dispatch(current.state.tr.insertText('She walk home with a freind.', 1, first.nodeSize - 1)); });
     await editor.locator('.local-grammar-hint').filter({ hasText: /^walk$/ }).waitFor({ timeout: 30000 });
     await editor.locator('.local-spelling-hint').filter({ hasText: /^freind$/ }).waitFor({ timeout: 30000 });
-  } finally { try { await (await app.firstWindow()).evaluate(() => window.wraiter.finishClose()); } catch {} await app.close(); }
+  } finally {
+    // Let Playwright detach its debugger as Electron runs its normal quit flow.
+    await app.close();
+  }
   const log = JSON.parse(await fs.readFile(netlog, 'utf8')), urls = new Set();
   function collect(value) {
     if (typeof value === 'string' && /^https?:\/\//i.test(value)) urls.add(value);
