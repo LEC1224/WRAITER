@@ -19,7 +19,8 @@ async function main() {
   const chunker = path.join(root, 'tools', 'local-grammar', 'RuleChunker.java');
   const jar = path.join(root, 'tools', 'local-grammar', 'WraiterGrammar.jar');
   run('javac', ['--release', '21', '-encoding', 'UTF-8', '-cp', path.join(payload, 'lib', '*'), '-d', output, source, chunker]);
-  run('jar', ['--create', '--file', jar, '-C', output, 'WraiterGrammar.class', '-C', output, 'WraiterGrammar$1.class', '-C', output, 'RuleChunker.class']);
+  run('jar', ['--create', '--file', jar, '-C', output, 'WraiterGrammar.class', '-C', output, 'WraiterGrammar$1.class',
+    '-C', output, 'RuleChunker.class', '-C', path.dirname(source), 'wraiter-en.xml']);
   console.log(`Rebuilt ${jar}. Run the offline grammar IPC tests before packaging.`);
 }
 

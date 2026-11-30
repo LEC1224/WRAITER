@@ -91,6 +91,16 @@ test('bundled rule process returns exact additional findings and shuts down', { 
     for (let i = 4; i < texts.length; i++) assert.deepEqual(results[i], [], texts[i]);
     const gerund = await checker.check({ language: 'en-US', texts: ['She enjoys to swim in the lake.'] });
     assert.ok(gerund[0].some(hint => hint.original === 'enjoys to swim' && hint.replacement === 'enjoys swimming'));
+    const subjects = ['A bell rang. The shape of the windows have changed.', 'The windows on the landing has changed.',
+      'The shape of the windows has changed.', 'The windows on the landing have changed.', 'The rest of the workers have gathered.'];
+    const heads = await checker.check({ language: 'en-US', texts: subjects });
+    for (const [i, expected] of ['has', 'have'].entries()) {
+      const h = heads[i].find(h => h.rule.startsWith('lt:WRAITER_'));
+      assert.equal(h.replacement, expected);
+      assert.match(h.pattern, /\[1\]$/);
+      assert.match(subjects[i].slice(h.evidence.from, h.evidence.to), /^The .+ changed$/);
+    }
+    for (const group of heads.slice(2)) assert.deepEqual(group, []);
     const emoji = ['🙂 The dogs runs quickly.', 'She waited. 🙂 The dogs runs quickly.', '🙂🤝 The dogs runs quickly.'];
     const emojiResults = await checker.check({ language: 'en-GB', texts: emoji });
     for (let i = 0; i < emoji.length; i++) {

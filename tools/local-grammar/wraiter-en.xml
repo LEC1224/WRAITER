@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rules lang="en">
+  <category id="WRAITER_AGREEMENT" name="Subject and verb agreement" type="grammar">
+    <rule id="WRAITER_SINGULAR_HEAD_PP" name="Singular subject with a prepositional phrase">
+      <pattern>
+        <token postag="SENT_START"/>
+        <token regexp="yes">the|my|your|his|her|our|their</token>
+        <token postag="JJ" min="0" max="2"/>
+        <token postag="NN(:U.*)?" postag_regexp="yes"><exception regexp="yes">rest|number|majority|minority|half|couple|pair|lot|plenty|group|team|staff|family|crew|band|committee|crowd|flock|herd|pack|series|kind|sort|fraction|percent|percentage|remainder|part|collection|variety|selection|host|class|government|police|jury|audience|army</exception></token>
+        <token regexp="yes">of|on|in|by|beside|under|behind|near|inside|above|below|around|between</token>
+        <token regexp="yes" min="0">the|a|an|my|your|his|her|our|their|these|those</token>
+        <token postag="JJ" min="0" max="2"/>
+        <token postag="NN.*" postag_regexp="yes"/>
+        <marker><token>have</token></marker><token postag="RB" min="0" max="2"/><token postag="VBN"/>
+      </pattern>
+      <message>The subject “<match no="4"/>” is singular. Use <suggestion>has</suggestion> for the present perfect.</message>
+      <example correction="has">The shape of the windows <marker>have</marker> changed.</example>
+      <example>The windows on the landing have changed.</example>
+    </rule>
+    <rule id="WRAITER_PLURAL_HEAD_PP" name="Plural subject with a prepositional phrase">
+      <pattern>
+        <token postag="SENT_START"/>
+        <token regexp="yes">the|my|your|his|her|our|their</token>
+        <token postag="JJ" min="0" max="2"/>
+        <token postag="NNS"/>
+        <token regexp="yes">of|on|in|by|beside|under|behind|near|inside|above|below|around|between</token>
+        <token regexp="yes" min="0">the|a|an|my|your|his|her|our|their|these|those</token>
+        <token postag="JJ" min="0" max="2"/>
+        <token postag="NN.*" postag_regexp="yes"/>
+        <marker><token>has</token></marker><token postag="RB" min="0" max="2"/><token postag="VBN"/>
+      </pattern>
+      <message>The subject “<match no="4"/>” is plural. Use <suggestion>have</suggestion> for the present perfect.</message>
+      <example correction="have">The windows on the landing <marker>has</marker> changed.</example>
+      <example>The shape of the windows has changed.</example>
+    </rule>
+  </category>
+</rules>

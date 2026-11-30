@@ -1,3 +1,5 @@
+import { verbGroupHints } from './grammar-verb-groups.js';
+
 // A repeated word is not inherently an error: “had had”, “that that”,
 // “what it is is”, “her her book”, and “very very” are all valid. Only
 // suggest removal for a small set of common accidental function-word repeats.
@@ -50,7 +52,7 @@ export function grammarHints(text, language = 'en-US') {
   // Full Unicode word tokens prevent English rules matching a fragment of a
   // contraction, identifier, number or non-English word.
   const tokens = [...text.matchAll(/[\p{L}\p{N}_]+(?:[’'-][\p{L}\p{N}_]+)*/gu)].map(match => ({ text: match[0], word: match[0].toLowerCase(), from: match.index, to: match.index + match[0].length }));
-  const hints = [];
+  const hints = verbGroupHints(text, tokens, irregularParticiples, choiceVerbs);
   function add(pattern, first, last, from, to, replacement, reason) {
     hints.push({ from, to, original: text.slice(from, to), replacement, reason, category: 'grammar',
       rule: 'wraiter:' + pattern.split('/')[0], pattern, evidence: { from: first.from, to: last.to } });

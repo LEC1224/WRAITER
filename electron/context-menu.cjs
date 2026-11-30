@@ -15,6 +15,7 @@ function editorMenuContext(value) {
   if (!context.blocked && ['spelling', 'grammar'].includes(local?.category) && Array.isArray(local.previews) && local.previews.length <= 5 &&
       local.previews.every(preview => typeof preview?.preview === 'string' && preview.preview.length <= 104 && typeof preview.reviewOnly === 'boolean' && !/[\p{Cc}\p{Bidi_Control}\u2028\u2029]/u.test(preview.preview))) {
     context.localHint = { category: local.category, previews: local.previews, canAdd: local.canAdd === true,
+      ...(local.requiresChoice === true && { requiresChoice: true }),
       ...(['pattern', 'phrase'].includes(local.scopeKind) && { scopeKind: local.scopeKind }) };
   }
   return context;
@@ -63,7 +64,7 @@ function contextMenuTemplate(params, context, handlers, shortcuts = {}) {
     if (category === 'spelling' || editor.localHint.scopeKind) items.push(action('Ignore matching suggestions in this chapter', 'ignore-local-matching'));
     if (category === 'grammar' && editor.localHint.scopeKind) items.push(action(
       editor.localHint.scopeKind === 'pattern' ? 'Remember this pattern in personal dictionary' : 'Remember this exact phrase in personal dictionary', 'add-grammar-exception'));
-    items.push(action('Review local spelling and grammar…', 'review-local-hint'), separator);
+    items.push(action(editor.localHint.requiresChoice ? 'Choose verb tense in grammar review…' : 'Review local spelling and grammar…', 'review-local-hint'), separator);
   }
   if (params.isEditable && editor?.grammarHint) {
     const { preview, reviewOnly } = editor.grammarHint, label = preview.replace(/&/g, '&&');

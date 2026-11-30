@@ -4,7 +4,7 @@ import { grammarCorrectionTransaction } from './ai-grammar.js';
 import { addPersonalWord } from './offline-grammar-client.js';
 import { addGrammarException } from './personal-grammar-exceptions.js';
 
-export default function LocalGrammarDialog({ Modal, editor, language, onClose }) {
+export default function LocalGrammarDialog({ Modal, editor, language, initialHintId, onClose }) {
   const [, refresh] = useState(0), [error, setError] = useState('');
   useEffect(() => {
     if (!editor || editor.isDestroyed) return;
@@ -19,6 +19,8 @@ export default function LocalGrammarDialog({ Modal, editor, language, onClose })
   const doc = editor && !editor.isDestroyed ? editor.state.doc : null;
   const checker = doc ? grammarKey.getState(editor.state) : null;
   const hints = checker?.allHints || [];
+  const selected = initialHintId && hints.find(hint => hint.id === initialHintId);
+  const shown = selected ? [selected, ...hints.filter(hint => hint !== selected).slice(0, 99)] : hints.slice(0, 100);
   const english = /^en(?:-|$)/i.test(language), swedish = /^sv(?:-|$)/i.test(language);
   function apply(hint, replacement) {
     if (!editor || editor.isDestroyed || editor.state.doc !== doc || !grammarKey.getState(editor.state)?.allHints.some(item => item.id === hint.id && item.original === hint.original)) { setError('The passage changed. Wait for a fresh check.'); return; }
@@ -49,12 +51,14 @@ export default function LocalGrammarDialog({ Modal, editor, language, onClose })
     {checker?.status === 'error' && <p role="alert">The expanded offline checker could not start: {checker.error}. Basic local grammar checks remain available.</p>}
     {checker?.status === 'degraded' && <p role="alert">Some additional offline grammar rules are unavailable: {checker.error}. The other local checks remain available.</p>}
     {!hints.length && checker?.status !== 'checking' && <p>{english || swedish ? 'No local spelling or grammar hints in this chapter.' : 'Local grammar review currently supports English and Swedish.'}</p>}
-    {hints.slice(0, 100).map(hint => {
+    {shown.map(hint => {
       const alternatives = hint.alternatives || (typeof hint.replacement === 'string' ? [hint.replacement] : []);
       return <div className="reference-card" key={hint.id}>
-        <p><strong>{hint.category === 'spelling' ? 'Spelling' : 'Grammar'}:</strong> <del>{hint.original}</del>{alternatives.length > 0 && <> → <ins>{alternatives[0] || 'Remove'}</ins></>}</p>
+        {hint.scope?.example && hint.scope.example !== hint.original.trim() && <p><q>{hint.scope.example}</q></p>}
+        <p><strong>{hint.category === 'spelling' ? 'Spelling' : 'Grammar'}</strong> {hint.requiresChoice ? <q>{hint.original}</q> :
+          <><del>{hint.original}</del>{alternatives.length > 0 && <> → <ins>{alternatives[0] || 'Remove'}</ins></>}</>}</p>
         <p>{hint.reason}</p>
-        {alternatives.map((replacement, index) => <button key={`${index}:${replacement}`} type="button" className="secondary-button" onClick={() => apply(hint, replacement)} title="Apply this local correction to the marked text. You can undo it.">{index ? `Apply alternative: ${replacement || 'Remove'}` : 'Apply suggestion'}</button>)}
+        {alternatives.map((replacement, index) => <button key={`${index}:${replacement}`} type="button" className="secondary-button" onClick={() => apply(hint, replacement)} title="Apply this local correction to the marked text. You can undo it.">{hint.choiceLabels?.[index] ? hint.choiceLabels[index] + ' — ' + replacement : index ? `Apply alternative: ${replacement || 'Remove'}` : 'Apply suggestion'}</button>)}
         {hint.category === 'spelling' && /^\p{L}+(?:[’'-]\p{L}+)*$/u.test(hint.original) && hint.original.length <= 100 && <button type="button" className="secondary-button" onClick={() => addWord(hint)}>Add to personal dictionary</button>}
         <button type="button" className="secondary-button" onClick={() => ignore(hint, false)}>Ignore this suggestion</button>
         {(hint.scope || hint.category === 'spelling') && <button type="button" className="secondary-button" onClick={() => ignore(hint, true)}>Ignore matching suggestions in this chapter</button>}

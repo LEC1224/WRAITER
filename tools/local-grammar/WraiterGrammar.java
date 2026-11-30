@@ -20,6 +20,7 @@ import org.languagetool.rules.ITSIssueType;
 import org.languagetool.rules.Rule;
 import org.languagetool.rules.RuleMatch;
 import org.languagetool.rules.patterns.AbstractPatternRule;
+import org.languagetool.rules.patterns.PatternRuleLoader;
 
 /** A bounded, stdio-only wrapper around the locally bundled LanguageTool rules. */
 public final class WraiterGrammar {
@@ -88,6 +89,11 @@ public final class WraiterGrammar {
       }
       checker = new JLanguageTool(selectedLanguage);
       for (Rule rule : new ArrayList<>(checker.getAllActiveRules())) if (!grammarRule(rule, key.equals("sv"))) checker.disableRule(rule.getId());
+      if (!key.equals("sv")) {
+        try (var rules = WraiterGrammar.class.getResourceAsStream("/wraiter-en.xml")) {
+          for (Rule rule : new PatternRuleLoader().getRules(rules, "wraiter-en.xml", selectedLanguage)) checker.addRule(rule);
+        }
+      }
       CHECKERS.put(key, checker);
       if (CHECKERS.size() > 2) CHECKERS.remove(CHECKERS.keySet().iterator().next());
     }

@@ -1660,8 +1660,8 @@ export default function App() {
     const clickedLink = target.closest('a[href]'), linkPosition = clickedLink && !keyboard ? current.view.posAtCoords({ left: request.x, top: request.y })?.pos : null;
     const grammarHint = aiGrammarRef.current?.available && !requestRef.current ? grammarHintForMenu(current.state, grammarId, keyboard) : null;
     const localHint = !requestRef.current ? localGrammarHintForMenu(current.state, localGrammarId, keyboard) : null;
-    const localReplacements = localHint ? (localHint.alternatives || (typeof localHint.replacement === 'string' ? [localHint.replacement] : [])) : [];
-    const localMenu = localHint && { category: localHint.category, scopeKind: localHint.scope?.kind, previews: localReplacements.map(replacement => grammarMenuPreview({ ...localHint, replacement })), canAdd: localHint.category === 'spelling' && /^\p{L}+(?:[’'-]\p{L}+)*$/u.test(localHint.original) && localHint.original.length <= 100 };
+    const localReplacements = localHint && !localHint.requiresChoice ? (localHint.alternatives || (typeof localHint.replacement === 'string' ? [localHint.replacement] : [])) : [];
+    const localMenu = localHint && { category: localHint.category, requiresChoice: localHint.requiresChoice, scopeKind: localHint.scope?.kind, previews: localReplacements.map(replacement => grammarMenuPreview({ ...localHint, replacement })), canAdd: localHint.category === 'spelling' && /^\p{L}+(?:[’'-]\p{L}+)*$/u.test(localHint.original) && localHint.original.length <= 100 };
     editorMenuRef.current = { id: request.id, editor: current, projectId: projectRef.current.id, chapterId: activeId, doc: current.state.doc, selection: selection.toJSON(), linkPosition, linkHref: clickedLink?.getAttribute('href'), grammarHint, localHint, localReplacements, language: grammarKey.getState(current.state)?.language };
     return { editor: true, ...(grammarHint && { grammarHint: grammarMenuPreview(grammarHint) }), ...(localMenu && { localHint: localMenu }), hasImage: !!selectedImage(current), hasLink: !!clickedLink || current.isActive('link'), hasSelection: !selection.empty, hasTextSelection: !selection.empty && !!current.state.doc.textBetween(selection.from, selection.to, '\n', '\n').trim(), blocked: !!requestRef.current, canUndo: undo.canUndo, canRedo: undo.canRedo, canCopyFormatting: !!shape, canPasteFormatting: !!shape && !!formatting, canSplitChapter: !!chapterSplitPlan(current.state), aiEnabled: prefsRef.current.enabled, hasSuggestion: !!suggestion?.text && suggestion.kind !== 'loading' };
   }
@@ -1689,7 +1689,7 @@ export default function App() {
       if (!context.grammarHint || requestRef.current) return;
       aiGrammarRef.current?.actOnHint(context.grammarHint, action.command === 'apply-grammar-hint' ? 'apply' : 'review'); return;
     }
-    if (action.command === 'review-local-hint') { setModal({ type: 'local-grammar' }); return; }
+    if (action.command === 'review-local-hint') { setModal({ type: 'local-grammar', hintId: context.localHint?.id }); return; }
     if (action.command === 'add-grammar-exception') {
       const checker = grammarKey.getState(current.state), hint = context.localHint;
       const fresh = checker?.hints.find(item => item.category === 'grammar' && item.id === hint?.id &&
@@ -1885,7 +1885,7 @@ export default function App() {
     {modal?.type === 'proofread' && <ProofreadingDialog Modal={Modal} project={project} activeChapterId={activeId} editor={editor} schema={schema} prefs={prefs} updatePrefs={updatePrefs} onApply={applyProofreadSuggestions} onClose={() => setModal(null)} onConnectionSettings={() => setModal({ type: 'settings', tab: 'connections', task: 'proofread' })} />}
     {modal?.type === 'statistics' && <StatisticsDialog Modal={Modal} project={project} onClose={() => setModal(null)} />}
     {modal?.type === 'tab-stops' && <TabStops Modal={Modal} target={modal.target} onClose={() => setModal(null)} />}
-    {modal?.type === 'local-grammar' && <LocalGrammarDialog Modal={Modal} editor={editor} language={documentLanguage} onClose={() => setModal(null)} />}
+    {modal?.type === 'local-grammar' && <LocalGrammarDialog Modal={Modal} editor={editor} language={documentLanguage} initialHintId={modal.hintId} onClose={() => setModal(null)} />}
     {modal?.type === 'personal-dictionary' && <PersonalDictionary Modal={Modal} language={documentLanguage} onClose={() => setModal(null)} />}
     {modal?.type === 'page-setup' && <PageSetupDialog Modal={Modal} project={project} onClose={() => setModal(null)} onApply={printLayout => { updateProject({ printLayout }, 'Page setup'); setModal(null); }} />}
     {modal?.type === 'named-styles' && <NamedStyles Modal={Modal} styles={project.namedStyles || []} onClose={() => setModal(null)} onSave={style => { const current = projectRef.current; const list = current.namedStyles || []; updateProject({ namedStyles: list.some(item => item.id === style.id) ? list.map(item => item.id === style.id ? style : item) : [...list, style] }, `Save style ${style.name}`); }} onClear={() => { clearNamedStyles(editorRef.current); setModal(null); }} onApply={style => { if (!style || !applyNamedStyle(editorRef.current, style)) { notify('Select text or place the cursor in a paragraph to apply the style.'); return; } setModal(null); }} />}

@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { canDeleteFromPastVerbGroup, NeuralGrammarEngine } = require('../electron/neural-grammar-engine.cjs');
+const { canDeleteFromVerbGroup, NeuralGrammarEngine } = require('../electron/neural-grammar-engine.cjs');
 
 test('auxiliary deletion respects the form of its complement and existing verb chains', () => {
   const forms = new Map([['drawn:VBN_VB', 'draw'], ['read:VB_VBD', 'read']]);
@@ -10,10 +10,12 @@ test('auxiliary deletion respects the form of its complement and existing verb c
     const tokens = text => text.split(/\s+/u).filter(Boolean);
     const left = tokens(before);
     const words = [...left, auxiliary, ...tokens(after)].map(word => ({ word }));
-    return canDeleteFromPastVerbGroup(words, left.length, forms);
+    return canDeleteFromVerbGroup(words, left.length, forms);
   }
   assert.equal(deletionAllowed('The architect', 'had', 'already drawn the plan'), false);
   assert.equal(deletionAllowed('The tenants', 'had', 'not yet left'), false);
+  assert.equal(deletionAllowed('The tenants', 'have', 'not yet left'), false);
+  assert.equal(deletionAllowed('The tenant', 'has', 'just arrived'), false);
   assert.equal(deletionAllowed('The room', 'was', 'recently repainted'), false);
   assert.equal(deletionAllowed('The gears', 'were', 'still spinning'), false);
   assert.equal(deletionAllowed('She', 'did', 'read it'), false);
@@ -33,11 +35,14 @@ test('real neural model preserves narrative perspective while catching verb erro
     const valid = [
       'A year ago we were two couriers who had happened upon a silver locket at an auction in Durham.',
       'The plane had already landed by dusk.',
-      'I had had enough.'
+      'I had had enough.',
+      'The tools I have have served me well.',
+      'Those records that we still have have proven useful.'
     ];
     for (const sentence of valid) assert.deepEqual(await engine.check(sentence), [], sentence);
     for (const [text, original, replacement] of [
       ['We were were waiting at the station.', 'were ', ''],
+      ['They have have finished.', 'have ', ''],
       ['The window was had broken.', 'had ', ''],
       ['She had went home.', 'went', 'gone'],
     ]) {

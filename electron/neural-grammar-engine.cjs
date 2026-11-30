@@ -1,5 +1,6 @@
 const fs = require('node:fs');
 const path = require('node:path');
+const { protectedHaveEdit } = require('../src/grammar-verb-groups.js');
 
 const FUNCTION_WORDS = new Set("a an the and or but nor so yet for of on in at to from with by about over under between among into onto than then as if though although because since until unless whether that which who whom whose this these those it its it's he him his she her hers they them their theirs we us our ours i me my mine you your yours you're is are was were be been being am has have had do does did not no".split(' '));
 const CONFUSIONS = new Set('advice advise affect effect accept except breath breathe loose lose past passed weather whether quiet quite were where then than there their they\'re your you\'re its it\'s'.split(' '));
@@ -34,7 +35,7 @@ const normalize = text => text.replaceAll('’', "'").toLowerCase();
 const verbModifiers = /^(?:not|never|ever|already|just|still|yet|always|often|also|even|almost|once|twice|sometimes|[a-z]+ly)$/u;
 // These common forms are absent from the model's verb transformation table.
 const extraParticiples = new Set(['been', 'had', 'done', 'left', 'got', 'paid']);
-const pastAuxiliaries = new Set(['had', 'was', 'were', 'did']);
+const finiteAuxiliaries = new Set(['have', 'has', 'had', 'am', 'is', 'are', 'was', 'were', 'do', 'does', 'did']);
 
 function acceptsComplement(auxiliary, verb, forms) {
   const participle = extraParticiples.has(verb) || forms.has(verb + ':VBN_VB') || /^[a-z]+ed$/u.test(verb);
@@ -48,9 +49,9 @@ function acceptsComplement(auxiliary, verb, forms) {
 // A grammatical past auxiliary carries relative time, voice, or emphasis.
 // A one-token edit prediction alone cannot tell us the writer meant to drop
 // that meaning. Verify its complement using the model's verb vocabulary.
-function canDeleteFromPastVerbGroup(words, index, forms) {
+function canDeleteFromVerbGroup(words, index, forms) {
   const auxiliary = normalize(words[index].word);
-  if (!pastAuxiliaries.has(auxiliary)) return true;
+  if (!finiteAuxiliaries.has(auxiliary)) return true;
   let right = index + 1;
   while (right < words.length && verbModifiers.test(normalize(words[right].word)) &&
     !acceptsComplement(auxiliary, normalize(words[right].word), forms)) right++;
@@ -217,16 +218,17 @@ class NeuralGrammarEngine {
           for (let label = 1; label < width; label++) if (probabilities[position * width + label] > probabilities[position * width + best]) best = label;
           const confidence = probabilities[position * width + best], tag = this.labels[best];
           if (confidence < .6 || tag === '$KEEP' || tag.startsWith('$TRANSFORM_CASE_')) continue;
-          if (tag === '$DELETE' && !canDeleteFromPastVerbGroup(words, i - 1, this.verbs)) continue;
+          if (tag === '$DELETE' && !canDeleteFromVerbGroup(words, i - 1, this.verbs)) continue;
           const replacement = this.decode(word.word, tag);
-          if (replacement == null || !allowedEdit(text, word, replacement, tag)) continue;
+          if (replacement == null || !allowedEdit(text, word, replacement, tag) ||
+              protectedHaveEdit(text, { from: word.from, to: word.to, original: word.word, replacement })) continue;
           let from = word.from, to = word.to, original = word.word;
           if (replacement === '') {
             const trailing = /^[ \t]+/u.exec(text.slice(to));
             if (trailing) { to += trailing[0].length; original = text.slice(from, to); }
           }
           hints.push({ from, to, original, replacement, alternatives: [replacement],
-            reason: 'Check this wording in its sentence context.', category: 'grammar', rule: 'neural:' + tag });
+            reason: 'Check this wording in its sentence context.', category: 'grammar', rule: 'neural:' + tag, confidence });
         }
       } finally {
         input_ids.dispose(); attention_mask.dispose();
@@ -236,7 +238,7 @@ class NeuralGrammarEngine {
     return hints;
   }
 }
-module.exports = { NeuralGrammarEngine, allowedEdit, insideDialogue, canDeleteFromPastVerbGroup };
+module.exports = { NeuralGrammarEngine, allowedEdit, insideDialogue, canDeleteFromVerbGroup };
 
 
 
