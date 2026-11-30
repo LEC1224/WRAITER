@@ -20,7 +20,7 @@ function publish(state, entries) {
   for (const entry of entries) {
     if (entry.scope?.kind !== 'pattern') continue;
     if (!keys.has(entry.language)) keys.set(entry.language, new Set());
-    keys.get(entry.language).add(entry.scope.id);
+    keys.get(entry.language).add(entry.key);
   }
   state.entries = entries;
   state.keys = keys;

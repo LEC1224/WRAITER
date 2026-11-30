@@ -4,8 +4,28 @@ import { grammarHints } from './local-grammar-rules.js';
 import { protectedHaveEdit } from './grammar-verb-groups.js';
 
 const wordCharacter = /[\p{L}\p{M}\p{N}_’'-]/u;
-const word = /[\p{L}\p{N}_]+(?:[’'-][\p{L}\p{N}_]+)*/gu;
+const word = /[\p{L}\p{M}\p{N}_]+(?:[’'-][\p{L}\p{M}\p{N}_]+)*/gu;
+const token = new RegExp(word.source + '|[^\\s]', 'gu');
+const hasLetterOrNumber = /[\p{L}\p{M}\p{N}_]/u;
 const boundary = /[.!?…\n\r\ufffc]/u;
+const auxiliaryBefore = /\b(can['’]t|won['’]t|cannot|did|do|does|have|has|had|to|may|might|can|could|must|will|would|shall|should)(?:n['’]t)?(?:[ \t]+(?:i|you|he|she|it|we|they))?(?:[ \t]+(?:not|never|ever|already|just|still|often|also|always|sometimes|yet|[a-z]+ly)){0,3}[ \t]+$/iu;
+const lexicalForm = value => value.normalize('NFC').replaceAll('’', "'").toLowerCase();
+
+function precedingAuxiliary(before) {
+  const found = auxiliaryBefore.exec(before)?.[1];
+  if (!found) return null;
+  const form = lexicalForm(found);
+  if (form === 'cannot' || form === "can't") return 'can';
+  return form === "won't" ? 'will' : form;
+}
+
+function precedingHead(before) {
+  const phrase = before.match(/(?:[\p{L}\p{M}\p{N}_’'-]+[ \t]+)+$/u)?.[0];
+  if (!phrase) return null;
+  const words = phrase.trimEnd().split(/[ \t]+/u);
+  const head = words.findLast(value => !['adverb', 'negation'].includes(englishGrammarRole(value)));
+  return head ? lexicalForm(head) : null;
+}
 
 function canonicalPattern(id, replacement) {
   // Earlier house IDs included the particular auxiliary, governing verb or
@@ -55,26 +75,26 @@ function contextualPattern(text, hint) {
 
 function sharedEnglishPattern(text, hint) {
   const rule = hint.rule || '';
-  if (rule === 'harper:DidPast') return 'did-base';
+  if (rule === 'harper:DidPast' || rule === 'lt:DID_PAST') return 'did-base';
+  if (rule === 'lt:MODAL_OF') return 'modal-of';
   if (rule === 'lt:WRAITER_SINGULAR_HEAD_PP') return 'agreement-across-pp/singular';
   if (rule === 'lt:WRAITER_PLURAL_HEAD_PP') return 'agreement-across-pp/plural';
   if (rule === 'learned:agreement' || rule === 'lt:PERS_PRONOUN_AGREEMENT') {
-    const subject = text.slice(Math.max(0, hint.from - 20), hint.from).match(/([\p{L}]+)[ \t]+$/u)?.[1];
+    const subject = precedingHead(text.slice(Math.max(0, hint.from - 120), hint.from));
     const roles = { 'first-person': 'first', 'singular-subject': 'singular', 'plural-subject': 'plural', 'second-person': 'second' };
     const form = subject && roles[englishGrammarRole(subject)];
     if (form) return 'pronoun-agreement/' + form;
   }
-  const base = /^(?:learned:(?:regular-)?base-form|lt:AUXILIARY_DO_WITH_INCORRECT_VERB_FORM|harper:InflectedVerbAfterTo|neural:\$TRANSFORM_VERB_[A-Z]+_VB)$/u.test(rule);
+  const base = /^(?:learned:(?:regular-)?base-form|lt:(?:AUXILIARY_DO_WITH_INCORRECT_VERB_FORM|MD_BASEFORM|CAN_I_VBD)|harper:InflectedVerbAfterTo|neural:\$TRANSFORM_VERB_[A-Z]+_VB)$/u.test(rule);
   const participle = /^(?:learned:participle|lt:HAVE_PART_AGREEMENT|harper:SimplePastToPastParticiple|neural:\$TRANSFORM_VERB_[A-Z]+_VBN)$/u.test(rule);
   if (base || participle) {
     const before = text.slice(Math.max(0, hint.from - 120), hint.from);
-    const match = /\b(can['’]t|won['’]t|cannot|did|do|does|have|has|had|to|may|might|can|could|must|will|would|shall|should)(?:n['’]t)?(?:[ \t]+(?:not|never|ever|already|just|still|often|also|[a-z]+ly)){0,3}[ \t]+$/iu.exec(before);
-    const verb = match?.[1].toLowerCase();
+    const verb = precedingAuxiliary(before);
     if (participle && /^(?:have|has|had)$/u.test(verb)) return 'participle-after-have';
     if (base && verb) {
       if (verb === 'did') return 'did-base';
       if (verb === 'to') return 'base-after-to';
-      if (verb === 'cannot' || englishGrammarRole(verb) === 'modal') return 'base-after-modal';
+      if (englishGrammarRole(verb) === 'modal') return 'base-after-modal';
     }
   }
   return null;
@@ -101,11 +121,101 @@ export function grammarPatternId(text, hint, language = 'en') {
   return rule.startsWith('neural:') ? contextualPattern(text, hint) : null;
 }
 
-// The excerpt locates the saved example in the dictionary. Only its
-// construction ID participates in future matches.
+// Checkers can underline a single verb or replace a longer phrase to make
+// the same correction. Strip unchanged tokens to locate the affected words.
+// For an insertion, the neighboring source words identify where it belongs.
+function editWords(original, replacement) {
+  const tokens = [...original.matchAll(token)];
+  if (!tokens.length) return null;
+  let first = 0, end = tokens.length;
+  if (typeof replacement === 'string') {
+    const fixed = replacement.match(token) || [];
+    const casingOnly = end === fixed.length && tokens.every((part, i) => lexicalForm(part[0]) === lexicalForm(fixed[i]));
+    const same = (a, b) => casingOnly ? a === b : lexicalForm(a) === lexicalForm(b);
+    while (first < end && first < fixed.length && same(tokens[first][0], fixed[first])) first++;
+    let tail = fixed.length;
+    while (end > first && tail > first && same(tokens[end - 1][0], fixed[tail - 1])) { end--; tail--; }
+    if (first === tokens.length && first === fixed.length) return null;
+    if (!tokens.slice(first, end).some(part => hasLetterOrNumber.test(part[0]))) {
+      first = Math.max(0, first - 1);
+      end = Math.min(tokens.length, end + 1);
+    }
+  }
+  const affected = tokens.slice(first, end).filter(part => hasLetterOrNumber.test(part[0]));
+  if (!affected.length) return null;
+  const last = affected.at(-1);
+  return { words: affected.map(part => lexicalForm(part[0])).join(' '),
+    from: affected[0].index, to: last.index + last[0].length };
+}
+
+// A token model can propose “gone” where a question rule proposes “go”.
+// Both are verb inflections at the same occurrence of “went”. Let the named
+// checker identify its construction even when the model wins the ranking.
+export function grammarPatternIds(text, hints, language) {
+  const ids = new Map(), modelVerbs = [];
+  for (const hint of hints) {
+    if (hint.category !== 'grammar') continue;
+    ids.set(hint, grammarPatternId(text, hint, language));
+    if (hint.rule?.startsWith('neural:$TRANSFORM_VERB_')) modelVerbs.push(hint);
+  }
+  if (!modelVerbs.length) return ids;
+  const governed = new Map();
+  for (const [hint, id] of ids) {
+    if (hint.rule?.startsWith('neural:') || !['did-base', 'base-after-modal', 'base-after-to', 'participle-after-have'].includes(id)) continue;
+    const edit = editWords(hint.original, hint.replacement);
+    if (!edit) continue;
+    const range = (hint.from + edit.from) + ':' + (hint.from + edit.to);
+    governed.set(range, governed.has(range) && governed.get(range) !== id ? null : id);
+  }
+  for (const hint of modelVerbs) {
+    const id = governed.get(hint.from + ':' + hint.to);
+    if (id) ids.set(hint, id);
+  }
+  return ids;
+}
+
+// The construction describes the relationship. Bind its lexical target and,
+// where both sides identify the error, its governor, subject or complement.
+// Never use the surrounding example sentence as the dictionary key.
+export function grammarPatternWords(text, offset, original, replacement, id) {
+  const edit = editWords(original, replacement);
+  if (!edit) return null;
+  const target = edit.words;
+  if (id === 'did-base') return 'did ' + target;
+  if (id === 'base-after-to') return 'to ' + target;
+  if (['repeated-auxiliary', 'function-word-repeat', 'context/repeated-word'].includes(id)) return target + ' ' + target;
+  const from = offset + edit.from, to = offset + edit.to;
+  const before = text.slice(Math.max(0, from - 120), from);
+  if (id === 'base-after-modal' || id === 'participle-after-have' || id === 'modal-of') {
+    const aux = precedingAuxiliary(before);
+    return aux ? aux + ' ' + target : null;
+  }
+  if (id.startsWith('article/')) {
+    const noun = /^[ \t]+([\p{L}\p{M}\p{N}_]+(?:[’'-][\p{L}\p{M}\p{N}_]+)*)/u.exec(text.slice(to))?.[1];
+    return noun ? target + ' ' + lexicalForm(noun) : null;
+  }
+  if (/^lt6\.8\/JJ\.OCH_[nt]-ord\.NN\[/u.test(id)) {
+    const noun = original.match(word).at(-1);
+    return target + ' ' + lexicalForm(noun);
+  }
+  if (id === 'interrupted-infinitive' || id === 'perfect-agreement/bare-singular' ||
+      /^(?:pronoun-agreement\/|noun-agreement\/|demonstrative-agreement$|context\/delete\/[^/]+\/past-verb\/)/u.test(id)) {
+    const head = precedingHead(before);
+    if (!head) return null;
+    if (id === 'perfect-agreement/bare-singular') return head + ' have';
+    if (id === 'interrupted-infinitive') return head + ' ' + target + ' to';
+    return head + ' ' + target;
+  }
+  return target;
+}
+
+export function grammarExceptionKey(scope) {
+  return scope?.words ? JSON.stringify([scope.id, scope.words]) : null;
+}
+
 export function grammarScope(text, hint, language = 'en', id = grammarPatternId(text, hint, language)) {
   if (!id) return null;
-  const { from, to } = grammarDismissal(hint);
+  const { from, to, original } = grammarDismissal(hint);
   let start = from, end = to;
   if (hint.evidence && hint.evidence.from >= 0 && hint.evidence.from <= from &&
       hint.evidence.to >= to && hint.evidence.to <= text.length &&
@@ -115,7 +225,7 @@ export function grammarScope(text, hint, language = 'en', id = grammarPatternId(
   } else {
     const left = text.slice(Math.max(0, from - 120), from).split(boundary).at(-1);
     const right = text.slice(to, to + 120).split(boundary)[0];
-    const preceding = [...left.matchAll(word)].slice(-3);
+    const preceding = [...left.matchAll(word)].slice(-5);
     const following = [...right.matchAll(word)].slice(0, 3);
     if (preceding.length) start -= left.length - preceding[0].index;
     if (following.length) end += following.at(-1).index + following.at(-1)[0].length;
@@ -123,7 +233,9 @@ export function grammarScope(text, hint, language = 'en', id = grammarPatternId(
     if (start && wordCharacter.test(text[start - 1]) && wordCharacter.test(text[start])) start = from;
     if (end < text.length && wordCharacter.test(text[end - 1]) && wordCharacter.test(text[end])) end = to;
   }
-  return { kind: 'pattern', id, example: text.slice(start, end), offset: from - start };
+  const example = text.slice(start, end), offset = from - start;
+  const words = grammarPatternWords(example, offset, original, hint.replacement, id);
+  return words ? { kind: 'pattern', id, words, example, offset } : null;
 }
 
 export function recoverPattern(entry, scope) {

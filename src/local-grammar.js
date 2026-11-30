@@ -5,7 +5,7 @@ import { Plugin, PluginKey } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { updateHintDecorations } from './grammar-decorations.js';
 import { grammarDismissal, mapGrammarDismissal } from './grammar-dismissal.js';
-import { grammarPatternId, grammarScope } from './grammar-pattern.js';
+import { grammarExceptionKey, grammarPatternIds, grammarScope } from './grammar-pattern.js';
 import { rankedGrammarHints } from './grammar-ranking.js';
 import { grammarExceptionKeys, loadGrammarExceptions, subscribeGrammarExceptions } from './personal-grammar-exceptions.js';
 import { checkAdvancedOffline, checkOffline, currentDictionaryVersion, subscribeDictionary } from './offline-grammar-client.js';
@@ -89,6 +89,7 @@ function selectGrammarHints(candidates, text, language, keepHint, exceptions) {
   const valid = candidates.filter(hint => hint.from >= 0 && hint.to <= text.length && hint.to > hint.from &&
     text.slice(hint.from, hint.to) === hint.original && keepHint(hint));
   const chosen = [], reserved = [], occupied = valid.length > 32 ? new Uint8Array(text.length) : null;
+  const patterns = grammarPatternIds(text, valid, language);
   for (const group of rankedGrammarHints(valid, text, language)) {
     const hint = group.hint;
     let overlaps = false;
@@ -98,15 +99,19 @@ function selectGrammarHints(candidates, text, language, keepHint, exceptions) {
     if (occupied) occupied.fill(1, hint.from, hint.to);
     else reserved.push(hint);
     if (hint.category !== 'grammar') { chosen.push(hint); continue; }
-    if (exceptions?.size && group.members.some(item => exceptions.has(grammarPatternId(text, item, language)))) continue;
     // An equivalent correction can have a precise checker rule even when the
     // displayed candidate came from a generic token edit with a different span.
-    let id = grammarPatternId(text, hint, language);
+    let id = patterns.get(hint);
     if (group.members.length > 1 && (!id || id.startsWith('context/'))) {
-      const named = group.members.map(item => grammarPatternId(text, item, language)).find(key => key && !key.startsWith('context/'));
+      const named = group.members.map(item => patterns.get(item)).find(key => key && !key.startsWith('context/'));
       id = named || id;
     }
-    chosen.push({ ...hint, scope: grammarScope(text, hint, language, id), reviewOnly: group.reviewOnly });
+    const scope = grammarScope(text, hint, language, id);
+    if (exceptions?.has(grammarExceptionKey(scope))) continue;
+    // A saved finding can predate corroboration from a more specific checker.
+    if (exceptions?.size && group.members.length > 1 &&
+        group.members.some(item => exceptions.has(grammarExceptionKey(grammarScope(text, item, language, patterns.get(item)))))) continue;
+    chosen.push({ ...hint, scope, reviewOnly: group.reviewOnly });
   }
   return chosen.sort((a, b) => a.from - b.from);
 }

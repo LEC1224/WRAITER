@@ -9,7 +9,8 @@ const paragraphs = [
   'They have have finished.', 'The tools I have have served me well.', 'We have have returned.',
   'We looked have at the painting.', 'The shape of the windows have changed.',
   'She is is working.', 'I did went home.', 'They did not saw the sign.', 'I have went home.',
-  'She waited have by the gate.', 'He did finished his lunch.'
+  'She waited have by the gate.', 'He did finished his lunch.',
+  'By then, they did not went into town.', 'Where did she went?', 'Did the boy went home?'
 ];
 async function run() {
   const output = path.join(root, 'test-output');
@@ -80,7 +81,7 @@ async function run() {
     await otherWording.waitFor();
     await uncertain.getByRole('button', { name: 'Add to dictionary', exact: true }).click();
     await uncertain.waitFor({ state: 'hidden' });
-    await otherWording.waitFor({ state: 'hidden' });
+    await otherWording.waitFor();
     await tense.getByRole('button', { name: 'Past perfect — had started' }).click();
     await review.getByRole('button', { name: 'Close dialog', exact: true }).click();
     assert.equal(await p(0).textContent(), 'That morning, dread had started have to cloud his thoughts.');
@@ -90,19 +91,22 @@ async function run() {
     assert.equal(actions.filter(label => label === 'Add to dictionary').length, 1);
     await p(3).locator('.local-grammar-hint').waitFor({ state: 'hidden' });
     assert.equal(await p(1).locator('.local-grammar-hint').count(), 0);
-    await p(6).locator('.local-grammar-hint').waitFor({ state: 'hidden' });
+    await p(6).locator('.local-grammar-hint').waitFor();
     assert.deepEqual(await p(0).locator('.local-grammar-hint').allTextContents(), ['have ']);
     await p(8).locator('.local-grammar-hint').waitFor();
     await p(11).locator('.local-grammar-hint').waitFor();
+    const wentMarks = [7, 12, 13, 14].map(i => p(i).locator('.local-grammar-hint').filter({ hasText: /went/i }));
+    for (const mark of wentMarks) await mark.waitFor();
     await menuAction(p(7).locator('.local-grammar-hint'), 'add-grammar-exception');
-    await p(8).locator('.local-grammar-hint').waitFor({ state: 'hidden' });
-    await p(11).locator('.local-grammar-hint').waitFor({ state: 'hidden' });
+    for (const mark of wentMarks) await mark.waitFor({ state: 'hidden' });
+    await p(8).locator('.local-grammar-hint').filter({ hasText: 'saw' }).waitFor();
+    await p(11).locator('.local-grammar-hint').filter({ hasText: 'finished' }).waitFor();
     await p(9).locator('.local-grammar-hint').waitFor();
     const saved = JSON.parse(await fs.readFile(path.join(profile, 'grammar-exceptions.json'), 'utf8'));
     assert.deepEqual(saved.find(item => !item.scope), legacy);
-    assert.ok(saved.some(item => item.scope?.id === 'context/delete/have/past-verb/preposition'));
-    assert.ok(saved.some(item => item.scope?.id === 'repeated-auxiliary'));
-    assert.ok(saved.some(item => item.scope?.id === 'did-base'));
+    assert.ok(saved.some(item => item.scope?.words === 'looked have'));
+    assert.ok(saved.some(item => item.scope?.words === 'have have'));
+    assert.ok(saved.some(item => item.scope?.id === 'did-base' && item.scope.words === 'did went'));
     assert.ok(saved.every(item => !item.scope || item.scope.kind === 'pattern'));
     await app.evaluate(({ Menu, BrowserWindow }) => {
       let menu = Menu.getApplicationMenu(), item;
@@ -114,12 +118,20 @@ async function run() {
     });
     const dictionary = page.getByRole('dialog', { name: 'Dictionary', exact: true });
     await dictionary.getByRole('tab', { name: 'Grammar exceptions' }).click();
+    await dictionary.getByRole('button', { name: 'Edit exception for did went (English)', exact: true }).waitFor();
     const old = dictionary.getByRole('listitem').filter({ hasText: 'Inactive' });
     await old.getByRole('button', { name: /^Edit / }).click();
     await dictionary.getByLabel('Example sentence', { exact: true }).fill('He started have to wonder.');
     await dictionary.getByRole('button', { name: 'Save entry' }).click();
     await dictionary.getByRole('listitem').filter({ hasText: 'He started have to wonder' }).waitFor();
     assert.equal(await old.count(), 0);
+    await dictionary.getByRole('button', { name: 'Delete exception for did went (English)', exact: true }).click();
+    await dictionary.getByRole('button', { name: 'Close dialog', exact: true }).click();
+    for (const mark of wentMarks) await mark.waitFor();
+    await menuAction(wentMarks.at(-1), 'add-grammar-exception');
+    for (const mark of wentMarks) await mark.waitFor({ state: 'hidden' });
+    await p(8).locator('.local-grammar-hint').filter({ hasText: 'saw' }).waitFor();
+    await p(9).locator('.local-grammar-hint').filter({ hasText: 'went' }).waitFor();
     console.log('PASS packaged grammar constructions, scoped ignores, review-only wording and explicit tense choices');
   } finally { await app.close(); }
 }

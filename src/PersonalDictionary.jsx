@@ -6,15 +6,7 @@ import { loadGrammarExceptions, subscribeGrammarExceptions, addGrammarException,
 import './personal-dictionary.css';
 
 function describeException(entry) {
-  const names = {
-    'did-base': 'Past tense after “did”', 'repeated-auxiliary': 'Repeated helping verb',
-    'function-word-repeat': 'Repeated function word', 'interrupted-infinitive': 'Extra “have” before an infinitive',
-    'perfect-agreement/bare-singular': 'Singular subject with “have”', 'modal-of': '“Of” after a modal verb',
-    'pronoun-agreement/plural': 'Plural pronoun agreement', 'pronoun-agreement/singular': 'Singular pronoun agreement',
-    'pronoun-agreement/first': 'First-person singular agreement', 'context/repeated-word': 'Repeated word',
-    'context/delete/have/past-verb/preposition': 'Extra helping verb before a preposition'
-  };
-  return Object.hasOwn(names, entry.scope?.id) ? names[entry.scope.id] : entry.scope?.example || entry.original.trim();
+  return entry.scope?.words || entry.scope?.example || entry.original.trim();
 }
 
 function editDescription(entry) {

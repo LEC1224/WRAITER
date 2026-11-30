@@ -110,15 +110,15 @@ async function run() {
     await app.evaluate(({ BrowserWindow }) => {
       global.exceptionTestMenu.getMenuItemById('add-grammar-exception').click(undefined, BrowserWindow.getAllWindows()[0], {});
     });
-    await expectMarks(page, 'First manuscript', 0);
+    await expectMarks(page, 'First manuscript', 1);
     await app.evaluate(({ dialog }, target) => {
       dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [target] });
     }, second);
     await nativeCommand(app, 'File', 'Open…');
-    await expectMarks(page, 'Second manuscript', 0);
+    await expectMarks(page, 'Second manuscript', 1);
     await close();
     page = await launch(second);
-    await expectMarks(page, 'Second manuscript', 0);
+    await expectMarks(page, 'Second manuscript', 1);
 
     // A new example selects a different grammatical construction.
     let manager = await personalDictionary(app, page, false);
@@ -171,7 +171,7 @@ async function run() {
     await manager.button('Add to dictionary', { exact: true }).click();
     await manager.button(/^Edit exception for /i).waitFor();
     await manager.close();
-    await expectMarks(page, 'Second manuscript', 0);
+    await expectMarks(page, 'Second manuscript', 1);
     manager = await personalDictionary(app, page, false);
     await manager.dialog.getByRole('tab', { name: 'Grammar exceptions', exact: true }).click();
     await manager.button(/^Delete exception for /i).click();

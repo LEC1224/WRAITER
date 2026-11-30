@@ -1,5 +1,5 @@
 import { grammarDismissal } from '../src/grammar-dismissal.js';
-import { recoverPattern } from '../src/grammar-pattern.js';
+import { grammarExceptionKey, grammarPatternWords, recoverPattern } from '../src/grammar-pattern.js';
 
 const maximumEntries = 1000;
 export const maximumExceptionBytes = 1024 * 1024;
@@ -35,12 +35,13 @@ function entryFor(value, reading = false) {
     throw new Error('Choose a grammar suggestion with a matching pattern.');
   }
   const id = recoverPattern(entry, scope);
-  if (!id && !reading) throw new Error('Choose a grammar suggestion with a matching pattern.');
-  // A phrase that cannot be identified stays editable. It never filters a
-  // suggestion. The next successful change saves any recovered patterns.
-  entry.scope = id ? { kind: 'pattern', id, example: scope.example, offset: scope.offset } :
+  // Older pattern entries held only the construction ID. Rebuild the word
+  // match from their original finding, including after opening an old vault.
+  const words = id && grammarPatternWords(scope.example, scope.offset, edit.original, replacement, id);
+  if (!words && !reading) throw new Error('Choose a grammar suggestion with a matching pattern.');
+  entry.scope = words ? { kind: 'pattern', id, words, example: scope.example, offset: scope.offset } :
     { kind: 'phrase', example: scope.example, offset: scope.offset };
-  return { ...entry, key: id || JSON.stringify(['inactive', edit.key, scope.example, scope.offset]) };
+  return { ...entry, key: grammarExceptionKey(entry.scope) || JSON.stringify(['inactive', edit.key, scope.example, scope.offset]) };
 }
 
 function findEntry(entries, identity) {

@@ -29,7 +29,7 @@ test('cached manuscript hints update when an exception changes language, constru
   assert.deepEqual(corrections(), ['are', 'are', 'am']);
   const hint = documentGrammar(doc)[0];
   const [entry] = await addGrammarException('en-US', hint);
-  assert.deepEqual(corrections('en-GB'), ['am']);
+  assert.deepEqual(corrections('en-GB'), ['are', 'am']);
   const [swedish] = await updateGrammarException(entry, { ...entry, language: 'sv' });
   assert.deepEqual(corrections(), ['are', 'are', 'am']);
   const different = documentGrammar(doc)[2];
@@ -59,14 +59,14 @@ test('a delayed initial exception read cannot restore hints suppressed by a late
   assert.deepEqual(await loadGrammarExceptions(), entries);
 });
 
-test('a named tense diagnostic matches its construction across subjects and keeps unrelated deletions', async t => {
+test('a tense entry follows the subject and auxiliary across different participles', async t => {
   useBridge(t, grammarBridge());
-  const text = 'Dread have already begun to grow. Grief have started have to fade. They have have finished.';
+  const text = 'Dread have already begun to grow. Dread have started to fade. Grief have started have to fade. They have have finished.';
   const doc = schema.node('doc', null, schema.node('paragraph', null, schema.text(text)));
   const before = documentGrammar(doc);
-  assert.equal(before.filter(h => h.requiresChoice).length, 2);
+  assert.equal(before.filter(h => h.requiresChoice).length, 3);
   await addGrammarException('en-US', before[0]);
-  assert.deepEqual(documentGrammar(doc).map(h => h.rule), ['wraiter:interrupted-infinitive', 'wraiter:repeated-auxiliary']);
+  assert.deepEqual(documentGrammar(doc).map(h => h.rule), ['wraiter:perfect-agreement', 'wraiter:interrupted-infinitive', 'wraiter:repeated-auxiliary']);
 });
 
 test('a change from another browser window updates already cached manuscript hints', async t => {

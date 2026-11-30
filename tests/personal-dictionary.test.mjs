@@ -15,7 +15,8 @@ test('saved exceptions preserve the proposed edit, scope and language after a re
   const open = () => grammarExceptionStore({ read: () => disk, write: json => { disk = json; } });
   const store = open(), hint = suggestion('had ', '');
   const [entry] = await store.add(hint);
-  assert.equal(entry.key, hint.scope.id);
+  assert.equal(entry.scope.words, 'had');
+  assert.equal(entry.key, JSON.stringify([hint.scope.id, 'had']));
   await Promise.all([
     store.add({ ...hint, original: 'had', rule: 'other', language: 'en-GB' }),
     store.add(suggestion('had', 'has')), store.add(suggestion('had', '', 'sv-SE'))
@@ -49,6 +50,7 @@ test('legacy phrases that describe one construction merge and unidentified entri
   const store = grammarExceptionStore({ read: () => disk, write: json => { disk = json; } });
   const [active, inactive] = await store.list();
   assert.equal(active.scope.id, 'did-base');
+  assert.equal(active.scope.words, 'did went');
   assert.equal(inactive.scope.kind, 'phrase');
   assert.deepEqual(JSON.parse(disk), rows);
   await store.add(suggestion('has', ''));
@@ -56,6 +58,24 @@ test('legacy phrases that describe one construction merge and unidentified entri
   assert.equal(JSON.parse(disk)[0].scope.kind, 'pattern');
   await store.remove(inactive);
   assert.equal((await store.list()).length, 2);
+});
+
+test('old construction-wide entries narrow to the recorded verb and stay independently editable after restart', async () => {
+  const old = (example, original, replacement) => ({ language: 'en', original, replacement, rule: 'wraiter:did-base', reason: '',
+    scope: { kind: 'pattern', id: 'did-base', example, offset: example.indexOf(original) } });
+  const initial = [old('They did went', 'went', 'go'), old('I DID NOT WENT', 'WENT', 'GO')];
+  let disk = JSON.stringify(initial);
+  const open = () => grammarExceptionStore({ read: () => disk, write: json => { disk = json; } });
+  const store = open();
+  const [went] = await store.list();
+  assert.equal(went.scope.words, 'did went');
+  assert.deepEqual(JSON.parse(disk), initial);
+  const saw = old('they did not saw', 'saw', 'see');
+  const entries = await store.add(saw);
+  assert.deepEqual(entries.map(entry => entry.scope.words), ['did went', 'did saw']);
+  assert.deepEqual(await open().list(), entries);
+  await open().remove(went);
+  assert.deepEqual((await store.list()).map(entry => entry.scope.words), ['did saw']);
 });
 
 test('invalid changes and failed or malformed storage preserve existing data', async () => {
