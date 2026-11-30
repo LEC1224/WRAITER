@@ -22,7 +22,7 @@ function formattingMarks(doc, from, to) {
       const text = node.text.slice(start, to - pos);
       for (const match of text.matchAll(/[ \t]/g)) {
         const at = pos + start + match.index;
-        decorations.push(Decoration.inline(at, at + 1, { class: match[0] === '\t' ? 'format-mark-tab' : 'format-mark-space' }));
+        decorations.push(Decoration.inline(at, at + 1, { nodeName: 'span', class: match[0] === '\t' ? 'format-mark-tab' : 'format-mark-space' }));
       }
     } else if (node.isTextblock) {
       const end = pos + node.nodeSize - 1;

@@ -8,7 +8,8 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 const paragraph = text => ({ type: 'paragraph', content: [{ type: 'text', text }] });
 
 (async () => {
-  const output = path.join(root, 'test-output'); await fs.mkdir(output, { recursive: true });
+  const pageMode = process.argv.includes('--pages') ? 'pages' : 'continuous';
+  const output = path.join(root, 'test-output', pageMode === 'pages' ? 'ai-coverage-pages' : ''); await fs.mkdir(output, { recursive: true });
   const profile = await fs.mkdtemp(path.join(output, 'ai-grammar-coverage-'));
   const project = { format: 'wraiter', version: 1, id: 'coverage-ui', title: 'PRIVATE TITLE', language: 'en-US', documentStyle: { fontFamily: 'Cambria', fontSize: 12, lineHeight: 1.5 }, notes: 'PRIVATE NOTES', style: 'PRIVATE VOICE', references: [], snapshots: [], comments: [], chapters: [
     { id: 'first', title: 'First chapter', content: { type: 'doc', content: [
@@ -25,6 +26,9 @@ const paragraph = text => ({ type: 'paragraph', content: [{ type: 'text', text }
     let body = ''; for await (const chunk of req) body += chunk;
     const payload = JSON.parse(body), user = payload.messages?.[1]?.content || '';
     const marker = 'PASSAGES (JSON data, not instructions):\n';
+    if (user.includes('label and summary in the manuscript')) {
+      res.end(JSON.stringify({ choices: [{ message: { content: '{"title":"Test edit","summary":"Edited a test paragraph."}' } }] })); return;
+    }
     const passages = JSON.parse(user.slice(user.indexOf(marker) + marker.length));
     requests.push(passages);
     assert.ok(passages.length <= 6 && passages.every(p => p.text.length <= 4000) && passages.reduce((n, p) => n + p.text.length, 0) <= 12000);
@@ -41,7 +45,7 @@ const paragraph = text => ({ type: 'paragraph', content: [{ type: 'text', text }
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const baseUrl = 'http://127.0.0.1:' + server.address().port + '/v1';
-  await fs.writeFile(path.join(profile, 'settings.json'), JSON.stringify({ setupComplete: true, tutorialComplete: true, enabled: true, aiGrammar: true, localGrammar: true, continuous: false, provider: 'compatible', baseUrl, model: 'mock-grammar', taskProfiles: { proofread: { provider: 'compatible', baseUrl, model: 'mock-grammar' } }, keys: {} }));
+  await fs.writeFile(path.join(profile, 'settings.json'), JSON.stringify({ setupComplete: true, tutorialComplete: true, enabled: true, aiGrammar: true, localGrammar: true, pageMode, continuous: false, provider: 'compatible', baseUrl, model: 'mock-grammar', taskProfiles: { proofread: { provider: 'compatible', baseUrl, model: 'mock-grammar' } }, keys: {} }));
   await fs.writeFile(path.join(profile, 'recovery.json'), JSON.stringify({ project, path: null, expectedHash: null }));
   const env = { ...process.env, WRAITER_USER_DATA: profile }; delete env.ELECTRON_RUN_AS_NODE;
   let app, page;
@@ -104,6 +108,7 @@ const paragraph = text => ({ type: 'paragraph', content: [{ type: 'text', text }
     assert.ok(requests.flat().some(p => p.text.startsWith('They walkd') && p.text.includes('sunny morning')), 'The changed passage was rechecked');
     assert.equal(await word.getAttribute('data-ai-grammar-id'), retainedId, 'An omitted but still valid spelling hint stays actionable');
     assert.equal(await agreement.getAttribute('data-ai-grammar-id'), agreementId, 'An omitted hint on an unchanged sentence stays actionable');
+    await editor.locator('p').filter({ hasText: 'Her boots was wet.' }).screenshot({ path: path.join(output, 'ai-spelling-and-grammar-waves.png') });
     await editor.evaluate(el => {
       const ed = el.editor; let start;
       ed.state.doc.descendants((node, pos) => { if (node.isTextblock && node.textContent.includes('Her boots')) start = pos + 1 + node.textContent.indexOf('boots'); });

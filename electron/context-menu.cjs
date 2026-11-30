@@ -9,7 +9,7 @@ function editorMenuContext(value) {
   const hint = value.grammarHint;
   if (context.aiEnabled && !context.blocked && typeof hint?.preview === 'string' && hint.preview.length <= 104 &&
       typeof hint.reviewOnly === 'boolean' && (hint.preview.length || hint.reviewOnly) && !/[\p{Cc}\p{Bidi_Control}\u2028\u2029]/u.test(hint.preview)) {
-    context.grammarHint = { preview: hint.preview, reviewOnly: hint.reviewOnly };
+    context.grammarHint = { preview: hint.preview, reviewOnly: hint.reviewOnly, kind: hint.kind === 'spelling' ? 'spelling' : 'grammar' };
   }
   const local = value.localHint;
   if (!context.blocked && ['spelling', 'grammar'].includes(local?.category) && Array.isArray(local.previews) && local.previews.length <= 5 &&
@@ -68,9 +68,9 @@ function contextMenuTemplate(params, context, handlers, shortcuts = {}) {
     items.push(action(editor.localHint.requiresChoice ? 'Choose verb tense in grammar review…' : 'Review local spelling and grammar…', 'review-local-hint'), separator);
   }
   if (params.isEditable && editor?.grammarHint) {
-    const { preview, reviewOnly } = editor.grammarHint, label = preview.replace(/&/g, '&&');
-    if (reviewOnly) items.push(action(label ? 'Review AI grammar: ' + label : 'Review AI grammar suggestion…', 'review-grammar-hint'));
-    else items.push(action('AI grammar: ' + label, 'apply-grammar-hint'), action('Explain suggestion…', 'review-grammar-hint'));
+    const { preview, reviewOnly, kind } = editor.grammarHint, label = preview.replace(/&/g, '&&');
+    if (reviewOnly) items.push(action(label ? `Review AI ${kind}: ${label}` : `Review AI ${kind} suggestion…`, 'review-grammar-hint'));
+    else items.push(action(`AI ${kind}: ${label}`, 'apply-grammar-hint'), action('Explain suggestion…', 'review-grammar-hint'));
     items.push(separator);
   }
   items.push(...(editor ? [action('Undo', 'undo', editor.canUndo && !editor.blocked, 'Ctrl+Z'), action('Redo', 'redo', editor.canRedo && !editor.blocked, 'Ctrl+Y')] : [{ role: 'undo', enabled: flags.canUndo !== false }, { role: 'redo', enabled: flags.canRedo !== false }]), separator,

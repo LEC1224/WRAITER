@@ -207,7 +207,7 @@ function hintDecoration(hint) {
   const description = hint.reason + (hint.replacement === null ? '' : hint.replacement === '' ?
     ' Remove “' + hint.original.trim() + '”.' : ' Suggested wording is “' + hint.replacement + '”.');
   return Decoration.inline(hint.from, hint.to, {
-    class: hint.category === 'spelling' ? 'local-spelling-hint' : 'local-grammar-hint',
+    nodeName: 'span', class: hint.category === 'spelling' ? 'local-spelling-hint' : 'local-grammar-hint',
     'data-local-grammar-id': hint.id, title: description, 'aria-description': description
   }, { hint });
 }

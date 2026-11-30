@@ -76,7 +76,7 @@ import LocalGrammarDialog from './LocalGrammarDialog.jsx';
 import PersonalDictionary from './PersonalDictionary.jsx';
 import useInlineGrammar from './useInlineGrammar.js';
 import AIGrammarHints from './AIGrammarHints.jsx';
-import { grammarCorrectionTransaction, grammarHintForMenu, grammarMenuPreview } from './ai-grammar.js';
+import { aiHintKind, grammarCorrectionTransaction, grammarHintForMenu, grammarMenuPreview } from './ai-grammar.js';
 import { grammarKey, localGrammarHintForMenu } from './local-grammar.js';
 import { addPersonalWord } from './offline-grammar-client.js';
 import { addGrammarException } from './personal-grammar-exceptions.js';
@@ -1663,7 +1663,8 @@ export default function App() {
     const localReplacements = localHint && !localHint.requiresChoice ? (localHint.alternatives || (typeof localHint.replacement === 'string' ? [localHint.replacement] : [])) : [];
     const localMenu = localHint && { category: localHint.category, requiresChoice: localHint.requiresChoice, scopeKind: localHint.scope?.kind, previews: localReplacements.map(replacement => grammarMenuPreview({ ...localHint, replacement })), canAdd: localHint.category === 'spelling' && /^\p{L}+(?:[’'-]\p{L}+)*$/u.test(localHint.original) && localHint.original.length <= 100 };
     editorMenuRef.current = { id: request.id, editor: current, projectId: projectRef.current.id, chapterId: activeId, doc: current.state.doc, selection: selection.toJSON(), linkPosition, linkHref: clickedLink?.getAttribute('href'), grammarHint, localHint, localReplacements, language: grammarKey.getState(current.state)?.language };
-    return { editor: true, ...(grammarHint && { grammarHint: grammarMenuPreview(grammarHint) }), ...(localMenu && { localHint: localMenu }), hasImage: !!selectedImage(current), hasLink: !!clickedLink || current.isActive('link'), hasSelection: !selection.empty, hasTextSelection: !selection.empty && !!current.state.doc.textBetween(selection.from, selection.to, '\n', '\n').trim(), blocked: !!requestRef.current, canUndo: undo.canUndo, canRedo: undo.canRedo, canCopyFormatting: !!shape, canPasteFormatting: !!shape && !!formatting, canSplitChapter: !!chapterSplitPlan(current.state), aiEnabled: prefsRef.current.enabled, hasSuggestion: !!suggestion?.text && suggestion.kind !== 'loading' };
+    const aiMenu = grammarHint && { ...grammarMenuPreview(grammarHint), kind: aiHintKind(grammarHint.category) };
+    return { editor: true, ...(aiMenu && { grammarHint: aiMenu }), ...(localMenu && { localHint: localMenu }), hasImage: !!selectedImage(current), hasLink: !!clickedLink || current.isActive('link'), hasSelection: !selection.empty, hasTextSelection: !selection.empty && !!current.state.doc.textBetween(selection.from, selection.to, '\n', '\n').trim(), blocked: !!requestRef.current, canUndo: undo.canUndo, canRedo: undo.canRedo, canCopyFormatting: !!shape, canPasteFormatting: !!shape && !!formatting, canSplitChapter: !!chapterSplitPlan(current.state), aiEnabled: prefsRef.current.enabled, hasSuggestion: !!suggestion?.text && suggestion.kind !== 'loading' };
   }
   function runEditorMenuAction(action) {
     const context = editorMenuRef.current, current = editorRef.current;

@@ -14,6 +14,8 @@
   --titlebar: #f4f5f7;
   --text: #24272c;
   --ink: #202124;
+  --grammar-underline: #4b88dc;
+  --spelling-underline: #d84a4a;
   --muted: #59616d;
   --faint: #69717c;
   --line: #d5d9df;
@@ -377,8 +379,8 @@ h1, h2, h3, p { margin-top: 0; }
 .manuscript p.is-editor-empty:first-child::before { content: attr(data-placeholder); float: left; height: 0; color: var(--faint); pointer-events: none; }
 .manuscript .tracked-insert { color: inherit; text-decoration: underline; text-decoration-color: var(--accent); text-decoration-thickness: 2px; text-underline-offset: 3px; background: color-mix(in srgb, var(--accent) 9%, transparent); cursor: pointer; }
 .manuscript .tracked-delete { color: inherit; text-decoration: line-through; text-decoration-color: #c65c63; background: color-mix(in srgb, #c65c63 12%, transparent); cursor: pointer; }
-.local-grammar-hint { text-decoration: underline wavy #4b88dc; text-underline-offset: 3px; }
-.local-spelling-hint { text-decoration: underline wavy #d84a4a; text-underline-offset: 3px; }
+.local-grammar-hint { text-decoration: underline wavy var(--grammar-underline); text-underline-offset: 3px; }
+.local-spelling-hint { text-decoration: underline wavy var(--spelling-underline); text-underline-offset: 3px; }
 .manuscript { counter-reset: manuscript-footnote manuscript-endnote; }
 .manuscript .note-marker { font-size: 0; }
 .manuscript .note-marker::after { font-size: 10px; }
@@ -1415,7 +1417,28 @@ button.severity-pill:hover { background:color-mix(in srgb,var(--severity) 18%,va
 .manuscript .note-marker:hover { background: var(--accent-soft); outline: 1px solid var(--accent); }
 .manuscript .note-marker.ProseMirror-selectednode { outline: 2px solid currentColor; }
 /* AI findings are view decorations and never part of manuscript content. */
-.manuscript .ai-grammar-hint { text-decoration-line: underline; text-decoration-style: wavy; text-decoration-color: #a269d3; text-underline-offset: 4px; cursor: pointer; }
+/* A crest and trough followed by a gap. Inline backgrounds repeat on each
+   wrapped line and leave manuscript highlights and text color intact. */
+.manuscript .ai-grammar-hint {
+  --ai-wave-color: var(--grammar-underline);
+  background-image:
+    radial-gradient(ellipse 3px 2px at 3px 100%, transparent 40%, var(--ai-wave-color) 55% 90%, transparent 100%),
+    radial-gradient(ellipse 3px 2px at 8px 0, transparent 40%, var(--ai-wave-color) 55% 90%, transparent 100%);
+  background-size: 13px 2px;
+  background-position: left bottom 2px, left bottom;
+  background-repeat: repeat-x;
+  box-decoration-break: clone;
+  padding-bottom: 2px;
+  cursor: pointer;
+}
+.manuscript .ai-grammar-hint[data-ai-hint-kind="spelling"] { --ai-wave-color: var(--spelling-underline); }
+/* Separate decoration spans keep both checkers' descriptions and menu targets.
+   Draw one wave where they flag the same text. */
+.manuscript .ai-grammar-hint :is(.local-spelling-hint, .local-grammar-hint),
+.manuscript :is(.local-spelling-hint, .local-grammar-hint):has(.ai-grammar-hint) { text-decoration-line: none; }
+@media (forced-colors: active) {
+  .manuscript [data-ai-hint-kind].ai-grammar-hint { background-image: none; text-decoration: underline wavy Highlight 2px; text-underline-offset: 4px; }
+}
 .ai-grammar-status { display: flex; align-items: center; gap: 6px; padding: 4px 18px; font-size: 11px; color: var(--muted); }
 .ai-grammar-status button { border: 0; padding: 2px; color: inherit; background: transparent; text-align: left; font: inherit; cursor: pointer; }
 .ai-grammar-status button:disabled { opacity: 1; cursor: default; }

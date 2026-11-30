@@ -144,7 +144,7 @@ export default function Settings({ initialTab, initialTask, prefs, updatePrefs, 
         <label className="check-label"><input type="checkbox" checked={!!draft.aiGrammar} onChange={event => set('aiGrammar', event.target.checked)} />AI grammar hints while typing</label>
         <p className="small-muted"><strong>AI-heavy:</strong> Checks the text on your screen first and scans the rest of the manuscript in the background, including pasted text and chapters you have not opened. Edits are queued after about half a second. These checks can use many requests and tokens. Cloud providers may charge or use your allowance, {isWeb ? 'through your own API account.' : 'and local models use your computer’s resources.'}</p>
         <p className="small-muted">Uses your proofreading connection. Only manuscript passages are sent, without notes, comments, reference material or chapter titles. Unchanged results are reused. Suggestions never change text automatically; turn this off to stop background checks.</p>
-        <p className="small-muted">Hover a purple underline to see why it was flagged and what the AI suggests. Click it to apply or ignore. AI hints require AI to be enabled; choose their model under Connections → Proofreading review.</p>
+        <p className="small-muted">AI hints use a broken wave, red for spelling and blue for grammar. Hover for the explanation or click to apply or ignore the suggestion. Enable AI and choose a model under Connections → Proofreading review.</p>
       </>}
       {tab === 'appearance' && <>
         <label className="check-label"><input type="checkbox" checked={!!draft.showFormattingMarks} onChange={event => set('showFormattingMarks', event.target.checked)} />Show spaces, tabs and paragraph marks</label>

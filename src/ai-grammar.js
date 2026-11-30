@@ -23,10 +23,15 @@ export function outsideCheckedPassages(hints, passages) {
     return !(passage && hint.from >= passage.from && hint.to <= passage.to);
   });
 }
+export function aiHintKind(category) {
+  return category === 'spelling' || category === 'wrong-word-typo' ? 'spelling' : 'grammar';
+}
+
 function hintDecoration(hint) {
+  const kind = aiHintKind(hint.category);
   return Decoration.inline(hint.from, hint.to, {
-    class: 'ai-grammar-hint', 'data-ai-grammar-id': hint.id,
-    'aria-description': ['AI grammar suggestion.', hint.reason, hint.replacement ? `Suggested wording: ${hint.replacement}` : 'Remove the underlined text.'].filter(Boolean).join(' ')
+    nodeName: 'span', class: 'ai-grammar-hint', 'data-ai-grammar-id': hint.id, 'data-ai-hint-kind': kind,
+    'aria-description': [`AI ${kind} suggestion.`, hint.reason, hint.replacement ? `Suggested wording: ${hint.replacement}` : 'Remove the underlined text.'].filter(Boolean).join(' ')
   }, { hint });
 }
 
@@ -232,7 +237,7 @@ export function grammarMenuPreview({ original, replacement }) {
 
 export function aiGrammarTransaction(state, hint) {
   if (!hint || !aiGrammarKey.getState(state)?.hints.includes(hint) || hint.to > state.doc.content.size || state.doc.textBetween(hint.from, hint.to, '', '\n') !== hint.original) throw new Error('This passage changed. Wait for a fresh grammar check.');
-  return grammarCorrectionTransaction(state, hint, 'Apply AI grammar hint');
+  return grammarCorrectionTransaction(state, hint, `Apply AI ${aiHintKind(hint.category)} hint`);
 }
 
 // Both local and AI suggestions must preserve marks, comments, tracked edits

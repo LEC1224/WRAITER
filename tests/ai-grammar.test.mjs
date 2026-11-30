@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { EditorState, TextSelection } from '@tiptap/pm/state';
 import { history, undo } from '@tiptap/pm/history';
 import { editorialSchema as schema } from '../electron/editor-schema.mjs';
-import { AIGrammar, aiGrammarKey, inlineGrammarPassage, inlineGrammarPassages, inlineGrammarFindings, grammarContext, mapGrammarHint, grammarHintForMenu, grammarMenuPreview, aiGrammarTransaction, outsideCheckedPassages } from '../src/ai-grammar.js';
+import { AIGrammar, aiGrammarKey, aiHintKind, inlineGrammarPassage, inlineGrammarPassages, inlineGrammarFindings, grammarContext, mapGrammarHint, grammarHintForMenu, grammarMenuPreview, aiGrammarTransaction, outsideCheckedPassages } from '../src/ai-grammar.js';
 import { trackedEditor, trackModeKey } from '../src/tracked-editor.js';
 
 const plugins = () => [...AIGrammar.config.addProseMirrorPlugins(), ...trackedEditor(() => {}).config.addProseMirrorPlugins(), history()];
@@ -51,6 +51,11 @@ test('AI decorations do not alter manuscript and clear when their sentence punct
   state = state.apply(state.tr.insertText('!', 16));
   assert.equal(aiGrammarKey.getState(state).hints.length, 0);
   assert.throws(() => aiGrammarTransaction(state, hints[0]), /changed/);
+});
+
+test('AI spelling and real-word typos share the spelling color and contextual issues use the grammar color', () => {
+  for (const category of ['spelling', 'wrong-word-typo']) assert.equal(aiHintKind(category), 'spelling');
+  for (const category of ['grammar', 'agreement-tense', 'punctuation', 'capitalization', 'wrong-word-meaning']) assert.equal(aiHintKind(category), 'grammar');
 });
 
 function publishFinding(state, paragraphIndex = 0, original = 'walkd', replacement = 'walked', category = 'grammar') {
