@@ -99,15 +99,20 @@ source, and precompiled bridge live in `tools/local-grammar/`. After editing
 Then run `node tools/prepare-offline-grammar.cjs` and the IPC tests to stage and
 exercise the new bridge. The bundled Java runtime is a JRE, not a compiler.
 
-Useful checks include `npm test`, `npm run test:offline-grammar`,
-`npm run test:offline-grammar-large`, `npm run test:offline-grammar-paragraph`,
-and `npm run test:large`. The desktop
-tests use isolated synthetic profiles; `npm run test:offline-dictionaries`
-checks Swedish and Polish, and `npm run test:offline-network` records attempted
-HTTP(S) requests from Chromium startup. The local-process test also verifies
-that the socket restriction is active. `tests/offline-grammar-soak-ui.cjs` exercises
-repeated offline checks, replacements, stale-hint removal, and memory sampling
-in a hidden synthetic desktop session.
+Run `npm test` for the unit suite. On Windows, run UI checks on a private
+desktop so the editor can keep keyboard focus while tests open and restart
+their own WRAITER windows. From the repository root, use
+`python tools/windows-background-test.py tests/offline-grammar-ui.cjs`.
+Set `WRAITER_EXECUTABLE` to select a packaged executable. The test uses its
+own synthetic profile.
+
+The same runner accepts `tests/offline-grammar-large-ui.cjs`,
+`tests/offline-grammar-paragraph-ui.cjs`, and `tests/large-manuscript-ui.cjs`.
+`tests/offline-dictionaries-ui.cjs` checks Swedish and Polish.
+`tests/offline-network-ui.cjs` records attempted HTTP(S) requests from
+Chromium startup. The local-process test also verifies that the socket
+restriction is active. `tests/offline-grammar-soak-ui.cjs` exercises repeated
+checks, replacements, stale-hint removal, and memory sampling.
 
 `tools/extract-grammar-examples.py` and `tools/benchmark-grammar-corpus.mjs`
 provide a diagnostic using LanguageTool's own rule examples. The examples are

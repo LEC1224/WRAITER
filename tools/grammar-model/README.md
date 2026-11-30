@@ -97,9 +97,9 @@ A diagnostic that asks the author to choose a tense earns detection credit
 only. These counts come from short synthetic passages.
 
 ```powershell
-node tools/grammar-model/benchmark-app.cjs PATH-TO-OLD-EXE tools/grammar-model/eval-terra.jsonl test-output/before.json
-node tools/grammar-model/benchmark-app.cjs PATH-TO-NEW-EXE tools/grammar-model/eval-terra.jsonl test-output/after.json
-node tools/grammar-model/score.mjs holdout tools/grammar-model/eval-terra.jsonl test-output/before.json test-output/after.json test-output/model-score.json
+python tools/windows-background-test.py tools/grammar-model/benchmark-app.cjs PATH-TO-OLD-EXE tools/grammar-model/eval-fiction-constructions.jsonl test-output/before.json
+python tools/windows-background-test.py tools/grammar-model/benchmark-app.cjs PATH-TO-NEW-EXE tools/grammar-model/eval-fiction-constructions.jsonl test-output/after.json
+node tools/grammar-model/score.mjs holdout tools/grammar-model/eval-fiction-constructions.jsonl test-output/before.json test-output/after.json test-output/model-score.json
 ```
 
 Use the same commands with `eval-noise-terra.jsonl` to stress-test false
