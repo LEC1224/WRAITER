@@ -123,6 +123,28 @@ function normalizeCategory(value) {
   return CATEGORIES.includes(value) ? value : aliases[String(value || '').toLowerCase()] || null;
 }
 
+const spellingWords = /[\p{L}\p{M}\p{N}]+(?:[-'’‐‑][\p{L}\p{M}\p{N}]+)*/gu;
+const wholeWord = new RegExp('^(?:' + spellingWords.source + ')$', 'u');
+
+// Models sometimes quote an entire sentence to fix one misspelling. Find the
+// whole word whose replacement produces exactly the same edit, before wider
+// quotes can hide independent findings as overlaps.
+function pinpointSpelling(text, start, original, replacement) {
+  const common = Math.min(original.length, replacement.length);
+  let prefix = 0, suffix = 0;
+  while (prefix < common && original[prefix] === replacement[prefix]) prefix++;
+  while (suffix < common - prefix && original.at(-1 - suffix) === replacement.at(-1 - suffix)) suffix++;
+  const from = start + prefix, to = start + original.length - suffix;
+  for (const word of text.matchAll(spellingWords)) {
+    if (word.index > from) break;
+    const end = word.index + word[0].length;
+    if (end < to) continue;
+    const corrected = text.slice(word.index, from) + replacement.slice(prefix, replacement.length - suffix) + text.slice(to, end);
+    if (wholeWord.test(corrected)) return { start: word.index, original: word[0], replacement: corrected };
+  }
+  return { start, original, replacement };
+}
+
 function parseProofreadResult(raw, input, { strictLocation = false, errorsOnly = false } = {}) {
   const request = validateProofreadRequest(input), parsed = parseJSON(raw);
   if (!object(parsed) || !Array.isArray(parsed.findings) || parsed.findings.length > 500) throw new Error('The proofreading model returned an invalid findings list.');
@@ -138,7 +160,10 @@ function parseProofreadResult(raw, input, { strictLocation = false, errorsOnly =
     const start = locateOriginal(passage.text, value.original, value.start, value.occurrence, strictLocation, value.context);
     if (start < 0 || value.replacement === value.original) continue;
     const reason = typeof value.reason === 'string' ? value.reason.trim().slice(0, 800) : '';
-    candidates.push({ passageId: passage.id, start, end: start + value.original.length, original: value.original, replacement: value.replacement, severity, category, reason, order: passage.order });
+    const edit = errorsOnly && (category === 'spelling' || category === 'wrong-word-typo')
+      ? pinpointSpelling(passage.text, start, value.original, value.replacement)
+      : { start, original: value.original, replacement: value.replacement };
+    candidates.push({ passageId: passage.id, ...edit, end: edit.start + edit.original.length, severity, category, reason, order: passage.order });
   }
   const rank = { definite: 0, likely: 1, optional: 2 };
   candidates.sort((a, b) => a.order - b.order || a.start - b.start || rank[a.severity] - rank[b.severity] || (a.end - a.start) - (b.end - b.start));

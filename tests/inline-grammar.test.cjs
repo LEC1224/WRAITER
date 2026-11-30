@@ -91,3 +91,33 @@ test('a unique verbatim quote identifies a repeated error even with an incorrect
   const result = await runInlineProofread({ async generateStructured() { return JSON.stringify({ findings }); } }, {}, '', input);
   assert.deepEqual(result.findings.map(finding => finding.start), [text.indexOf('form'), text.lastIndexOf('form')]);
 });
+
+test('guided local checks request findings directly and size the output window for the batch', async () => {
+  const calls = [];
+  const providers = { async generateStructured(settings, key, prompt, signal, schema) {
+    calls.push({ cap: settings.agentTokenCap, schema }); return '{"findings":[]}';
+  } };
+  for (const text of ['He go.', 'A long paragraph. '.repeat(100)]) {
+    await runInlineProofread(providers, { provider: 'ollama', tokenCap: 64 }, '', { ...request(), passages: [{ id: 'p1', text }] });
+  }
+  assert.deepEqual(calls.map(call => call.cap), [2048, 8192]);
+  const item = calls[0].schema.properties.findings.items;
+  assert.deepEqual(item.properties.passageId.enum, ['p1']);
+  assert.deepEqual(item.properties.severity.enum, ['definite', 'likely']);
+  assert.ok(!item.properties.category.enum.includes('phrasing') && !item.required.includes('context'));
+});
+
+test('sentence quotes and single-letter spelling fixes underline precisely the changed word', async () => {
+  const text = 'Two brigt lmaps glowed. They were alot dimmer.';
+  const input = { ...request(), passages: [{ id: 'p1', text }] };
+  const candidates = [
+    { original: 'Two brigt lmaps glowed.', replacement: 'Two bright lmaps glowed.' },
+    { original: 'Two brigt lmaps glowed.', replacement: 'Two brigt lamps glowed.' },
+    { original: 't', replacement: 'ht', start: text.indexOf('brigt') + 4 },
+    { original: 'alot', replacement: 'a lot' }
+  ].map(item => ({ ...item, passageId: 'p1', severity: 'definite', category: 'spelling' }));
+  const result = await runInlineProofread({ async generateStructured() { return JSON.stringify({ findings: candidates }); } }, {}, '', input);
+  assert.deepEqual(result.findings.map(finding => [text.slice(finding.start, finding.end), finding.original, finding.replacement]), [
+    ['brigt', 'brigt', 'bright'], ['lmaps', 'lmaps', 'lamps'], ['alot', 'alot', 'a lot']
+  ]);
+});
