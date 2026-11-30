@@ -84,8 +84,20 @@ function parseJSON(text) {
   throw new Error('The proofreading model did not return a valid findings list. Try another model or a smaller scope.');
 }
 
-function locateOriginal(text, original, start, occurrence, strictLocation) {
+function uniqueOffset(text, quote) {
+  const at = text.indexOf(quote);
+  return at >= 0 && text.indexOf(quote, at + 1) < 0 ? at : -1;
+}
+
+function locateOriginal(text, original, start, occurrence, strictLocation, context) {
+  // A copied phrase can identify the right instance of a repeated word even
+  // when the model miscounts UTF-16 offsets or points at the other instance.
+  if (strictLocation && typeof context === 'string' && context.length > original.length && context.length <= text.length) {
+    const phrase = uniqueOffset(text, context), inside = uniqueOffset(context, original);
+    if (phrase >= 0 && inside >= 0) return phrase + inside;
+  }
   if (Number.isInteger(start) && start >= 0 && text.slice(start, start + original.length) === original) return start;
+  if (strictLocation) return uniqueOffset(text, original);
   const matches = []; let offset = 0;
   while (matches.length < 100) {
     const found = text.indexOf(original, offset);
@@ -93,7 +105,6 @@ function locateOriginal(text, original, start, occurrence, strictLocation) {
     matches.push(found); offset = found + Math.max(1, original.length);
   }
   if (matches.length === 1) return matches[0];
-  if (strictLocation) return -1;
   if (Number.isInteger(occurrence) && occurrence > 0 && occurrence <= matches.length) return matches[occurrence - 1];
   if (Number.isInteger(start) && matches.length) return matches.reduce((best, value) => Math.abs(value - start) < Math.abs(best - start) ? value : best, matches[0]);
   return -1;
@@ -123,7 +134,8 @@ function parseProofreadResult(raw, input, { strictLocation = false, errorsOnly =
     const severity = normalizeSeverity(value.severity), category = normalizeCategory(value.category);
     if (errorsOnly && (severity === 'optional' || category === 'phrasing' || category === 'consistency')) continue;
     if (!passage || !severity || !category || typeof value.original !== 'string' || !value.original || value.original.length > 4000 || typeof value.replacement !== 'string' || value.replacement.length > 4000 || /\0/.test(value.replacement)) continue;
-    const start = locateOriginal(passage.text, value.original, value.start, value.occurrence, strictLocation);
+    if (errorsOnly && /[\r\n]/.test(value.replacement)) continue;
+    const start = locateOriginal(passage.text, value.original, value.start, value.occurrence, strictLocation, value.context);
     if (start < 0 || value.replacement === value.original) continue;
     const reason = typeof value.reason === 'string' ? value.reason.trim().slice(0, 800) : '';
     candidates.push({ passageId: passage.id, start, end: start + value.original.length, original: value.original, replacement: value.replacement, severity, category, reason, order: passage.order });

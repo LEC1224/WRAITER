@@ -53,9 +53,9 @@ test('AI decorations do not alter manuscript and clear when their sentence punct
   assert.throws(() => aiGrammarTransaction(state, hints[0]), /changed/);
 });
 
-function publishFinding(state, paragraphIndex = 0, original = 'walkd', replacement = 'walked') {
+function publishFinding(state, paragraphIndex = 0, original = 'walkd', replacement = 'walked', category = 'grammar') {
   const passage = inlineGrammarPassages(state)[paragraphIndex], start = passage.text.indexOf(original);
-  const [hint] = inlineGrammarFindings({ findings: [{ ...finding(original, replacement), passageId: passage.id, start, end: start + original.length }] }, passage);
+  const [hint] = inlineGrammarFindings({ findings: [{ ...finding(original, replacement), category, passageId: passage.id, start, end: start + original.length }] }, passage);
   return { state: state.apply(state.tr.setMeta(aiGrammarKey, [hint])), hint, passage };
 }
 
@@ -95,6 +95,21 @@ test('another sentence can change while a hint stays, but its own subject or wor
   const moved = publishFinding(stateFor([paragraph('The sun shone. She walkd home.')]));
   const next = mapGrammarHint(moved.hint, moved.state.tr.insertText('bright ', 5));
   assert.equal(next.from, moved.hint.from + 7); assert.equal(next.context.text, 'She walkd home.');
+});
+
+test('spelling follows the complete word as the same sentence changes, including in a late response', () => {
+  const { state, hint } = publishFinding(stateFor([paragraph('She saw “hinjt” here.')]), 0, 'hinjt', 'hint', 'spelling');
+  const tr = state.tr.insertText('They', 1, 4);
+  const moved = mapGrammarHint(hint, tr);
+  assert.equal(moved.id, hint.id); assert.equal(moved.from, hint.from + 1);
+  assert.equal(mapGrammarHint(hint, state.tr.insertText(' today', hint.to + 1)), hint);
+  for (const edit of [
+    state.tr.delete(hint.to - 2, hint.to - 1), state.tr.insertText('x', hint.from), state.tr.insertText('s', hint.to),
+    state.tr.insertText('’s', hint.to), state.tr.insertText('pre-', hint.from), state.tr.insertText('\u0301', hint.to),
+    state.tr.insertText('𐐀', hint.to), state.tr.addMark(hint.from, hint.to, schema.marks.trackedChange.create({ id: 'change', kind: 'delete' }))
+  ]) assert.equal(mapGrammarHint(hint, edit), null);
+  const contextual = publishFinding(stateFor([paragraph('She came form home.')]), 0, 'form', 'from', 'wrong-word-typo');
+  assert.equal(mapGrammarHint(contextual.hint, contextual.state.tr.insertText('likes', 5, 9)), null, 'Real-word mix-ups still depend on their sentence');
 });
 
 test('new complete sentences can be appended without hiding an earlier hint; extending its sentence invalidates it', () => {

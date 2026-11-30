@@ -12,8 +12,8 @@ const paragraph = text => ({ type: 'paragraph', content: [{ type: 'text', text }
   const profile = await fs.mkdtemp(path.join(output, 'ai-grammar-coverage-'));
   const project = { format: 'wraiter', version: 1, id: 'coverage-ui', title: 'PRIVATE TITLE', language: 'en-US', documentStyle: { fontFamily: 'Cambria', fontSize: 12, lineHeight: 1.5 }, notes: 'PRIVATE NOTES', style: 'PRIVATE VOICE', references: [], snapshots: [], comments: [], chapters: [
     { id: 'first', title: 'First chapter', content: { type: 'doc', content: [
-      paragraph('She walkd home. A quiet morning followed.'), paragraph('The lmap blinked.'),
-      ...Array.from({ length: 6 }, (_, i) => paragraph('The room number ' + (i + 1) + ' was quiet.'))
+      paragraph('She walkd home. Her boots was wet. A quiet morning followed.'), paragraph('The lmap blinked.'),
+      ...Array.from({ length: 60 }, (_, i) => paragraph(i === 45 ? 'A distsant bell rang.' : 'The room number ' + (i + 1) + ' was quiet.'))
     ] } },
     { id: 'second', title: 'Second chapter', content: { type: 'doc', content: [paragraph('He walkd outside.'), paragraph('No errors in this sentence.')] } }
   ] };
@@ -29,10 +29,13 @@ const paragraph = text => ({ type: 'paragraph', content: [{ type: 'text', text }
     requests.push(passages);
     assert.ok(passages.length <= 6 && passages.every(p => p.text.length <= 4000) && passages.reduce((n, p) => n + p.text.length, 0) <= 12000);
     assert.ok(!body.includes('PRIVATE'));
-    const findings = passages.flatMap(p => [...p.text.matchAll(/\b(walkd|lmap)\b/g)].map(match => ({
-      passageId: p.id, start: match.index, end: match.index + match[0].length, original: match[0], replacement: match[0] === 'walkd' ? 'walked' : 'lamp',
-      category: 'spelling', severity: 'definite', reason: 'Check the spelling of “' + match[0] + '”.'
-    })));
+    const corrections = { walkd: 'walked', lmap: 'lamp', distsant: 'distant', was: 'were' };
+    // The provider omits both original findings when the first paragraph is rechecked.
+    const findings = passages.flatMap(p => p.text.includes('sunny morning') ? [] :
+      [...p.text.matchAll(/\b(walkd|lmap|distsant|(?<=boots )was)\b/g)].map(match => ({
+        passageId: p.id, start: match.index, end: match.index + match[0].length, original: match[0], replacement: corrections[match[0]],
+        category: match[0] === 'was' ? 'agreement-tense' : 'spelling', severity: 'definite', reason: 'Check “' + match[0] + '”.'
+      })));
     const reply = () => { if (!res.destroyed) res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ findings }) } }] })); };
     if (gated) held.push(reply); else reply();
   });
@@ -52,6 +55,7 @@ const paragraph = text => ({ type: 'paragraph', content: [{ type: 'text', text }
     page = await app.firstWindow(); page.on('pageerror', error => errors.push(error.message)); page.setDefaultTimeout(10000);
     const editor = page.getByRole('textbox', { name: 'Manuscript editor', exact: true }); await editor.waitFor();
     const hints = page.locator('.ai-grammar-hint'), word = hints.filter({ hasText: 'walkd' }), lamp = hints.filter({ hasText: 'lmap' });
+    const agreement = hints.filter({ hasText: /^was$/ });
     await waitFor(() => held.length > 0, 'automatic proofreading before any interaction');
     assert.equal(requests[0].length, 6, 'The first request batches multiple paragraphs without an edit or focus gesture');
     assert.equal(await editor.evaluate(el => el.editor.state.doc.textContent), project.chapters[0].content.content.map(p => p.content[0].text).join(''));
@@ -68,13 +72,20 @@ const paragraph = text => ({ type: 'paragraph', content: [{ type: 'text', text }
       }
       ed.commands.insertContentAt(0, { type: 'paragraph', content: [{ type: 'text', text: 'An earlier observation.' }] });
     });
+    const selection = await editor.evaluate(el => el.editor.state.selection.toJSON());
+    await editor.locator('p').filter({ hasText: 'A distsant bell rang.' }).evaluate(el => el.scrollIntoView({ block: 'start' }));
     held.shift()();
     await word.waitFor();
     assert.equal(await word.innerText(), 'walkd'); await lamp.waitFor();
     const retainedId = await word.getAttribute('data-ai-grammar-id');
+    const agreementId = await agreement.getAttribute('data-ai-grammar-id');
+    await waitFor(() => held.length > 0, 'next request after scrolling');
+    assert.ok(requests[1].some(p => p.text === 'A distsant bell rang.'), 'Scrolling gives the newly visible page the next batch');
+    assert.deepEqual(await editor.evaluate(el => el.editor.state.selection.toJSON()), selection, 'Reading and checking another page leaves the caret in place');
+    held.shift()();
+    await hints.filter({ hasText: 'distsant' }).waitFor();
     assert.ok(requests[0].some(p => p.text.includes('quiet morning')), 'The arriving response was based on the old sentence');
-    // Every later response is still gated: these underlines came from that
-    // original response, despite the changed document and shifted positions.
+    // The first paragraph has new text, and later checks will omit its findings.
     await editor.evaluate(el => el.editor.commands.insertContentAt(el.editor.state.doc.content.size - 1, ' Another sentence.'));
     assert.equal(await word.getAttribute('data-ai-grammar-id'), retainedId, 'Editing elsewhere keeps the existing underline');
     await editor.evaluate(el => {
@@ -83,16 +94,32 @@ const paragraph = text => ({ type: 'paragraph', content: [{ type: 'text', text }
       if (!from) throw new Error('Missing target sentence');
       ed.commands.insertContentAt({ from, to: from + 3 }, 'They');
     });
-    await waitFor(async () => await word.count() === 0, 'an edit to the grammatical subject invalidates its hint');
+    assert.equal(await word.getAttribute('data-ai-grammar-id'), retainedId, 'The misspelled word survives an edit in its own sentence');
+    assert.equal(await agreement.getAttribute('data-ai-grammar-id'), agreementId);
     assert.equal(await lamp.count(), 1, 'An independent sentence keeps its underline');
     gated = false; while (held.length) held.shift()();
     await waitFor(() => requests.flat().some(p => p.text === 'He walkd outside.'), 'proofreading reaches the inactive chapter');
     await word.waitFor();
     await waitFor(async () => /finished/i.test(await page.locator('.ai-grammar-status').innerText()), 'finished progress');
+    assert.ok(requests.flat().some(p => p.text.startsWith('They walkd') && p.text.includes('sunny morning')), 'The changed passage was rechecked');
+    assert.equal(await word.getAttribute('data-ai-grammar-id'), retainedId, 'An omitted but still valid spelling hint stays actionable');
+    assert.equal(await agreement.getAttribute('data-ai-grammar-id'), agreementId, 'An omitted hint on an unchanged sentence stays actionable');
+    await editor.evaluate(el => {
+      const ed = el.editor; let start;
+      ed.state.doc.descendants((node, pos) => { if (node.isTextblock && node.textContent.includes('Her boots')) start = pos + 1 + node.textContent.indexOf('boots'); });
+      ed.commands.insertContentAt({ from: start, to: start + 5 }, 'coat');
+    });
+    assert.equal(await agreement.count(), 0, 'Changing the subject clears the stale agreement correction');
+    assert.equal(await word.getAttribute('data-ai-grammar-id'), retainedId);
+    await waitFor(async () => /finished/i.test(await page.locator('.ai-grammar-status').innerText()), 'rechecking the corrected agreement');
     const afterScan = requests.length; await pause(1500); assert.equal(requests.length, afterScan, 'An unchanged manuscript is not continuously rechecked');
     await page.getByRole('button', { name: /Second chapter/ }).first().click();
     await word.waitFor(); assert.equal(await editor.innerText(), 'He walkd outside.\n\nNo errors in this sentence.');
     await pause(800); assert.equal(requests.length, afterScan, 'Opening a checked chapter reuses its results');
+    await page.getByRole('button', { name: /First chapter/ }).first().click();
+    await word.waitFor(); assert.equal(await agreement.count(), 0, 'Revisiting restores only valid findings after the incomplete recheck');
+    assert.equal(requests.length, afterScan);
+    await page.getByRole('button', { name: /Second chapter/ }).first().click(); await word.waitFor();
     await app.evaluate(({ clipboard }) => clipboard.writeText('Pasted one: The lmap was dim.\n\nPasted two: She walkd away.'));
     await editor.focus(); await editor.press('Control+End'); await editor.press('End'); await editor.press('Enter'); await editor.press('Control+v');
     await editor.evaluate(async el => {

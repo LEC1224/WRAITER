@@ -76,3 +76,18 @@ test('inline results never guess between duplicate words with invalid model offs
   const result = await runInlineProofread({ async generateStructured() { return JSON.stringify({ findings: candidates }); } }, {}, '', input);
   assert.deepEqual(result.findings.map(finding => [finding.start, finding.original]), [[3, 'walkd'], [input.passages[0].text.indexOf('mispeling'), 'mispeling']]);
 });
+
+test('a unique verbatim quote identifies a repeated error even with an incorrect offset', async () => {
+  const input = request();
+  const text = '🙂 I went form here. Please fill in the form. I came form there. Oooo.';
+  input.passages = [{ id: 'p1', text }];
+  const item = { passageId: 'p1', original: 'form', replacement: 'from', severity: 'definite', category: 'wrong-word-typo' };
+  const findings = [
+    { ...item, start: text.indexOf('form'), context: 'came form there' },
+    { ...item, start: -1, context: 'went form here' },
+    { ...item, start: -1, context: 'invented context' },
+    { ...item, start: -1, original: 'oo', context: 'Oooo' }
+  ];
+  const result = await runInlineProofread({ async generateStructured() { return JSON.stringify({ findings }); } }, {}, '', input);
+  assert.deepEqual(result.findings.map(finding => finding.start), [text.indexOf('form'), text.lastIndexOf('form')]);
+});

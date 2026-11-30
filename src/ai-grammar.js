@@ -91,7 +91,17 @@ function contextInText(text, ranges, from, to, offset) {
   return { from: offset + start, to: offset + end, text: text.slice(start, end) };
 }
 
-export function grammarContext(doc, from, to, blocks) {
+// A standalone misspelling depends on the word and its boundaries. Real-word
+// mix-ups and phrase-level spelling fixes still need their sentence.
+function spellingWord(text, from, to, offset) {
+  const original = text.slice(from, to);
+  if (!/^[\p{L}\p{M}]+(?:[-'’‐‑][\p{L}\p{M}]+)*$/u.test(original)) return null;
+  if (/[\p{L}\p{M}\p{N}\p{Pc}\u200c\u200d][-'’‐‑]?$/u.test(text.slice(0, from)) ||
+      /^[-'’‐‑]?[\p{L}\p{M}\p{N}\p{Pc}\u200c\u200d]/u.test(text.slice(to))) return null;
+  return { from: offset + from, to: offset + to, text: original, word: true };
+}
+
+export function grammarContext(doc, from, to, blocks, word = false) {
   if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to <= from || to > doc.content.size) return null;
   let node, start;
   if (blocks) {
@@ -105,11 +115,11 @@ export function grammarContext(doc, from, to, blocks) {
   }
   const data = paragraphData(node);
   if (!data.supported) return null;
+  if (word) return spellingWord(data.text, from - start, to - start, start);
   return contextInText(data.text, sentencesFor(data), from - start, to - start, start);
 }
 
-// A result is attached to its original occurrence, never found again by text
-// search. Both the marked words and their grammatical sentence must survive.
+// A result is attached to its original occurrence, never found again by text search.
 export function mapGrammarHint(hint, tr, blocks) {
   if (!hint || !tr.docChanged) return hint;
   const context = hint.context || grammarContext(tr.before, hint.from, hint.to);
@@ -117,7 +127,7 @@ export function mapGrammarHint(hint, tr, blocks) {
   const from = tr.mapping.mapResult(hint.from, 1), to = tr.mapping.mapResult(hint.to, -1);
   const start = tr.mapping.mapResult(context.from, 1), end = tr.mapping.mapResult(context.to, -1);
   if ([from, to, start, end].some(result => result.deletedAcross) || from.pos >= to.pos) return null;
-  const next = grammarContext(tr.doc, from.pos, to.pos, blocks);
+  const next = grammarContext(tr.doc, from.pos, to.pos, blocks, context.word);
   if (!next || next.from !== start.pos || next.to !== end.pos || next.text !== context.text || next.text.slice(from.pos - next.from, to.pos - next.from) !== hint.original) return null;
   return from.pos === hint.from && to.pos === hint.to && next.from === context.from && next.to === context.to ? hint : { ...hint, from: from.pos, to: to.pos, context: next };
 }
@@ -175,17 +185,18 @@ const categories = new Set(['grammar', 'spelling', 'punctuation', 'wrong-word-ty
 let findingSequence = 0;
 export function inlineGrammarFindings(result, passage) {
   if (!result?.findings?.length) return [];
-  const hints = [], sentences = sentenceRanges(passage.text);
+  const hints = [];
+  let sentences;
   for (const item of result?.findings || []) {
-    if (hints.length >= 32) break;
     if (item.passageId !== passage.id || !['definite', 'likely'].includes(item.severity) || !categories.has(item.category)) continue;
     if (!Number.isInteger(item.start) || !Number.isInteger(item.end) || item.start < 0 || item.end <= item.start || item.end > passage.text.length) continue;
     if (typeof item.original !== 'string' || passage.text.slice(item.start, item.end) !== item.original || typeof item.replacement !== 'string' || item.replacement.length > 4000 || /[\r\n\0]/.test(item.replacement) || item.original === item.replacement) continue;
     if (hints.some(hint => passage.from + item.start < hint.to && passage.from + item.end > hint.from)) continue;
+    const word = item.category === 'spelling' && spellingWord(passage.text, item.start, item.end, passage.from);
     // A moved finding must not collide with a new finding at its old position.
     hints.push({ id: `ai-${++findingSequence}`, from: passage.from + item.start, to: passage.from + item.end,
       original: item.original, replacement: item.replacement, reason: typeof item.reason === 'string' ? item.reason.trim().slice(0, 800) : '', category: item.category, severity: item.severity,
-      context: contextInText(passage.text, sentences, item.start, item.end, passage.from) });
+      context: word || contextInText(passage.text, sentences ??= sentenceRanges(passage.text), item.start, item.end, passage.from) });
   }
   return hints;
 }

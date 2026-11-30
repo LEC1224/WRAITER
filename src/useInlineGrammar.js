@@ -6,6 +6,20 @@ import { readParsedDocument } from './document-cache.js';
 const errorText = error => String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 const hintKey = h => JSON.stringify([h.from, h.to, h.original, h.replacement]);
 
+// Sample the writing pane when choosing a request. Scrolling during a slow
+// response changes the next batch without moving the caret or cancelling work.
+function visibleTextRange(view) {
+  const pane = view.dom.closest('.writing-scroll')?.getBoundingClientRect();
+  if (!pane) return null;
+  const bounds = view.dom.getBoundingClientRect();
+  const left = Math.max(0, pane.left, bounds.left), right = Math.min(window.innerWidth, pane.right, bounds.right);
+  const top = Math.max(0, pane.top, bounds.top) + 1, bottom = Math.min(window.innerHeight, pane.bottom, bounds.bottom) - 1;
+  if (right <= left || bottom <= top) return null;
+  const x = (left + right) / 2;
+  const positions = [top, (top + bottom) / 2, bottom].map(y => view.posAtCoords({ left: x, top: y })?.pos).filter(Number.isInteger);
+  return positions.length ? { from: Math.min(...positions), to: Math.max(...positions) } : null;
+}
+
 export default function useInlineGrammar({ editor, api, prefs, projectId, chapterId, chapters, language, paused, onNotice }) {
   const [status, setStatus] = useState({ kind: 'idle', count: 0 }), [selected, setSelected] = useState(null);
   const runtime = useRef(null), cache = useRef(new Map()), ignored = useRef(new Map()), checkedScope = useRef(null);
@@ -24,6 +38,7 @@ export default function useInlineGrammar({ editor, api, prefs, projectId, chapte
     const completed = checkedScope.current.completed, shown = new Set(), contextKeys = new Map(), passageKeys = new WeakMap();
     const decoded = new WeakMap();
     let sourceCache, refreshedSources, paintedDoc, resultsChanged = false, activeResultsChanged = false, preparing = false;
+    let lastState = editor.state, lastActivePassages = new Set();
     const live = () => aiGrammarKey.getState(editor.state)?.hints || [];
     const contextKey = id => {
       if (!contextKeys.has(id)) contextKeys.set(id, JSON.stringify([projectId, id, language, signature]));
@@ -36,10 +51,14 @@ export default function useInlineGrammar({ editor, api, prefs, projectId, chapte
     };
     const wasChecked = (id, passage) => {
       const key = keyFor(id, passage);
-      if (cache.current.has(key)) { completed.add(key); if (id === chapterId) shown.add(key); }
+      const entry = cache.current.get(key);
+      if (entry && !entry.checked) return false;
+      if (entry) { completed.add(key); if (id === chapterId) shown.add(key); }
       return id === chapterId ? shown.has(key) : completed.has(key);
     };
     const ignoredKey = contextKey(chapterId);
+    const savedDismissals = ignored.current.get(ignoredKey);
+    if (savedDismissals?.doc.eq(editor.state.doc)) savedDismissals.doc = editor.state.doc;
     const notice = (kind, message) => {
       if (disposed) return;
       const count = live().length, { checked, total } = progress;
@@ -57,7 +76,9 @@ export default function useInlineGrammar({ editor, api, prefs, projectId, chapte
         const key = hintKey(hint);
         if (hidden.has(key) || (result.length && hint.from < result.at(-1).to)) continue;
         const retained = existing.get(key);
-        result.push(retained?.reason === hint.reason ? retained : hint);
+        if (!retained) result.push(hint);
+        else if (retained.reason === hint.reason && retained.category === hint.category && retained.severity === hint.severity) result.push(retained);
+        else result.push({ ...hint, id: retained.id });
       }
       if (previous.length !== result.length || result.some((hint, i) => hint !== previous[i]))
         editor.view.dispatch(editor.state.tr.setMeta(aiGrammarKey, result).setMeta('addToHistory', false));
@@ -90,6 +111,27 @@ export default function useInlineGrammar({ editor, api, prefs, projectId, chapte
       decoded.set(passage, { findings, hints });
       return hints;
     }
+    function cacheFindings(key, findings, checked) {
+      cache.current.delete(key);
+      cache.current.set(key, { findings, checked });
+      if (cache.current.size > 10000) cache.current.delete(cache.current.keys().next().value);
+    }
+    // Carry only findings whose anchors survived the editor transaction. A
+    // partly known paragraph still needs a check for new errors in the edit.
+    function rememberHints(passages, hints) {
+      let index = 0;
+      for (const hint of hints) {
+        while (index < passages.length && passages[index].to <= hint.from) index++;
+        const passage = passages[index];
+        if (!passage || hint.from < passage.from || hint.to > passage.to) continue;
+        const key = keyFor(chapterId, passage), entry = cache.current.get(key);
+        if (!entry && shown.has(key)) continue; // Already painted, but evicted from the bounded cache.
+        const start = hint.from - passage.from, end = hint.to - passage.from;
+        if (entry?.findings.some(item => item.start < end && start < item.end)) continue;
+        const { original, replacement, category, severity, reason } = hint;
+        cacheFindings(key, [...(entry?.findings || []), { start, end, original, replacement, category, severity, reason }], !!entry?.checked);
+      }
+    }
     function refresh(all) {
       if (all === refreshedSources && !resultsChanged) return;
       if (all !== refreshedSources) {
@@ -99,9 +141,11 @@ export default function useInlineGrammar({ editor, api, prefs, projectId, chapte
         for (const key of shown) if (!keys.has(key)) shown.delete(key);
       }
       if (paintedDoc !== all[0].doc || activeResultsChanged) {
-        const checked = all[0].passages.filter(p => cache.current.has(keyFor(chapterId, p)));
-        const hints = outsideCheckedPassages(live(), checked);
-        for (const passage of checked) hints.push(...hintsFor(passage, cache.current.get(keyFor(chapterId, passage))));
+        const current = live();
+        rememberHints(all[0].passages, current);
+        const cached = all[0].passages.filter(p => cache.current.has(keyFor(chapterId, p)));
+        const hints = outsideCheckedPassages(current, cached);
+        for (const passage of cached) hints.push(...hintsFor(passage, cache.current.get(keyFor(chapterId, passage)).findings));
         publish(hints);
         paintedDoc = all[0].doc; activeResultsChanged = false;
       }
@@ -134,22 +178,32 @@ export default function useInlineGrammar({ editor, api, prefs, projectId, chapte
       if (failures >= 3) { notice('error', 'AI grammar paused after repeated connection errors. Retry when your proofreading connection is ready.'); return; }
       if (Date.now() < nextAttempt) { schedule(nextAttempt - Date.now()); return; }
       const pending = all.filter(s => s.passages.some(p => !wasChecked(s.id, p)));
-      const source = currentBatches >= 2 && pending.some(s => s.id !== chapterId) ? pending.find(s => s.id !== chapterId) : pending[0];
+      let source = pending[0];
       if (!source) { notice(progress.total ? 'ready' : 'unsupported'); return; }
-      // Prioritize the visible passage without postponing the rest of a pasted chapter.
-      const candidates = source.passages.filter(p => !wasChecked(source.id, p));
+      let candidates = source.passages.filter(p => !wasChecked(source.id, p));
       if (source.id === chapterId) {
-        const caret = editor.state.selection.from;
-        candidates.sort((a, b) => Number(b.from <= caret && b.to >= caret) - Number(a.from <= caret && a.to >= caret));
+        const range = visibleTextRange(editor.view), caret = editor.state.selection.head;
+        const visible = p => range && p.from <= range.to && p.to >= range.from;
+        // New pages take priority. Repeated edits to the same on-screen
+        // paragraph still leave a turn for the rest of the manuscript.
+        const newVisiblePassage = candidates.some(p => visible(p) && !lastActivePassages.has(p.id));
+        if (currentBatches >= 2 && pending.length > 1 && !newVisiblePassage) {
+          source = pending[1]; candidates = source.passages.filter(p => !wasChecked(source.id, p));
+        } else {
+          const priority = p => (visible(p) ? 0 : 2) + (p.from <= caret && p.to >= caret ? 0 : 1);
+          candidates.sort((a, b) => priority(a) - priority(b));
+        }
       }
-      const passages = []; let size = 0;
+      const passages = [], texts = new Set(); let size = 0;
       for (const p of candidates) {
         if (passages.length === 6 || size + p.text.length > 12000) break;
-        passages.push(p); size += p.text.length;
+        if (texts.has(p.text)) continue;
+        passages.push(p); texts.add(p.text); size += p.text.length;
       }
       if (editor.view.composing) { schedule(400); return; }
       const request = { id: crypto.randomUUID(), source, passages, mapping: new Mapping() }; active = request;
       currentBatches = source.id === chapterId ? currentBatches + 1 : 0;
+      if (source.id === chapterId) lastActivePassages = new Set(passages.map(p => p.id));
       notice('checking');
       try {
         const result = await api.inlineGrammar({ id: request.id, projectId, scope: 'selection', language,
@@ -159,10 +213,13 @@ export default function useInlineGrammar({ editor, api, prefs, projectId, chapte
         failures = 0; nextAttempt = 0;
         const accepted = [];
         for (const passage of passages) {
-          const findings = (result.findings || []).filter(item => item.passageId === passage.id);
-          cache.current.set(keyFor(source.id, passage), findings);
-          completed.add(keyFor(source.id, passage));
-          if (source.id === chapterId) shown.add(keyFor(source.id, passage));
+          const key = keyFor(source.id, passage);
+          const fresh = (result.findings || []).filter(item => item.passageId === passage.id);
+          const known = cache.current.get(key)?.findings || [];
+          const findings = [...fresh, ...known.filter(old => !fresh.some(item => item.start < old.end && old.start < item.end))];
+          cacheFindings(key, findings, true);
+          completed.add(key);
+          if (source.id === chapterId) shown.add(key);
           if (source.id === chapterId) {
             let hints = hintsFor(passage, findings);
             const mapped = { before: source.doc, doc: editor.state.doc, docChanged: source.doc !== editor.state.doc, mapping: request.mapping };
@@ -170,8 +227,6 @@ export default function useInlineGrammar({ editor, api, prefs, projectId, chapte
             accepted.push(...hints);
           }
         }
-        // Enough space for large manuscripts, bounded across projects/sessions.
-        while (cache.current.size > 10000) cache.current.delete(cache.current.keys().next().value);
         resultsChanged = true;
         if (source.id === chapterId) activeResultsChanged = true;
         if (accepted.length) publish([...accepted, ...live()]);
@@ -183,13 +238,15 @@ export default function useInlineGrammar({ editor, api, prefs, projectId, chapte
         notice('error', errorText(error)); if (failures < 3) schedule(nextAttempt - Date.now());
       }
     }
-    function transaction({ transaction: tr }) {
-      if (!tr.docChanged || disposed) return;
-      const saved = ignored.current.get(ignoredKey);
-      if (saved?.doc === tr.before) ignored.current.set(ignoredKey, { doc: tr.doc, hints: saved.hints.map(h => mapGrammarHint(h, tr)).filter(Boolean) });
-      if (active?.source.id === chapterId) {
+    function transaction({ transaction, appendedTransactions = [] }) {
+      lastState = editor.state;
+      if (disposed || lastState.doc === transaction.before) return;
+      for (const tr of [transaction, ...appendedTransactions]) {
+        if (!tr.docChanged) continue;
+        const saved = ignored.current.get(ignoredKey);
+        if (saved?.doc === tr.before) ignored.current.set(ignoredKey, { doc: tr.doc, hints: saved.hints.map(h => mapGrammarHint(h, tr)).filter(Boolean) });
         // Keep only position maps, rather than every intermediate document.
-        active.mapping.appendMapping(tr.mapping);
+        if (active?.source.id === chapterId) active.mapping.appendMapping(tr.mapping);
       }
       setSelected(previous => previous ? live().find(h => h.id === previous.id) || null : null);
       notice(active ? 'checking' : 'waiting'); schedule();
@@ -210,6 +267,8 @@ export default function useInlineGrammar({ editor, api, prefs, projectId, chapte
     };
     if (latest.current.paused) notice('paused'); else schedule(100);
     return () => {
+      const hints = aiGrammarKey.getState(lastState)?.hints;
+      if (hints?.length) rememberHints(inlineGrammarPassages(lastState), hints);
       cancel(); disposed = true; runtime.current = null; editor.off('transaction', transaction);
       if (!editor.isDestroyed && live().length) editor.view.dispatch(editor.state.tr.setMeta(aiGrammarKey, []).setMeta('addToHistory', false));
     };
