@@ -16,7 +16,7 @@ function editorMenuContext(value) {
       local.previews.every(preview => typeof preview?.preview === 'string' && preview.preview.length <= 104 && typeof preview.reviewOnly === 'boolean' && !/[\p{Cc}\p{Bidi_Control}\u2028\u2029]/u.test(preview.preview))) {
     context.localHint = { category: local.category, previews: local.previews, canAdd: local.canAdd === true,
       ...(local.requiresChoice === true && { requiresChoice: true }),
-      ...(['pattern', 'phrase'].includes(local.scopeKind) && { scopeKind: local.scopeKind }) };
+      ...(local.scopeKind === 'pattern' && { scopeKind: 'pattern' }) };
   }
   return context;
 }
@@ -50,20 +50,21 @@ function contextMenuTemplate(params, context, handlers, shortcuts = {}) {
     action('Close tab', 'tab-close', !editor.blocked, shortcuts.closeTab), action('Close other tabs', 'tab-close-others', !editor.blocked && editor.canCloseOthers), action('Close tabs to the right', 'tab-close-right', !editor.blocked && editor.canMoveRight), separator, action('Move tab left', 'tab-left', !editor.blocked && editor.canMoveLeft), action('Move tab right', 'tab-right', !editor.blocked && editor.canMoveRight)
   ];
   const items = (params.dictionarySuggestions || []).slice(0, 5).map(word => ({ label: word.replace(/&/g, '&&'), click: () => handlers.replaceMisspelling(word) }));
-  if (params.misspelledWord) items.push({ label: 'Add to dictionary', click: () => handlers.addToDictionary(params.misspelledWord) });
+  const local = params.isEditable && editor?.localHint;
+  const dictionaryAction = local?.category === 'spelling' && local.canAdd ? 'add-local-word' :
+    local?.category === 'grammar' && local.scopeKind ? 'add-grammar-exception' : null;
+  if (params.misspelledWord && !dictionaryAction) items.push({ label: 'Add to dictionary', click: () => handlers.addToDictionary(params.misspelledWord) });
   if (items.length) items.push(separator);
   if (params.isEditable && editor?.localHint) {
-    const { category, previews, canAdd } = editor.localHint;
+    const { category, previews } = editor.localHint;
     previews.forEach(({ preview, reviewOnly }, index) => {
       const label = preview.replace(/&/g, '&&');
       items.push(action(reviewOnly ? 'Review local suggestion: ' + label : `Local ${category}: ` + label,
         reviewOnly ? 'review-local-hint' : `apply-local-hint-${index}`));
     });
-    if (category === 'spelling' && canAdd) items.push(action('Add to personal dictionary', 'add-local-word'));
+    if (dictionaryAction) items.push(action('Add to dictionary', dictionaryAction));
     items.push(action('Ignore this suggestion', 'ignore-local-hint'));
     if (category === 'spelling' || editor.localHint.scopeKind) items.push(action('Ignore matching suggestions in this chapter', 'ignore-local-matching'));
-    if (category === 'grammar' && editor.localHint.scopeKind) items.push(action(
-      editor.localHint.scopeKind === 'pattern' ? 'Remember this pattern in personal dictionary' : 'Remember this exact phrase in personal dictionary', 'add-grammar-exception'));
     items.push(action(editor.localHint.requiresChoice ? 'Choose verb tense in grammar review…' : 'Review local spelling and grammar…', 'review-local-hint'), separator);
   }
   if (params.isEditable && editor?.grammarHint) {

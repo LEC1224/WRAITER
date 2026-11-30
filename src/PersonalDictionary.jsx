@@ -70,7 +70,7 @@ function EntryForm({ words, entry, defaultLanguage, pending, onSave, onCancel })
       </select></label>}
     </>}
     <div className="dictionary-actions">
-      <button type="submit" className="primary-button" disabled={pending || (words ? !example.trim() : !selected)}>Save entry</button>
+      <button type="submit" className="primary-button" disabled={pending || (words ? !example.trim() : !selected)}>{entry ? 'Save entry' : 'Add to dictionary'}</button>
       <button type="button" className="secondary-button" disabled={pending} onClick={onCancel}>Cancel</button>
     </div>
   </form>;
@@ -95,7 +95,7 @@ export default function PersonalDictionary({ Modal, onClose, language = 'en' }) 
         setEntries([...result].sort((a, b) => words ? a.localeCompare(b) :
           a.original.localeCompare(b.original) || a.language.localeCompare(b.language)));
       }).catch(() => {
-        if (current === revision) setError('Could not load the personal dictionary.');
+        if (current === revision) setError('Could not load the dictionary.');
       });
     }
     const unsubscribe = (words ? subscribeDictionary : subscribeGrammarExceptions)(refresh);
@@ -121,7 +121,7 @@ export default function PersonalDictionary({ Modal, onClose, language = 'en' }) 
   }
   const filter = query.trim().toLowerCase();
   const filtered = entries?.filter(entry => !filter || (words ? entry : [describeException(entry), entry.scope?.example, editDescription(entry), languageName(entry.language)].join(' ')).toLowerCase().includes(filter));
-  return <Modal title="Personal dictionary" onClose={onClose} wide>
+  return <Modal title="Dictionary" onClose={onClose} wide>
     <div className="settings-tabs" role="tablist" aria-label="Dictionary entries">
       {['Words', 'Grammar exceptions'].map(name => <button key={name} type="button" role="tab"
         aria-selected={name === section} className={name === section ? 'selected' : ''} disabled={pending}
@@ -134,7 +134,7 @@ export default function PersonalDictionary({ Modal, onClose, language = 'en' }) 
           <input type="search" className="field-input" aria-label={'Search ' + section.toLowerCase()}
             placeholder={'Search ' + section.toLowerCase()} value={query} onChange={e => setQuery(e.target.value)} />
           <button type="button" className="primary-button" disabled={pending} onClick={() => { setForm({}); setError(''); }}>
-            {words ? 'Add word' : 'Add exception'}
+            Add to dictionary
           </button>
         </div>
         {entries === null && !error && <p role="status">Loading…</p>}

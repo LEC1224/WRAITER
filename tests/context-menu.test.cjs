@@ -141,6 +141,23 @@ test('local suggestions work with AI disabled and sanitize menu text', () => {
   ]) assert.equal(byId(contextMenuTemplate(params, context, handlers), 'add-local-word'), undefined);
 });
 
+test('Add to dictionary appears once and handles the selected grammar or spelling hint', () => {
+  const native = { ...params, misspelledWord: 'freind' };
+  for (const [localHint, expected] of [
+    [{ category: 'spelling', canAdd: true, previews: [] }, 'add-local-word'],
+    [{ category: 'grammar', scopeKind: 'pattern', previews: [] }, 'add-grammar-exception']
+  ]) {
+    const handlers = callbacks();
+    const menu = contextMenuTemplate(native, { ...selected, localHint }, handlers);
+    const actions = menu.filter(item => item.label === 'Add to dictionary');
+    assert.equal(actions.length, 1);
+    actions[0].click();
+    assert.deepEqual(handlers.calls, [['command', expected]]);
+  }
+  const localHint = { category: 'grammar', previews: [] };
+  assert.ok(!byId(contextMenuTemplate(params, { ...selected, localHint }, callbacks()), 'add-grammar-exception'));
+});
+
 function bridge(t, timeout = 1000) {
   const contents = new EventEmitter(), ipc = new EventEmitter(), sends = [], menus = [];
   contents.send = (channel, value) => sends.push({ channel, value });

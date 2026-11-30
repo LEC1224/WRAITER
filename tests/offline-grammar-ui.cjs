@@ -67,7 +67,8 @@ const pause = milliseconds => new Promise(resolve => setTimeout(resolve, millise
     assert.equal(await editor.locator('.local-grammar-hint').filter({ hasText: /had had|that that|is is/ }).count(), 0);
     const menu = await menuAt(spelling('freind'));
     assert.match(menu.find(item => item.id === 'apply-local-hint-0').label, /freind → friend/);
-    assert.ok(menu.some(item => item.id === 'add-local-word'));
+    assert.equal(menu.find(item => item.id === 'add-local-word')?.label, 'Add to dictionary');
+    assert.equal(menu.filter(item => item.label === 'Add to dictionary').length, 1);
     await choose('apply-local-hint-0');
     await page.waitForFunction(() => document.querySelector('.manuscript')?.textContent.includes('the friend.'));
     const corrected = await editor.evaluate(element => element.editor.getJSON().content[0].content.find(node => node.text === 'friend'));

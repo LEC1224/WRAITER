@@ -48,7 +48,6 @@ export default function LocalGrammarDialog({ Modal, editor, language, initialHin
     editor.view.dispatch(editor.state.tr.setMeta(grammarKey, { ignore: { ...hint, all } }).setMeta('addToHistory', false));
   }
   return <Modal title="Local grammar review" onClose={onClose}>
-    <p className="small-muted">{english ? 'English spelling and grammar are checked on this computer.' : swedish ? 'Swedish grammar is checked on this computer. Swedish spelling appears in the editor’s native spelling menu.' : 'Local grammar review supports English and Swedish.'} Suggestions can be mistaken, and intentional wording can stay.</p>
     {checker?.status === 'checking' && <p role="status">Checking this chapter locally…</p>}
     {checker?.status === 'error' && <p role="alert">The expanded offline checker could not start: {checker.error}. Basic local grammar checks remain available.</p>}
     {checker?.status === 'degraded' && <p role="alert">Some additional offline grammar rules are unavailable: {checker.error}. The other local checks remain available.</p>}
@@ -61,11 +60,10 @@ export default function LocalGrammarDialog({ Modal, editor, language, initialHin
           <><del>{hint.original}</del>{alternatives.length > 0 && <> → <ins>{alternatives[0] || 'Remove'}</ins></>}</>}</p>
         <p>{hint.reason}</p>
         {alternatives.map((replacement, index) => <button key={`${index}:${replacement}`} type="button" className="secondary-button" onClick={() => apply(hint, replacement)} title="Apply this local correction to the marked text. You can undo it.">{hint.choiceLabels?.[index] ? hint.choiceLabels[index] + ' — ' + replacement : index ? `Apply alternative: ${replacement || 'Remove'}` : 'Apply suggestion'}</button>)}
-        {hint.category === 'spelling' && /^\p{L}+(?:[’'-]\p{L}+)*$/u.test(hint.original) && hint.original.length <= 100 && <button type="button" className="secondary-button" onClick={() => addWord(hint)}>Add to personal dictionary</button>}
+        {((hint.category === 'spelling' && /^\p{L}+(?:[’'-]\p{L}+)*$/u.test(hint.original) && hint.original.length <= 100) || hint.scope) &&
+          <button type="button" className="secondary-button" onClick={() => hint.category === 'spelling' ? addWord(hint) : saveException(hint)}>Add to dictionary</button>}
         <button type="button" className="secondary-button" onClick={() => ignore(hint, false)}>Ignore this suggestion</button>
         {(hint.scope || hint.category === 'spelling') && <button type="button" className="secondary-button" onClick={() => ignore(hint, true)}>Ignore matching suggestions in this chapter</button>}
-        {hint.scope && <button type="button" className="secondary-button" onClick={() => saveException(hint)}>
-          {hint.scope.kind === 'pattern' ? 'Remember this pattern' : 'Remember this exact phrase'} in personal dictionary</button>}
       </div>;
     })}
     {hints.length > 100 && <p className="small-muted">Showing the first 100 suggestions in this chapter.</p>}

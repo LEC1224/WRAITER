@@ -45,7 +45,7 @@ export function subscribeDictionary(listener) {
 function readDictionary(state) {
   if (!state.reading) {
     const request = Promise.resolve().then(() => state.api.offlineDictionaryWords?.() ?? []).then(words => {
-      if (!Array.isArray(words)) throw new Error('Could not read the personal dictionary.');
+      if (!Array.isArray(words)) throw new Error('Could not read the dictionary.');
       return [...new Set(words.filter(word => typeof word === 'string'))];
     });
     state.reading = request;
@@ -71,8 +71,8 @@ function queueDictionaryUpdate(state, change) {
 function changeDictionaryWord(command, ...args) {
   const state = dictionaryProfile();
   return queueDictionaryUpdate(state, async () => {
-    if (!state.api[command]) throw new Error('The personal dictionary is unavailable.');
-    if (!await state.api[command](...args)) throw new Error('Could not update the personal dictionary.');
+    if (!state.api[command]) throw new Error('The dictionary is unavailable.');
+    if (!await state.api[command](...args)) throw new Error('Could not update the dictionary.');
   });
 }
 export function addPersonalWord(word) { return changeDictionaryWord('addOfflineDictionaryWord', word); }

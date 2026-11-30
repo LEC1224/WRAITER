@@ -49,11 +49,11 @@ async function nativeCommand(app, ...labels) {
 }
 
 async function personalDictionary(app, page, viaSettings) {
-  const label = viaSettings ? 'Spelling and grammar settings…' : 'Personal dictionary…';
+  const label = viaSettings ? 'Spelling and grammar settings…' : 'Dictionary…';
   await nativeCommand(app, 'Tools', 'Spelling and grammar', label);
   const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
-  if (viaSettings) await settings.getByRole('button', { name: 'Personal dictionary…', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'Personal dictionary', exact: true });
+  if (viaSettings) await settings.getByRole('button', { name: 'Dictionary…', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Dictionary', exact: true });
   await dialog.waitFor({ timeout });
   const button = (name, options = {}) => dialog.getByRole('button', { name, ...options });
   const close = async () => {
@@ -88,7 +88,6 @@ async function run() {
   };
   const close = async () => {
     if (!app) return;
-    try { await (await app.firstWindow()).evaluate(() => window.wraiter.finishClose()); } catch {}
     await app.close();
     app = null;
   };
@@ -106,7 +105,8 @@ async function run() {
     }
     const action = menu?.find(item => item.id === 'add-grammar-exception');
     assert.ok(action?.enabled, 'Personal grammar exception action must be available');
-    assert.match(action.label, /personal dictionary/i);
+    assert.equal(action.label, 'Add to dictionary');
+    assert.equal(menu.filter(item => item.label === 'Add to dictionary').length, 1);
     await app.evaluate(({ BrowserWindow }) => {
       global.exceptionTestMenu.getMenuItemById('add-grammar-exception').click(undefined, BrowserWindow.getAllWindows()[0], {});
     });
@@ -120,18 +120,16 @@ async function run() {
     page = await launch(second);
     await expectMarks(page, 'Second manuscript', 0);
 
-    // A change to the replacement should invalidate only the old exception.
+    // A new example selects a different grammatical construction.
     let manager = await personalDictionary(app, page, false);
     await manager.dialog.getByRole('tab', { name: 'Grammar exceptions', exact: true }).click();
     await manager.button(/^Edit exception for /i).click();
-    await manager.dialog.getByLabel('Match', { exact: true }).selectOption('phrase');
-    await manager.dialog.getByLabel('Exact phrase', { exact: true }).fill('I is tired');
-    await manager.dialog.getByLabel('Suggested replacement', { exact: true }).fill('am');
+    await manager.dialog.getByLabel('Example sentence', { exact: true }).fill('I is tired.');
     await manager.button('Save entry', { exact: true }).click();
     await manager.dialog.getByRole('tab', { name: 'Words', exact: true }).click();
-    await manager.button('Add word', { exact: true }).click();
+    await manager.button('Add to dictionary', { exact: true }).click();
     await manager.dialog.getByLabel('Word', { exact: true }).fill('freind');
-    await manager.button('Save entry', { exact: true }).click();
+    await manager.button('Add to dictionary', { exact: true }).click();
     await manager.button(/^Edit word freind/i).waitFor();
     const search = manager.dialog.getByRole('searchbox', { name: 'Search words' });
     await search.fill('unlisted');
@@ -154,26 +152,26 @@ async function run() {
     await manager.dialog.getByRole('tab', { name: 'Grammar exceptions', exact: true }).click();
     await manager.button(/^Delete exception for /i).click();
     await manager.button(/^Delete exception for /i).waitFor({ state: 'hidden' });
-    await manager.button('Add exception', { exact: true }).click();
-    await manager.dialog.getByRole('combobox', { name: 'Suggestion type', exact: true }).selectOption('review');
-    await manager.dialog.getByLabel('Flagged text', { exact: true }).fill('two echoes');
-    await manager.dialog.getByLabel('Checker rule', { exact: true }).fill('repeated-imagery');
-    await manager.dialog.getByLabel('Suggestion message', { exact: true }).fill('Review this phrase.');
-    await manager.button('Save entry', { exact: true }).click();
-    const review = manager.dialog.getByRole('listitem').filter({ hasText: 'two echoes' });
-    await review.getByText(/Review this phrase\./).waitFor();
+    await manager.button('Add to dictionary', { exact: true }).click();
+    await manager.dialog.getByLabel('Example sentence', { exact: true }).fill('I is tired. She did saw the moon.');
+    const suggestions = manager.dialog.getByRole('combobox', { name: 'Suggestion', exact: true });
+    await suggestions.waitFor({ timeout: 15000 }).catch(async error => {
+      throw new Error(error.message + '\n' + await manager.dialog.ariaSnapshot());
+    });
+    await suggestions.selectOption({ label: 'saw → see · did saw' });
+    await manager.button('Add to dictionary', { exact: true }).click();
+    const review = manager.dialog.getByRole('listitem').filter({ hasText: 'did saw' });
+    await review.waitFor();
     await review.getByRole('button', { name: /^Delete exception for / }).click();
     await review.waitFor({ state: 'hidden' });
-    await manager.button('Add exception', { exact: true }).click();
+    await manager.button('Add to dictionary', { exact: true }).click();
     await manager.dialog.getByRole('combobox', { name: /^Language/ }).selectOption('en');
-    await manager.dialog.getByLabel('Flagged text', { exact: true }).fill('is');
-    await manager.dialog.getByLabel('Suggested replacement', { exact: true }).fill('are');
-    assert.ok(await manager.button('Save entry', { exact: true }).isDisabled());
-    await manager.dialog.getByLabel('Exact phrase', { exact: true }).fill('We is here');
-    await manager.button('Save entry', { exact: true }).click();
+    assert.ok(await manager.button('Add to dictionary', { exact: true }).isDisabled());
+    await manager.dialog.getByLabel('Example sentence', { exact: true }).fill('We is here.');
+    await manager.button('Add to dictionary', { exact: true }).click();
     await manager.button(/^Edit exception for /i).waitFor();
     await manager.close();
-    await expectMarks(page, 'Second manuscript', 1);
+    await expectMarks(page, 'Second manuscript', 0);
     manager = await personalDictionary(app, page, false);
     await manager.dialog.getByRole('tab', { name: 'Grammar exceptions', exact: true }).click();
     await manager.button(/^Delete exception for /i).click();

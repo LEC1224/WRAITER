@@ -7,7 +7,9 @@ const root = path.resolve(__dirname, '..');
 const paragraphs = [
   'That morning, dread have started have to cloud his thoughts.',
   'They have have finished.', 'The tools I have have served me well.', 'We have have returned.',
-  'We looked have at the painting.', 'The shape of the windows have changed.'
+  'We looked have at the painting.', 'The shape of the windows have changed.',
+  'She is is working.', 'I did went home.', 'They did not saw the sign.', 'I have went home.',
+  'She waited have by the gate.', 'He did finished his lunch.'
 ];
 async function run() {
   const output = path.join(root, 'test-output');
@@ -73,37 +75,50 @@ async function run() {
     const review = page.getByRole('dialog', { name: 'Local grammar review' });
     const tense = review.locator('.reference-card').first();
     await tense.getByRole('button', { name: 'Simple past — started', exact: true }).waitFor();
-    const uncertain = review.locator('.reference-card').filter({ hasText: 'Check this wording in its sentence context.' })
-      .filter({ has: page.getByRole('button', { name: 'Remember this exact phrase in personal dictionary' }) });
-    await uncertain.getByRole('button', { name: 'Remember this exact phrase in personal dictionary' }).click();
+    const uncertain = review.locator('.reference-card').filter({ hasText: 'We looked have at the painting' });
+    const otherWording = review.locator('.reference-card').filter({ hasText: 'She waited have by the gate' });
+    await otherWording.waitFor();
+    await uncertain.getByRole('button', { name: 'Add to dictionary', exact: true }).click();
     await uncertain.waitFor({ state: 'hidden' });
+    await otherWording.waitFor({ state: 'hidden' });
     await tense.getByRole('button', { name: 'Past perfect — had started' }).click();
     await review.getByRole('button', { name: 'Close dialog', exact: true }).click();
     assert.equal(await p(0).textContent(), 'That morning, dread had started have to cloud his thoughts.');
     await p(0).locator('.local-grammar-hint').filter({ hasText: /^have\s*$/ }).waitFor();
-    await menuAction(p(1).locator('.local-grammar-hint'), 'add-grammar-exception');
+    await p(6).locator('.local-grammar-hint').waitFor();
+    const actions = await menuAction(p(1).locator('.local-grammar-hint'), 'add-grammar-exception');
+    assert.equal(actions.filter(label => label === 'Add to dictionary').length, 1);
     await p(3).locator('.local-grammar-hint').waitFor({ state: 'hidden' });
     assert.equal(await p(1).locator('.local-grammar-hint').count(), 0);
+    await p(6).locator('.local-grammar-hint').waitFor({ state: 'hidden' });
     assert.deepEqual(await p(0).locator('.local-grammar-hint').allTextContents(), ['have ']);
+    await p(8).locator('.local-grammar-hint').waitFor();
+    await p(11).locator('.local-grammar-hint').waitFor();
+    await menuAction(p(7).locator('.local-grammar-hint'), 'add-grammar-exception');
+    await p(8).locator('.local-grammar-hint').waitFor({ state: 'hidden' });
+    await p(11).locator('.local-grammar-hint').waitFor({ state: 'hidden' });
+    await p(9).locator('.local-grammar-hint').waitFor();
     const saved = JSON.parse(await fs.readFile(path.join(profile, 'grammar-exceptions.json'), 'utf8'));
     assert.deepEqual(saved.find(item => !item.scope), legacy);
-    assert.ok(saved.some(item => item.scope?.kind === 'phrase' && item.scope.example.includes('looked have at')));
-    assert.ok(saved.some(item => item.scope?.id === 'repeated-auxiliary/have'));
+    assert.ok(saved.some(item => item.scope?.id === 'context/delete/have/past-verb/preposition'));
+    assert.ok(saved.some(item => item.scope?.id === 'repeated-auxiliary'));
+    assert.ok(saved.some(item => item.scope?.id === 'did-base'));
+    assert.ok(saved.every(item => !item.scope || item.scope.kind === 'pattern'));
     await app.evaluate(({ Menu, BrowserWindow }) => {
       let menu = Menu.getApplicationMenu(), item;
-      for (const name of ['Tools', 'Spelling and grammar', 'Personal dictionary…']) {
+      for (const name of ['Tools', 'Spelling and grammar', 'Dictionary…']) {
         item = menu.items.find(x => x.label.replaceAll('&', '') === name);
         menu = item.submenu;
       }
       item.click(undefined, BrowserWindow.getAllWindows()[0]);
     });
-    const dictionary = page.getByRole('dialog', { name: 'Personal dictionary', exact: true });
+    const dictionary = page.getByRole('dialog', { name: 'Dictionary', exact: true });
     await dictionary.getByRole('tab', { name: 'Grammar exceptions' }).click();
-    const old = dictionary.getByRole('listitem').filter({ hasText: 'Needs review (inactive)' });
+    const old = dictionary.getByRole('listitem').filter({ hasText: 'Inactive' });
     await old.getByRole('button', { name: /^Edit / }).click();
-    await dictionary.getByLabel('Exact phrase', { exact: true }).fill('I might have to leave');
+    await dictionary.getByLabel('Example sentence', { exact: true }).fill('He started have to wonder.');
     await dictionary.getByRole('button', { name: 'Save entry' }).click();
-    await dictionary.getByRole('listitem').filter({ hasText: 'Keep the exact phrase “I might have to leave”' }).waitFor();
+    await dictionary.getByRole('listitem').filter({ hasText: 'He started have to wonder' }).waitFor();
     assert.equal(await old.count(), 0);
     console.log('PASS packaged grammar constructions, scoped ignores, review-only wording and explicit tense choices');
   } finally { await app.close(); }
