@@ -32,6 +32,7 @@ function webEntry() {
 
 export default defineConfig({
   cacheDir: 'node_modules/.vite-web',
+  resolve: { alias: [{ find: /^\.\/offline-grammar-client\.js$/, replacement: resolve('src/web/offline-grammar-client.js') }] },
   define: { 'import.meta.env.VITE_WRAITER_VERSION': JSON.stringify(metadata.version) },
   plugins: [react(), privacyPolicy(), webEntry(), webGrammarPack()],
   optimizeDeps: {

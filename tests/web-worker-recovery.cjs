@@ -21,13 +21,21 @@ async function main() {
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.addInitScript(() => {
-      window.workerCheck = { failures: 0, replies: 0, unhandled: 0 };
+      window.workerCheck = { failures: 0, scripts: 0, replies: 0, unhandled: 0 };
+      const fetchResource = window.fetch.bind(window);
+      window.fetch = async (input, options) => {
+        try { return await fetchResource(input, options); }
+        catch (error) {
+          if (String(input).includes('/offline-grammar-worker-')) window.workerCheck.failures++;
+          throw error;
+        }
+      };
       window.Worker = class extends Worker {
         constructor(url, options) {
           super(url, options);
           if (!String(url).includes('/offline-grammar-worker-')) return;
+          window.workerCheck.scripts++;
           this.addEventListener('error', event => {
-            window.workerCheck.failures++;
             setTimeout(() => { if (event.cancelable && !event.defaultPrevented) window.workerCheck.unhandled++; }, 0);
           });
           this.addEventListener('message', ({ data }) => { if (data.results) window.workerCheck.replies++; });
@@ -44,6 +52,7 @@ async function main() {
     await page.context().setOffline(true);
     await editor.fill('The writer wrote this line twice twice.');
     await page.waitForFunction(() => window.workerCheck.failures > 0);
+    assert.equal(await page.evaluate(() => window.workerCheck.scripts), 0, 'a cold, offline script never starts an unusable Worker');
     assert.equal(await editor.innerText(), 'The writer wrote this line twice twice.');
     await page.context().setOffline(false);
     await page.waitForFunction(() => window.workerCheck.replies > 0, undefined, { timeout: 60000 });
