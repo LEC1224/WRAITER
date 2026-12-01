@@ -4,6 +4,7 @@ import { version } from './package.json';
 import { resolve } from 'node:path';
 import { copyFileSync, mkdirSync, cpSync } from 'node:fs';
 import webGrammarPack from './tools/web-grammar-pack.mjs';
+import privacyPolicy from './tools/privacy-policy.mjs';
 function webEntry() {
   let outputDir;
   return {
@@ -22,7 +23,7 @@ function webEntry() {
 
 export default defineConfig({
   define: { 'import.meta.env.VITE_WRAITER_VERSION': JSON.stringify(version) },
-  plugins: [react(), webEntry(), webGrammarPack()],
+  plugins: [react(), privacyPolicy(), webEntry(), webGrammarPack()],
   server: { host: '127.0.0.1', proxy: { '/api': 'http://127.0.0.1:3020' } },
   build: {
     commonjsOptions: { include: [/node_modules/, /electron/], transformMixedEsModules: true },

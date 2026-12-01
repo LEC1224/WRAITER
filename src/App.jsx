@@ -9,7 +9,6 @@ import { normalizePanes, placePane, reconcilePanes } from './multitask.js';
 import { createPaneTextDrag } from './pane-text-drag.js';
 import { ghostKey, searchKey } from './extensions.js';
 import { newProject, uid, blankContent, wordCount, contentWordCount, rememberContentWordCount, projectWords, snapshot } from './document.js';
-import { importDocument, exportPayload } from './io.js';
 import { revisionTransaction, proposalChangesStructure } from './revisions.js';
 import { closeHistory } from '@tiptap/pm/history';
 import { TextSelection, Selection, NodeSelection } from '@tiptap/pm/state';
@@ -351,7 +350,9 @@ export default function App({ ContextMenu }) {
     let cached = nativeEncodings.current.get(captured);
     if (!cached) { cached = new Map(); nativeEncodings.current.set(captured, cached); }
     if (!cached.has(key)) {
-      const work = exportPayload(captured, format, extensions, { nativeSave: true, fidelity }).catch(error => { cached.delete(key); throw error; });
+      const work = import('./io.js')
+        .then(({ exportPayload }) => exportPayload(captured, format, extensions, { nativeSave: true, fidelity }))
+        .catch(error => { cached.delete(key); throw error; });
       cached.set(key, work);
     }
     return cached.get(key);
@@ -816,6 +817,7 @@ export default function App({ ContextMenu }) {
       const result = external === 'drop' ? await api.openDroppedDocument(recent) : external ? await api.openExternalFile(recent) : recent ? await api.openRecent(recent) : await api.open();
       if (!result) return;
       if (result.import) {
+        const { importDocument } = await import('./io.js');
         const imported = await importDocument(result, extensions), normalized = normalizeHistoryProject(imported.project, schema);
         const attached = await api.bindNative(normalized, { openToken: result.openToken, fidelity: imported.fidelity || { requiresReview: !!imported.warning, warnings: imported.warning ? [imported.warning] : [] } });
         await installWorkspace(attached);
@@ -893,6 +895,7 @@ export default function App({ ContextMenu }) {
       if (!result) return;
       let warning;
       if (result.import) {
+        const { importDocument } = await import('./io.js');
         const imported = await importDocument(result, extensions); warning = imported.warning;
         const reloaded = { ...imported.project, notes: captured.notes || '', style: captured.style || '', references: captured.references || [], chats: captured.chats || [], activeChatId: captured.activeChatId || null };
         result = await api.bindNative(normalizeHistoryProject(reloaded, schema), { openToken: result.openToken, fidelity: imported.fidelity || { requiresReview: !!warning, warnings: warning ? [warning] : [] } });
@@ -1067,7 +1070,9 @@ export default function App({ ContextMenu }) {
     try {
       const selected = modal?.selectionDoc;
       if (options.scope === 'selection' && !selected) throw new Error('Select the text to export first.');
-      const payload = await exportPayload(projectRef.current, format, extensions, { ...options, selectionDoc: selected });
+      const captured = projectRef.current;
+      const { exportPayload } = await import('./io.js');
+      const payload = await exportPayload(captured, format, extensions, { ...options, selectionDoc: selected });
       if (options.destination === 'clipboard') {
         await api.exportClipboard(payload);
         setModal(null); notify('Exported to clipboard.');

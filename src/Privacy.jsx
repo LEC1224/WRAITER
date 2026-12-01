@@ -1,9 +1,6 @@
 import React, { useState } from 'react';
-import MarkdownIt from 'markdown-it';
-import DOMPurify from 'dompurify';
-import policy from '../docs/PRIVACY.md?raw';
+import html from 'virtual:wraiter-privacy-policy';
 
-const html = DOMPurify.sanitize(new MarkdownIt({ html: false, linkify: false }).render(policy));
 export default function Privacy({ Modal, onClose }) {
   const [error, setError] = useState('');
   return <Modal title="Privacy and AI data" subtitle="How WRAITER handles your writing and optional AI requests." onClose={onClose} wide>
