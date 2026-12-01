@@ -21,7 +21,7 @@ Set `WRAITER_ORIGIN` to the site's HTTPS origin, `WRAITER_SECURE_COOKIES=1`, and
 
 For a distributable server archive, run `npm run package:cloud` after the browser build. Extract the archive into a fresh application directory and run `npm ci --omit=dev` there. The archive includes the browser assets and the locked SMTP dependency. When running directly from a checkout with SMTP, install that dependency with `npm ci --prefix cloud`.
 
-From the checkout, run `npm run verify:cloud -- <extracted-directory>` to check the extracted release. It starts the server on loopback with a temporary database, signs in a synthetic account, loads the browser entry and verifies every optional grammar asset over HTTP. Supply the protected production configuration separately for deployment.
+Run `npm run verify` in the extracted directory before deploying. It starts a loopback server with a temporary database, signs in a synthetic account, checks the browser and service versions, and verifies the byte length and SHA-256 digest of every optional grammar asset over HTTP. From a source checkout, `npm run verify:cloud -- <extracted-directory>` also compares the release manifest with the source pins. Supply the protected production configuration separately for deployment.
 
 ## Windows deployment example
 

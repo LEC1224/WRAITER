@@ -49,7 +49,12 @@ async function addToArchive(zip, directory, prefix = '') {
 
 async function main() {
   const { version } = require('../package.json');
-  const manifest = { ...require('../cloud/package.json'), version, scripts: { start: 'node cloud/server.cjs' } };
+  const { grammarPackPath, grammarPackFiles } = await import('../src/web/grammar-pack-assets.js');
+  const manifest = {
+    ...require('../cloud/package.json'), version,
+    scripts: { start: 'node cloud/server.cjs', verify: 'node cloud/ops/verify-release.cjs' },
+    wraiterGrammar: { path: grammarPackPath, files: grammarPackFiles.map(({ name, bytes, sha256 }) => ({ name, bytes, sha256 })) }
+  };
   const lock = structuredClone(require('../cloud/package-lock.json'));
   lock.version = version;
   lock.packages[''].version = version;
