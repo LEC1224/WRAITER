@@ -1,6 +1,8 @@
 // Shared by the browser and Electron's main process. Only encrypted envelopes
 // leave the client. Current vaults use the account password; version 1 retains
 // support for the earlier separate-passphrase vault during one-time migration.
+import { canonicalBase64Length } from '../cloud/base64.mjs';
+
 const VERSION = 1;
 const ITERATIONS = 600000;
 const RECOVERY_PREFIX = 'WRAITER-RECOVERY-1-';
@@ -33,13 +35,8 @@ function base64(bytes) {
   return chunks.join('');
 }
 function unbase64(value, length) {
-  if (typeof value !== 'string' || !value.length || value.length % 4 || !/^[A-Za-z0-9+/]*={0,2}$/.test(value)) fail('Invalid encrypted document encoding.');
-  const padding = value.endsWith('==') ? 2 : Number(value.endsWith('='));
-  const byteLength = value.length / 4 * 3 - padding;
-  if (length !== undefined && byteLength !== length) fail('Invalid encrypted document encoding.');
-  // Canonical base64 has zero unused bits in the last encoded byte.
-  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-  if (padding && (alphabet.indexOf(value.at(-padding - 1)) & (padding === 2 ? 15 : 3))) fail('Invalid encrypted document encoding.');
+  const byteLength = canonicalBase64Length(value, length, length);
+  if (byteLength < 0) fail('Invalid encrypted document encoding.');
   if (Uint8Array.fromBase64) return Uint8Array.fromBase64(value);
   if (globalThis.Buffer) return globalThis.Buffer.from(value, 'base64');
   const binary = atob(value), bytes = new Uint8Array(byteLength);

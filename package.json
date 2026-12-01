@@ -160,6 +160,7 @@
       "src/local-grammar-rules.js",
       "src/named-styles.js",
       "src/cloud-vault.js",
+      "cloud/base64.mjs",
       "package.json",
       "assets/**/*",
       "LICENSE",

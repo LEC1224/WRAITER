@@ -366,6 +366,8 @@ test('vault and encrypted-envelope validation rejects malformed or unsupported d
     {...sealed,version:2},
     {...sealed,payload:{...sealed.payload,iv:Buffer.alloc(11).toString('base64')}},
     {...sealed,payload:{...sealed.payload,ciphertext:'not base64!'}},
+    {...sealed,payload:{...sealed.payload,ciphertext:Buffer.alloc(16).toString('base64').replace(/A==$/, 'B==')}},
+    {...sealed,payload:{...sealed.payload,ciphertext:Buffer.alloc(17).toString('base64').replace(/A=$/, 'B=')}},
     {...sealed,payload:{...sealed.payload,ciphertext:Buffer.alloc(15).toString('base64')}},
     {...sealed,metadata:{...sealed.metadata,ciphertext:Buffer.alloc(64*1024+1).toString('base64')}},
     {...sealed,title:'plaintext metadata is not accepted'}

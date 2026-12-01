@@ -113,8 +113,13 @@ test('account password changes rewrap the same key without changing document/his
 });
 
 test('browser WebCrypto and desktop Node WebCrypto read each other’s encrypted documents', async t => {
-  const { launchBrowser } = await import('./browser-launch.cjs'), moduleSource = await readFile(new URL('../src/cloud-vault.js', import.meta.url));
-  const server = createServer((_request, response) => { response.writeHead(200, { 'Content-Type': 'text/javascript' }); response.end(moduleSource); });
+  const { launchBrowser } = await import('./browser-launch.cjs');
+  const vaultModule = await readFile(new URL('../src/cloud-vault.js', import.meta.url));
+  const encodingModule = await readFile(new URL('../cloud/base64.mjs', import.meta.url));
+  const server = createServer((request, response) => {
+    response.writeHead(200, { 'Content-Type': 'text/javascript' });
+    response.end(request.url === '/cloud/base64.mjs' ? encodingModule : vaultModule);
+  });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
   const browser = await launchBrowser(); t.after(() => browser.close());

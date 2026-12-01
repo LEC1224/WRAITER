@@ -2,6 +2,7 @@ const { DatabaseSync } = require('node:sqlite');
 const { mkdirSync } = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
+const { canonicalBase64Length } = require('./base64.mjs');
 
 const QUOTA = 1_000_000_000;
 const MAX_PAYLOAD_BYTES = 64 * 1024 * 1024 + 16;
@@ -13,9 +14,7 @@ function object(value, keys, label) {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length !== keys.length || keys.some(key => !Object.hasOwn(value,key))) throw new CloudError(400,`Invalid ${label}. Reload the updated WRAITER app.`,'INVALID_ENCRYPTED_DATA');
 }
 function base64(value, minimum, maximum, label) {
-  if (typeof value !== 'string' || value.length % 4 || value.length < Math.ceil(minimum / 3) * 4 || value.length > Math.ceil(maximum / 3) * 4 || !/^[A-Za-z0-9+/]*={0,2}$/.test(value)) throw new CloudError(400,`Invalid ${label}.`,'INVALID_ENCRYPTED_DATA');
-  const bytes = Buffer.from(value,'base64');
-  if (bytes.length < minimum || bytes.length > maximum || bytes.toString('base64') !== value) throw new CloudError(400,`Invalid ${label}.`,'INVALID_ENCRYPTED_DATA');
+  if (canonicalBase64Length(value, minimum, maximum) < 0) throw new CloudError(400,`Invalid ${label}.`,'INVALID_ENCRYPTED_DATA');
   return value;
 }
 function box(value, minimum, maximum, label) {
