@@ -24,6 +24,7 @@ function webEntry() {
 export default defineConfig({
   define: { 'import.meta.env.VITE_WRAITER_VERSION': JSON.stringify(version) },
   plugins: [react(), privacyPolicy(), webEntry(), webGrammarPack()],
+  optimizeDeps: { entries: ['web.html'] },
   server: { host: '127.0.0.1', proxy: { '/api': 'http://127.0.0.1:3020' } },
   build: {
     commonjsOptions: { include: [/node_modules/, /electron/], transformMixedEsModules: true },
