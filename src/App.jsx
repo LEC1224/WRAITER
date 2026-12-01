@@ -504,8 +504,21 @@ export default function App({ ContextMenu }) {
       const work = queueDocumentSave(async () => api.saveEncoded(captured, await encodeForSave(captured, target?.format || bindingRef.current?.format, history), target ? { token: target.token } : {}, history.events.slice(persistedHistory.current.get(captured.id) || 0)));
       const result = await work;
       if (result?.chooseCopy) { namedSave.current = false; await saveNamed(true); return; }
+      if (isWeb && result?.copyId && (projectRef.current !== captured || result.workspace.activeId === captured.id)) {
+        // Keep typing in the original while the confirmed copy becomes
+        // another tab. Reinstalling the editor would replace its latest text.
+        const { workspace: updated } = result.workspace.activeId === captured.id ? result : await api.activateProject(captured.id);
+        workspaceRef.current = updated; setWorkspace(updated);
+        void saveLocal().catch(() => {});
+        notify('Copy saved in a new tab.'); tourRef.current?.emit('saved');
+        return;
+      }
       if (isWeb && result?.workspace && result?.project) await installWorkspace(result);
-      if (result) { setPath(result.path); setBinding(result.binding); bindingRef.current = result.binding; setSaveState('saved'); setSaveError(''); notify(copy ? 'Document saved as a new file.' : 'Document saved.'); tourRef.current?.emit('saved'); }
+      if (result) {
+        setPath(result.path); setBinding(result.binding); bindingRef.current = result.binding;
+        if (projectRef.current === captured || (isWeb && result.copyId)) { setSaveState('saved'); setSaveError(''); }
+        notify(copy ? 'Document saved as a new file.' : 'Document saved.'); tourRef.current?.emit('saved');
+      }
     }
     catch (error) { setSaveState('error'); setSaveError(errorText(error)); notify(errorText(error)); }
     finally { namedSave.current = false; setSavingNamed(false); finished(); }

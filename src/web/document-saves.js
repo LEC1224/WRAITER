@@ -116,6 +116,13 @@ export function createDocumentSaves({ userId, getKey, request, onChanged }) {
     if (saveError && saveError.code !== 'CLOUD_DRAFT_PENDING') throw saveError;
   }
 
-  return { save, sync, serial, flush, preserve: (entry, pending = true) => prepare(entry, pending).ready,
+  function restoreConfirmed(entry) {
+    // Saving a conflicted draft as a separate document restores the original
+    // tab to the server revision. Its next edit starts a fresh upload.
+    attempts.delete(entry.project.id);
+    delete entry.unconfirmedUpload;
+    return prepare(entry, false).ready;
+  }
+  return { save, sync, serial, flush, restoreConfirmed, preserve: (entry, pending = true) => prepare(entry, pending).ready,
     wait: id => Promise.all([uploads.get(id), localWrites.get(id)]) };
 }

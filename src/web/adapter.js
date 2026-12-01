@@ -95,9 +95,11 @@ export function createBrowserAdapter({ user, vaultKey, sessionTag = getRequestSe
     entry.project = previousSnapshots.length && previousSnapshots !== project.snapshots ? { ...project, snapshots: previousSnapshots } : project;
     return saves.save(entry);
   }
-  async function adopt(project, detail = {}) {
+  async function adopt(project, detail = {}, activate = true) {
     const entry = { project, journal: Array.isArray(detail.journal) ? detail.journal : detail.journal?.events || [], revision: detail.revision ?? null, cloudId: detail.id || detail.cloudId || null, pending: Boolean(detail.pending), continuedIV: detail.pending ? detail.sealed?.payload?.iv : undefined, unconfirmedUpload: detail.pending ? detail.upload : undefined, view: {} };
-    entries.set(project.id, entry); if (!order.includes(project.id)) order.push(project.id); activeId = project.id;
+    entries.set(project.id, entry);
+    if (!order.includes(project.id)) order.push(project.id);
+    if (activate) activeId = project.id;
     if (!entry.cloudId) await saves.save(entry);
     return state();
   }
@@ -175,16 +177,33 @@ export function createBrowserAdapter({ user, vaultKey, sessionTag = getRequestSe
     async autosave(project, payload, events) { return persist(project, payload, events); },
     async saveEncoded(project, payload, options = {}, events = []) {
       if (options.token !== 'cloud-copy') return persist(project, payload, events);
-      const entry = entries.get(project.id); if (!entry) throw new Error('Open the document before saving a copy.');
-      entry.project = { ...project, snapshots: entry.project.snapshots || project.snapshots || [] }; append(entry, events); await preserve(entry);
+      const entry = entries.get(project.id);
+      if (!entry) throw new Error('Open the document before saving a copy.');
+      append(entry, events);
+      const snapshot = { ...project, snapshots: entry.project.snapshots || project.snapshots || [] };
+      const sequence = entry.journal.length;
+      entry.project = snapshot;
+      const protectedDraft = preserve(entry);
       return serial(project.id, async () => {
+        await protectedDraft;
         const original = await readCloudDocument(user.id, vaultKey, entry.cloudId, sessionTag);
-        const copy = { ...entry.project, id: uid(), updatedAt: new Date().toISOString() }; delete copy.historySequence;
+        const copy = { ...snapshot, id: uid(), updatedAt: new Date().toISOString() };
+        delete copy.historySequence;
         const sealed = await sealDocument(vaultKey, user.id, copy.id, { project: copy, journal: [] });
         const result = await request('/api/documents', { method: 'POST', body: { id: copy.id, sealed } });
-        entry.project = original.project; entry.journal = original.journal; entry.revision = original.revision; await preserve(entry, false);
-        await adopt(copy, { id: result.id, revision: result.revision, journal: [] }); await preserve(entries.get(copy.id), false); onChanged?.();
-        return { ...state(), recoveryOnly: false, revision: result.revision };
+        const unchanged = entry.project === snapshot && entry.journal.length === sequence;
+        const originalSequence = original.journal.length;
+        if (unchanged) {
+          entry.project = original.project;
+          entry.journal = original.journal;
+          entry.revision = original.revision;
+          await saves.restoreConfirmed(entry);
+        }
+        await adopt(copy, { id: result.id, revision: result.revision }, false);
+        await preserve(entries.get(copy.id), false);
+        if (unchanged && activeId === project.id && entry.project === original.project && entry.journal.length === originalSequence) activeId = copy.id;
+        onChanged?.();
+        return { ...state(), recoveryOnly: false, revision: result.revision, copyId: copy.id };
       });
     },
     async save(project) { return persist(project); },

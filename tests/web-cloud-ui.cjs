@@ -189,6 +189,39 @@ const { createApplication } = require('../cloud/server.cjs');
     const secondStored = await (await context.request.get(origin + '/api/documents/' + secondId)).json();
     assert.match(JSON.stringify((await openDocument(secondKey, other.id, secondId, secondStored.sealed)).project), /Written only by the second/);
     assert.ok(writes.filter(row => row.body.id === secondId || row.path.endsWith('/' + secondId)).every(row => row.user === other.id));
+    await page.getByRole('button', { name: /Untitled manuscript.*Continue writing/s }).click();
+    await editor.waitFor();
+    let releaseCopy;
+    const copyPaused = new Promise(resolve => { releaseCopy = resolve; });
+    const holdCopy = async route => {
+      if (route.request().method() === 'POST') await copyPaused;
+      await route.continue();
+    };
+    await page.route('**/api/documents', holdCopy);
+    const copyStarted = page.waitForRequest(req => req.method() === 'POST' && req.url() === origin + '/api/documents');
+    await page.evaluate(() => window.wraiter.emitCommand('save-copy'));
+    try {
+      await copyStarted;
+      await editor.click(); await page.keyboard.press('End');
+      await page.keyboard.insertText(' Still writing during the copy.');
+    } finally { releaseCopy(); }
+    await page.getByText('Copy saved in a new tab.', { exact: true }).waitFor();
+    await page.unroute('**/api/documents', holdCopy);
+    assert.equal(await page.evaluate(() => window.wraiter.currentProject()?.id), secondId);
+    assert.match(await editor.innerText(), /Still writing during the copy/);
+    await page.evaluate(() => window.wraiter.flush());
+    const afterCopy = await list();
+    assert.equal(afterCopy.documents.length, 2);
+    for (const { id } of afterCopy.documents) {
+      const { sealed } = await (await context.request.get(origin + '/api/documents/' + id)).json();
+      const { project: saved, journal } = await openDocument(secondKey, other.id, id, sealed);
+      assert.match(JSON.stringify(saved), /Written only by the second/);
+      if (id === secondId) {
+        assert.match(JSON.stringify(saved), /Still writing during the copy/);
+        assert.ok(journal.length > 0);
+      } else assert.doesNotMatch(JSON.stringify(saved), /Still writing during the copy/);
+    }
+    await page.getByRole('button', { name: 'Library', exact: true }).first().click(); await library();
     await page.locator('.web-header-actions > button').last().click(); await page.getByRole('button', { name: 'Sign out', exact: true }).click(); await page.getByRole('button', { name: 'Sign in', exact: true }).waitFor();
     await page.locator('input[name=email]').fill('web-test@example.com'); await page.locator('input[name=password]').fill('myfirstdraft2026'); await page.getByRole('button', { name: 'Sign in', exact: true }).click(); await unlock();
     await page.locator('.web-header-actions > button').last().click(); await page.getByRole('button', { name: 'Sign out', exact: true }).click(); await page.getByRole('button', { name: 'Sign in', exact: true }).waitFor(); assert.equal(await page.evaluate(() => window.wraiter), undefined);

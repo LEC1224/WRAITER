@@ -146,6 +146,34 @@ const { launchBrowser } = require('./browser-launch.cjs');
         offline = false;
         await checkpointApi.flush();
         result.offlineCheckpoint = (await confirmed(fifth.id)).snapshots.map(item => item.name);
+
+        const copying = adapter(), original = await make(copying, 'copy-while-editing');
+        pause = true;
+        const snapshot = { ...original, title: 'Copy the draft at this point' };
+        const copyWork = copying.saveEncoded(snapshot, null, { token: 'cloud-copy' });
+        await wait(() => delayed.length === 1);
+        const later = { ...original, title: 'Writing after Save a copy', historySequence: 1 };
+        const continued = copying.autosave(later, null, [{ sequence: 1, text: later.title }]);
+        await wait(async () => (await local(original.id))?.project.title === later.title);
+        delayed.shift()();
+        const copied = await copyWork;
+        const copyId = copied.workspace.tabs.find(tab => tab.id !== original.id).id;
+        const whilePending = await local(original.id);
+        await wait(() => delayed.length === 1);
+        pause = false; delayed.shift()(); await continued;
+        const after = await copying.activateProject(original.id), recovery = await local(original.id);
+        result.copyDuringWriting = [copied.workspace.activeId, whilePending.pending, whilePending.project.title,
+          after.project.title, recovery.project.title, recovery.journal.length, (await confirmed(original.id)).title, (await confirmed(copyId)).title];
+
+        const remoteWriter = adapter();
+        await remoteWriter.selectDocument(original.id);
+        await remoteWriter.save({ ...after.project, title: 'The other window saved first' });
+        const conflicted = { ...after.project, title: 'Keep my conflicting draft' };
+        await copying.save(conflicted).catch(() => {});
+        const preserved = await copying.saveEncoded(conflicted, null, { token: 'cloud-copy' });
+        const restored = await copying.activateProject(original.id);
+        await copying.save({ ...restored.project, title: 'Continue from the remote version' });
+        result.copyAfterConflict = [(await confirmed(preserved.copyId)).title, restored.project.title, (await confirmed(original.id)).title];
       } finally {
         pause = false; for (const release of delayed) release();
         window.fetch = originalFetch; SubtleCrypto.prototype.encrypt = originalEncrypt;
@@ -161,7 +189,10 @@ const { launchBrowser } = require('./browser-launch.cjs');
       foreignAcknowledgement: ['Writer A', 'Writer B'], staleDiscard: false, discard: 0, legacyIds: ['Legacy keys', 'Legacy keys', 2],
       missingReceipt: [2, false], newerAfterLostResponse: ['Typed while offline', 'Typed while offline', 3, false],
       checkpointWithEdit: ['Edited during the checkpoint', ['Before the next edit'], ['Before the next edit'], 1],
-      offlineCheckpoint: ['Before the next edit', 'Offline checkpoint']
+      offlineCheckpoint: ['Before the next edit', 'Offline checkpoint'],
+      copyDuringWriting: ['copy-while-editing', true, 'Writing after Save a copy', 'Writing after Save a copy',
+        'Writing after Save a copy', 1, 'Writing after Save a copy', 'Copy the draft at this point'],
+      copyAfterConflict: ['Keep my conflicting draft', 'The other window saved first', 'Continue from the remote version']
     });
   } finally { await browser?.close(); await new Promise(resolve => server.close(resolve)); }
 })().catch(error => { console.error(error); process.exitCode = 1; });
