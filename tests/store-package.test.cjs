@@ -64,6 +64,10 @@ test('Store build isolates preview outputs and cannot use direct-release signing
   assert.equal(actual.preview, false);
   assert.equal(actual.config.directories.output, 'release/store/v0.17.0');
   assert.equal(preview.config.directories.output, 'release/store-preview/v0.17.0');
+  for (const options of [['--output', 'release/separate'], ['--output=release/separate']]) {
+    assert.equal(storePlan(options, '0.17.0', identity).config.directories.output, 'release/separate');
+  }
+  assert.throws(() => storePlan(['--output'], '0.17.0', identity), /output/);
   assert.notEqual(preview.identity.identityName, actual.identity.identityName);
   assert.equal(actual.config.extraMetadata.wraiterDistribution, 'microsoft-store');
   assert.equal(actual.config.extraMetadata.wraiterStorePackageVersion, '1.17.0.0');
@@ -88,4 +92,17 @@ test('Manifest uses minimal desktop capabilities and safely quotes file activati
   assert.equal((text.match(/:Capability /g) || []).length, 1);
   assert.match(text, /Capability Name="runFullTrust"/);
   assert.doesNotMatch(text, /broadFileSystemAccess|unvirtualizedResources|runAsAdministrator|windows\.startupTask/);
+});
+
+test('Store file mapping quotes Unicode payload names and excludes neighboring build products', async t => {
+  const fs = require('node:fs/promises'), path = require('node:path');
+  const dir = await fs.mkdtemp(path.join(require('node:os').tmpdir(), 'wraiter-store-map-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const app = path.join(dir, 'unpacked'), assets = path.join(dir, 'art'), manifestFile = path.join(dir, 'AppxManifest.xml');
+  await fs.mkdir(path.join(app, 'multi word'), { recursive: true });
+  await fs.mkdir(assets);
+  for (const file of [manifestFile, path.join(assets, 'logo.png'), path.join(app, 'multi word', 'Änne.txt'), path.join(dir, 'existing.msix')]) await fs.writeFile(file, 'fixture');
+  const mapping = await require('../tools/store-package.cjs').fileMapping(app, assets, manifestFile);
+  assert.deepEqual(mapping.trimEnd().split('\r\n'), ['[Files]', `"${manifestFile}" "AppxManifest.xml"`,
+    `"${path.join(app, 'multi word', 'Änne.txt')}" "app\\multi word\\Änne.txt"`, `"${path.join(assets, 'logo.png')}" "assets\\logo.png"`]);
 });

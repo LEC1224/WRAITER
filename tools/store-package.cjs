@@ -52,17 +52,19 @@ function manifest(identity, version) {
 }
 
 function storePlan(args, version, suppliedIdentity) {
-  let preview = false, identityFile;
+  let preview = false, identityFile, output;
   for (let index = 0; index < args.length; index++) {
     if (args[index] === '--preview') preview = true;
     else if (args[index] === '--identity' && args[index + 1] && !args[index + 1].startsWith('--')) identityFile = args[++index];
-    else throw new Error('Use --preview or --identity <Store identity JSON file>. Store packaging never publishes.');
+    else if (args[index] === '--output' && args[index + 1] && !args[index + 1].startsWith('--')) output = args[++index];
+    else if (args[index].startsWith('--output=') && args[index].length > 9) output = args[index].slice(9);
+    else throw new Error('Use --preview or --identity <Store identity JSON file> with an optional --output <directory>. Store packaging never publishes.');
   }
   if (preview && identityFile) throw new Error('Use a preview identity or a real Store identity, not both.');
   const identity = validateIdentity(preview ? previewIdentity : suppliedIdentity, preview);
   const packageVersion = storeVersion(version);
   return { preview, identityFile, identity, packageVersion, config: {
-    directories: { output: `release/${preview ? 'store-preview' : 'store'}/v${version}` },
+    directories: { output: output || `release/${preview ? 'store-preview' : 'store'}/v${version}` },
     forceCodeSigning: false,
     win: { target: ['dir'], signExecutable: false, azureSignOptions: null, signtoolOptions: null },
     extraMetadata: { wraiterDistribution: 'microsoft-store', wraiterStoreIdentity: identity, wraiterStorePackageVersion: packageVersion },
@@ -79,6 +81,27 @@ async function run(executable, args, logFile) {
   } finally { await log?.close(); }
 }
 const runNode = (script, args = []) => run(process.execPath, [script, ...args]);
+
+async function fileMapping(application, assets, manifestFile) {
+  const lines = ['[Files]'];
+  function add(source, destination) {
+    if (/["\r\n]/.test(source) || /["\r\n]/.test(destination)) throw new Error('Invalid character in MSIX file mapping.');
+    lines.push(`"${path.resolve(source)}" "${destination}"`);
+  }
+  async function addTree(directory, prefix) {
+    const entries = await fs.readdir(directory, { withFileTypes: true });
+    for (const entry of entries.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) {
+      const source = path.join(directory, entry.name), destination = path.win32.join(prefix, entry.name);
+      if (entry.isDirectory()) await addTree(source, destination);
+      else if (entry.isFile()) add(source, destination);
+      else throw new Error('Unsupported MSIX payload file: ' + source);
+    }
+  }
+  add(manifestFile, 'AppxManifest.xml');
+  await addTree(application, 'app');
+  await addTree(assets, 'assets');
+  return lines.join('\r\n') + '\r\n';
+}
 
 async function findMakeAppx() {
   if (process.env.WRAITER_MAKEAPPX) {
@@ -117,25 +140,27 @@ async function main() {
   const { build, Platform, Arch } = require('electron-builder');
   plan.config.files = require('./desktop-bundle.cjs').filesForTarget('win32', 'x64');
   await build({ targets: Platform.WINDOWS.createTarget(['dir'], Arch.x64), config: plan.config, publish: 'never' });
-  // Use the installed Microsoft SDK rather than electron-builder's legacy AppX kit.
-  const layout = await fs.mkdtemp(path.join(directory, 'package-layout-'));
+  const staging = await fs.mkdtemp(path.join(directory, 'package-layout-'));
   const artifact = path.join(directory, `WRAITER-${pkg.version}-${plan.preview ? 'Store-Preview' : 'Store'}-x64.msix`);
   try {
-    await fs.cp(path.join(directory, 'win-unpacked'), path.join(layout, 'app'), { recursive: true });
-    await fs.cp(path.join(root, 'build/appx'), path.join(layout, 'assets'), { recursive: true });
-    await fs.writeFile(path.join(layout, 'AppxManifest.xml'), manifest(plan.identity, plan.packageVersion));
+    const manifestFile = path.join(staging, 'AppxManifest.xml'), mapping = path.join(staging, 'files.txt');
+    const candidate = path.join(staging, path.basename(artifact));
+    await fs.writeFile(manifestFile, manifest(plan.identity, plan.packageVersion));
+    await fs.writeFile(mapping, '\uFEFF' + await fileMapping(path.join(directory, 'win-unpacked'), path.join(root, 'build/appx'), manifestFile));
     console.log('Packing and validating the MSIX with Microsoft MakeAppx.');
-    await run(makeAppx, ['pack', '/d', layout, '/p', artifact, '/o'], path.join(directory, 'MAKEAPPX.log'));
+    await run(makeAppx, ['pack', '/f', mapping, '/p', candidate, '/o'], path.join(directory, 'MAKEAPPX.log'));
+    const report = await require('./verify-store-package.cjs').verifyStorePackage(candidate, { identity: plan.identity, packageVersion: plan.packageVersion, preview: plan.preview });
+    await fs.rename(candidate, artifact);
+    report.file = artifact;
+    report.packagingTool = makeAppx;
+    await fs.writeFile(path.join(directory, 'STORE-PACKAGE-RESULTS.json'), JSON.stringify(report, null, 2) + '\n');
   } finally {
-    const resolved = path.resolve(layout);
+    const resolved = path.resolve(staging);
     if (path.dirname(resolved) !== directory || !path.basename(resolved).startsWith('package-layout-')) throw new Error('Refusing to remove a staging directory outside this Store build.');
     await fs.rm(resolved, { recursive: true, force: true });
   }
-  const report = await require('./verify-store-package.cjs').verifyStorePackage(artifact, { identity: plan.identity, packageVersion: plan.packageVersion, preview: plan.preview });
-  report.packagingTool = makeAppx;
-  await fs.writeFile(path.join(directory, 'STORE-PACKAGE-RESULTS.json'), JSON.stringify(report, null, 2) + '\n');
   console.log(`${plan.preview ? 'PREVIEW ONLY: replace its identity before submitting.' : 'Store upload package: Microsoft signs it after certification.'}\n${artifact}`);
 }
 
-module.exports = { storeVersion, validateIdentity, manifest, storePlan, previewIdentity, findMakeAppx };
+module.exports = { storeVersion, validateIdentity, manifest, storePlan, previewIdentity, findMakeAppx, fileMapping };
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
