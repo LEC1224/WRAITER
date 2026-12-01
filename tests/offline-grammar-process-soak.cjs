@@ -1,6 +1,6 @@
 // Sustain English/Swedish/dialect switching through the real stdio process.
 // Uses synthetic passages only. node tests/offline-grammar-process-soak.cjs --minutes=90
-const { OfflineGrammar } = require('../electron/offline-grammar.cjs');
+const { OfflineGrammar, developmentGrammarDirectory } = require('../electron/offline-grammar.cjs');
 const { spawnSync } = require('node:child_process');
 const fs = require('node:fs/promises');
 const path = require('node:path');
@@ -8,7 +8,10 @@ const assert = require('node:assert/strict');
 const root = path.resolve(__dirname, '..'), output = path.join(root, 'test-output');
 const minutes = Number(process.argv.find(arg => arg.startsWith('--minutes='))?.slice(10) || 10);
 assert.ok(Number.isFinite(minutes) && minutes > 0 && minutes <= 180);
-const directory = process.env.WRAITER_EXECUTABLE ? path.join(path.dirname(process.env.WRAITER_EXECUTABLE), 'resources', 'offline-grammar') : path.join(root, 'build', 'offline-grammar', 'payload');
+const executable = process.env.WRAITER_EXECUTABLE;
+const directory = executable
+  ? path.resolve(path.dirname(executable), process.platform === 'darwin' ? '../Resources' : 'resources', 'offline-grammar')
+  : developmentGrammarDirectory();
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 (async () => {
@@ -24,12 +27,17 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
   ];
   async function sample() {
     const pid = checker.child?.pid;
-    if (!pid || process.platform !== 'win32') return;
-    const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', '$p = Get-Process -Id $env:WRAITER_TEST_GRAMMAR_PID -ErrorAction Stop; @{ workingSet = $p.WorkingSet64; privateBytes = $p.PrivateMemorySize64 } | ConvertTo-Json -Compress'],
-      { encoding: 'utf8', windowsHide: true, timeout: 10000, env: { ...process.env, WRAITER_TEST_GRAMMAR_PID: String(pid) } });
+    assert.ok(pid, 'Expected a live grammar process after checking a paragraph');
+    const windows = process.platform === 'win32';
+    const options = { encoding: 'utf8', windowsHide: true, timeout: 10000 };
+    const result = windows
+      ? spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', '$p = Get-Process -Id $env:WRAITER_TEST_GRAMMAR_PID -ErrorAction Stop; @{ workingSet = $p.WorkingSet64; privateBytes = $p.PrivateMemorySize64 } | ConvertTo-Json -Compress'],
+        { ...options, env: { ...process.env, WRAITER_TEST_GRAMMAR_PID: String(pid) } })
+      : spawnSync('ps', ['-o', 'rss=', '-p', String(pid)], options);
     assert.equal(result.status, 0, result.stderr);
-    const memory = JSON.parse(result.stdout);
-    assert.ok(memory.privateBytes < 700 * 1024 * 1024, `Grammar process private memory reached ${Math.round(memory.privateBytes / 1048576)} MB`);
+    const memory = windows ? JSON.parse(result.stdout) : { workingSet: Number(result.stdout.trim()) * 1024 };
+    const measured = memory.privateBytes ?? memory.workingSet;
+    assert.ok(measured > 0 && measured < 700 * 1024 * 1024, `Grammar process ${windows ? 'private' : 'resident'} memory was ${Math.round(measured / 1048576)} MiB`);
     samples.push({ cycle: cycles, elapsedMs: Date.now() - started, ...memory });
   }
   async function report(status, error) {
@@ -43,7 +51,7 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
       timings.push(Date.now() - before); cycles++;
       if (cycles % 10 === 0) {
         await sample(); await report('running');
-        console.log(JSON.stringify({ cycles, elapsedMinutes: Number(((Date.now() - started) / 60000).toFixed(1)), privateMB: Number((samples.at(-1).privateBytes / 1048576).toFixed(1)), profile }));
+        console.log(JSON.stringify({ cycles, elapsedMinutes: Number(((Date.now() - started) / 60000).toFixed(1)), workingSetMiB: Number((samples.at(-1).workingSet / 1048576).toFixed(1)), profile }));
       }
       if (cycles % 100 === 0 && Date.now() < deadline) { checker.stop(); restarts++; }
       if (Date.now() < deadline) await delay(Math.min(15000, deadline - Date.now()));

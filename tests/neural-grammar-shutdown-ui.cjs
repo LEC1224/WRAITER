@@ -78,7 +78,8 @@ async function scenario(stage) {
     assert.equal(path.resolve(identity.profile), path.resolve(profile));
     mainPid = identity.pid;
     const page = await bounded(app.firstWindow(), 10000, 'First window');
-    await page.getByRole('textbox', { name: 'Manuscript editor', exact: true }).waitFor({ timeout: 30000 });
+    await page.getByRole('textbox', { name: 'Manuscript editor', exact: true })
+      .getByText('The valley was quiet.', { exact: true }).waitFor({ timeout: 30000 });
     await app.evaluate(({ BrowserWindow }) => {
       const window = BrowserWindow.getAllWindows()[0];
       window.hide(); window.webContents.setBackgroundThrottling(false);
