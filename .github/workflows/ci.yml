@@ -1,4 +1,4 @@
-name: Windows checks
+name: Desktop checks
 
 on:
   push:
@@ -11,8 +11,15 @@ permissions:
 
 jobs:
   test-and-build:
-    runs-on: windows-latest
-    timeout-minutes: 15
+    name: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-latest, ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    env:
+      ONNXRUNTIME_NODE_INSTALL: skip
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
@@ -20,7 +27,16 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci
+      - name: Install Chromium for browser checks
+        if: runner.os != 'Windows'
+        run: npx playwright install chromium --only-shell
+      - name: Prepare offline engines and build the frontend
+        run: npm run build
       - name: Unit and integration checks with synthetic fixtures
         run: npm test
-      - name: Build the frontend
-        run: npm run build
+      - name: Exercise the desktop editor and both offline engines
+        if: runner.os != 'Linux'
+        run: npm run test:platform
+      - name: Exercise the Linux desktop on a virtual display
+        if: runner.os == 'Linux'
+        run: xvfb-run -a npm run test:platform

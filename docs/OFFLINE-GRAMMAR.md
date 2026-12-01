@@ -14,9 +14,7 @@ spelling coverage. The checker ranks Harper's corrections and gives preference
 to suggestions accepted by the selected dictionary. The application also
 includes Chromium dictionaries for Danish, Dutch, French,
 German, Hindi, Italian, Korean, Norwegian Bokmål, Polish, Portuguese, Russian,
-Spanish, Swedish, and Ukrainian. These support the existing Windows/Chromium
-spelling path; local grammar checks support English and Swedish. Other languages
-depend on support and dictionaries already available to Windows or Chromium.
+Spanish, Swedish, and Ukrainian. Windows and Linux use these dictionaries for Chromium spelling. macOS uses the system spelling service. Local grammar checks support English and Swedish.
 Checking requires no account, service, separately installed Java runtime, or
 network connection. WRAITER does not download dictionaries automatically. This
 checker is separate from the optional generative AI tools and works when those
