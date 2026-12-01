@@ -91,10 +91,14 @@ const waitFor = async (fn, label) => { const until = Date.now() + 30000; while (
 
     await close();
     await fs.writeFile(path.join(userData, 'settings.json'), JSON.stringify({ setupComplete: false, tutorialComplete: true, enabled: false, startup: 'new' }));
-    await launch(files[0]); await page.getByRole('dialog', { name: 'Welcome to WRAITER', exact: true }).waitFor();
+    await launch(files[0]);
+    const welcome = page.getByRole('dialog', { name: 'Welcome to WRAITER', exact: true });
+    await welcome.waitFor();
     assert.equal(await page.evaluate(() => window.wraiter.nextExternalFile()), files[0]);
     assert.equal((await boot()).path, null);
-    await page.getByRole('button', { name: 'Close dialog', exact: true }).click(); await active(files[0]);
+    await application.evaluate(({ BrowserWindow }) => { const window = BrowserWindow.getAllWindows()[0]; window.show(); window.focus(); });
+    await page.bringToFront();
+    await welcome.getByRole('button', { name: 'Close dialog', exact: true }).click(); await active(files[0]);
     checks.push('A first-run shell request survives account setup and opens after the guide is closed, including clean-start mode.');
 
     assert.deepEqual(errors, []);
