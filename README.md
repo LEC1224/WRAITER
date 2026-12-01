@@ -149,7 +149,7 @@ See **[CONTRIBUTING.md](CONTRIBUTING.md)** for the workflow, test guidance and s
 
 ### Run from source
 
-Use **Node.js 24 LTS**, npm and Git on Windows. Dependency versions are recorded in `package-lock.json`.
+Use **Node.js 24 LTS**, npm and Git on Windows, macOS or Linux. Dependency versions are recorded in `package-lock.json`.
 
 ```powershell
 git clone https://github.com/LEC1224/WRAITER.git
@@ -180,16 +180,17 @@ The renderer uses an isolated preload bridge. AI edits are validated against the
 ### Test and package
 
 ```powershell
-npm test
 npm run build
-npm run test:onboarding
-npm run test:tutorial
-npm run test:proofreading
-npm run test:settings
-npm run package
+npm run build:web
+npm run doctor
+npm test
+npm run check -- --list
+npm run check -- --suite settings --suite editor
 ```
 
-Unit tests and these desktop suites use synthetic data and local test services. Run desktop suites sequentially. `npm run package` requires a configured Windows signing identity and verifies the installer, portable executable and runtime signatures. Signed builds go to `release/signed/v<version>/`; use `npm run package:preview` explicitly for local unsigned builds under `release/unsigned-preview/v<version>/`. See [Windows distribution and signing](docs/WINDOWS-DISTRIBUTION.md). Desktop tests accept `WRAITER_EXECUTABLE` to exercise a packaged build.
+The test runner uses synthetic data and local test services. It runs each selected desktop workflow in sequence. Add `--unit-only` for focused unit tests. Use `node tools/check.cjs --suite web --plan --json` to inspect the exact files or omit `--plan` for machine-readable results. On headless Linux install Xvfb for desktop tests. Browser tests use Edge on Windows and Playwright Chromium on macOS and Linux. Install the latter with `npx playwright install chromium --only-shell`. Office interoperability also requires LibreOffice and PyMuPDF.
+
+Set `WRAITER_EXECUTABLE` to the unpacked executable to test a packaged desktop build. On Windows, `npm run package` uses the configured signing identity and verifies the signatures. Local unsigned Windows installers go under `release/unsigned-preview/v<version>/` when you run `npm run package:preview`. [Windows distribution and signing](docs/WINDOWS-DISTRIBUTION.md).
 
 `npm run package:store` creates a separate MSIX using the reserved Partner Center identity and the installed Microsoft Windows SDK. Microsoft signs it for Store distribution. The build never submits or publishes. See the [Microsoft Store preparation and owner checklist](docs/MICROSOFT-STORE.md) for the local upload package, listing assets, privacy URL, pricing and remaining Store installation/certification checks. `npm run test:store` exercises the packaged Store runtime; `npm run package:store:preview` uses a deliberately synthetic identity.
 

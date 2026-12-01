@@ -21,7 +21,7 @@ Do not post credentials, account exports, personal documents or application-data
 
 ## Set up a development copy
 
-Fork the repository and clone your fork. Install Node.js 24 LTS, npm and Git on Windows, then run:
+Fork the repository and clone your fork. Install Node.js 24 LTS, npm and Git. On Windows, start a separate development profile with the following commands.
 
 ```powershell
 npm ci
@@ -32,11 +32,15 @@ npm start
 
 The separate profile keeps development drafts and settings away from your regular WRAITER installation. Cloud providers may still discover their own saved account credentials; use the local test services for routine development. Never copy your account files into the repository.
 
+On macOS and Linux, run `npm ci` and `npm run build`, then launch with `WRAITER_USER_DATA="$PWD/tmp/dev-profile" npm start`.
+
 The frontend is React with TipTap/ProseMirror. Electron's main process handles native operations through the preload bridge. Rebuild the frontend before launching Electron after a renderer change. `npm run dev` alone does not provide native desktop features.
 
 ## Validate your change
 
-Run `npm test` and `npm run build`, then the workflow tests relevant to your change. Desktop tests open isolated WRAITER windows; run them one at a time.
+Build the desktop with `npm run build` and the browser editor with `npm run build:web`. Run `npm test` for the desktop and cloud unit tests. Use `npm run check -- --list` to find focused workflows. For example, `npm run check -- --suite editor --suite history` runs their unit tests and desktop workflows in sequence. Windows GUI tests use a private desktop. Headless Linux uses `xvfb-run`.
+
+`node tools/check.cjs --suite agent --plan --json` lists the exact files without running them. Remove `--plan` for machine-readable results with failure output and durations. `--unit-only` selects just the unit tests. `npm run doctor` checks the local builds and dependencies.
 
 | Area changed | Relevant command |
 | --- | --- |

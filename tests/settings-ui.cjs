@@ -16,7 +16,8 @@ const root = path.resolve(__dirname, '..');
  const env={...process.env,WRAITER_USER_DATA:userData}; delete env.ELECTRON_RUN_AS_NODE;
  let app;
  try {
-  app=await electron.launch({args:[root],env,timeout:60000});
+  const executablePath=process.env.WRAITER_EXECUTABLE;
+  app=await electron.launch({executablePath,args:executablePath?[]:[root],env,timeout:60000});
   const page=await app.firstWindow();
   const failures=[]; page.on('pageerror',error=>failures.push(error.message));
   await page.getByRole('textbox',{name:'Manuscript editor',exact:true}).waitFor({timeout:30000});
