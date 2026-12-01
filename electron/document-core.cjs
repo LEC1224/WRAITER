@@ -1,6 +1,7 @@
 // Shared validation and writing prompts; no filesystem, process or network access.
 const { cleanContinuation } = require('./continuation.cjs');
 const MAX_DOCUMENT_BYTES = 60 * 1024 * 1024;
+const { exceedsUtf8Limit } = require('./utf8-limit.cjs');
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const invalid = detail => { throw new Error(`${detail} The original file has not been changed.`); };
 function string(value, label, limit = 2000000, required = false) {
@@ -175,7 +176,7 @@ function validatedProjectJSON(project) {
     }
   }
   let json; try { json = JSON.stringify(project, null, 2); } catch { invalid('This document contains invalid JSON.'); }
-  if (new TextEncoder().encode(json).byteLength > MAX_DOCUMENT_BYTES) throw new Error('This preview supports documents up to 60 MB, including snapshots, chats, and images.');
+  if (exceedsUtf8Limit(json, MAX_DOCUMENT_BYTES)) throw new Error('WRAITER supports documents up to 60 MB, including snapshots, chats, and images.');
   return json;
 }
 function validateProject(project) { validatedProjectJSON(project); return project; }

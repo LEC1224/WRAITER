@@ -1,5 +1,6 @@
 const { hash } = require('./portable-crypto.cjs');
 const { validateProject } = require('./document-core.cjs');
+const { exceedsUtf8Limit } = require('./utf8-limit.cjs');
 
 
 const MAX_ROUNDS = 64;
@@ -41,7 +42,7 @@ function collectBlocks(project, selection) {
 }
 
 function parseReply(raw) {
-  if (typeof raw !== 'string' || new TextEncoder().encode(raw).byteLength > MAX_REPLY) throw new Error('The writing agent returned an invalid action response.');
+  if (typeof raw !== 'string' || exceedsUtf8Limit(raw, MAX_REPLY)) throw new Error('The writing agent returned an invalid action response.');
   const clean = raw.trim().replace(/^<think>[\s\S]*?<\/think>\s*/i, '').replace(/^```(?:json)?\s*\n?([\s\S]*?)\n?```$/i, '$1').trim();
   let value; try { value = JSON.parse(clean); } catch { throw new Error('The writing agent must return a JSON action envelope.'); }
   if (object(value) && typeof value.completion === 'string' && Object.keys(value).length === 1) return parseReply(value.completion);
