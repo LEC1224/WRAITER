@@ -1,7 +1,7 @@
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
-const { DocumentStore, atomicWrite, readLimited, hash, samePath, safeFilename, validateProject } = require('./core.cjs');
-const { DocumentFiles, contentHash } = require('./document-files.cjs');
+const { DocumentStore, atomicWrite, readLimited, hashFile, hash, samePath, safeFilename, validateProject } = require('./core.cjs');
+const { DocumentFiles, contentHash, sourceSizeLimit } = require('./document-files.cjs');
 
 const validId = value => typeof value === 'string' && /^[a-f0-9-]{36}$/.test(value);
 function cleanView(value = {}) {
@@ -183,7 +183,7 @@ class WorkspaceSession {
     const index = this.entries.findIndex(item => item.id === entry.reloadOf), previous = this.entries[index];
     if (!previous || this.activeId !== previous.id) throw new Error('Switch back to the original tab before reloading.');
     this.assertSaveTarget(entry.store.currentPath);
-    if (hash(await readLimited(entry.store.currentPath)) !== entry.store.expectedHash) throw new Error('The file changed while reloading. Load the modified version again.');
+    if (await hashFile(entry.store.currentPath, sourceSizeLimit(entry.store.currentPath)) !== entry.store.expectedHash) throw new Error('The file changed while reloading. Load the modified version again.');
     // A new journal identity prevents old undo/recovery events from replaying
     // over the externally edited content, even if the file carries the old ID.
     const project = { ...entry.store.project, id: randomUUID() }; delete project.historySequence;

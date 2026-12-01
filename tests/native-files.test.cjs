@@ -3,8 +3,13 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
-const { DocumentStore, hash } = require('../electron/core.cjs');
-const { DocumentFiles, formatOf } = require('../electron/document-files.cjs');
+const { DocumentStore, hash, MAX_DOCUMENT_BYTES } = require('../electron/core.cjs');
+const { DocumentFiles, formatOf, sourceSizeLimit } = require('../electron/document-files.cjs');
+
+test('named manuscripts and encoded office files keep their respective size limits', () => {
+  assert.equal(sourceSizeLimit('Draft.WRAITER'), MAX_DOCUMENT_BYTES);
+  for (const file of ['Draft.odt', 'Draft.docx', 'Draft.txt', 'Draft.markdown', 'Draft.htm']) assert.equal(sourceSizeLimit(file), 100 * 1024 * 1024);
+});
 const { EditJournal } = require('../electron/edit-journal.cjs');
 
 const project = (text = 'Synthetic original.', id = 'native-test') => ({ format: 'wraiter', version: 1, id, title: 'Synthetic document', chapters: [{ id: 'chapter-one', title: 'Opening', content: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] } }], references: [], notes: '', style: '', snapshots: [] });

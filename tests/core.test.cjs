@@ -4,7 +4,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
 const http = require('node:http');
-const { validateProject, validateRequest, atomicWrite, readLimited, DocumentStore, buildPrompt, cleanResult, hash, samePath, safeFilename } = require('../electron/core.cjs');
+const { validateProject, validateRequest, atomicWrite, readLimited, hashFile, DocumentStore, buildPrompt, cleanResult, hash, samePath, safeFilename } = require('../electron/core.cjs');
 const { endpoint, requestJSON, generate, probe, codexArgs, codexEnvironment, spawnAndWait } = require('../electron/providers.cjs');
 
 const paragraph = text => ({ type: 'paragraph', content: [{ type: 'text', text }] });
@@ -76,6 +76,9 @@ test('bounded imports reject oversized files and directories', async t => {
   const directory = await temporary(t); const target = path.join(directory, 'text.txt');
   await fs.writeFile(target, '123456');
   assert.equal((await readLimited(target, 6)).toString(), '123456');
+  assert.equal(await hashFile(target, 6), hash('123456'));
+  await assert.rejects(hashFile(target, 5), /limit/);
+  await assert.rejects(hashFile(directory), /regular|EISDIR|EACCES|EPERM/);
   await assert.rejects(readLimited(target, 5), /limit/);
   await assert.rejects(readLimited(directory), /regular|EISDIR|EACCES|EPERM/);
 });
@@ -95,11 +98,14 @@ test('bounded reads handle short reads, growth and truncation after the size che
   });
   await fs.writeFile(target, 'abcdef');
   assert.equal((await readLimited(target, 6)).toString(), 'abcdef');
+  assert.equal(await hashFile(target, 6), hash('abcdef'));
+  await assert.rejects(hashFile(target, 5), /grew beyond/);
   await assert.rejects(readLimited(target, 5), /grew beyond/);
   reportedSize = 20;
   assert.equal((await readLimited(target, 20)).toString(), 'abcdef');
   await fs.writeFile(target, '');
   assert.equal((await readLimited(target, 20)).length, 0);
+  assert.equal(await hashFile(target, 20), hash(''));
 });
 
 test('autosave recovers untitled work and archives it before switching', async t => {

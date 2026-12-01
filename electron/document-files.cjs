@@ -2,9 +2,11 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
-const { hash, atomicWrite, readLimited, writeSnapshot, validatedProjectJSON, validateProject, samePath } = require('./core.cjs');
+const { hash, hashFile, MAX_DOCUMENT_BYTES, atomicWrite, readLimited, writeSnapshot, validatedProjectJSON, validateProject, samePath } = require('./core.cjs');
 const FORMATS = ['wraiter', 'odt', 'docx', 'txt', 'md', 'html'];
 const formatOf = target => ({ htm: 'html', markdown: 'md' }[path.extname(target).slice(1).toLowerCase()] || path.extname(target).slice(1).toLowerCase());
+const MAX_NATIVE_BYTES = 100 * 1024 * 1024;
+const sourceSizeLimit = target => formatOf(target) === 'wraiter' ? MAX_DOCUMENT_BYTES : MAX_NATIVE_BYTES;
 const hashFields = project => ({ title: project.title, chapters: project.chapters, documentStyle: project.documentStyle, language: project.language, layout: project.layout, ...(project.namedStyles?.length ? { namedStyles: project.namedStyles } : {}), ...(project.printLayout ? { printLayout: project.printLayout } : {}) });
 const oldHashFields = project => ({ title: project.title, chapters: project.chapters, documentStyle: project.documentStyle, language: project.language, layout: project.layout });
 const legacyContentHash = project => hash(JSON.stringify(oldHashFields(project), (key, value) => key === 'pageBreakBefore' && value == null ? undefined : value));
@@ -56,7 +58,7 @@ class DocumentFiles {
       if (!stat.isFile()) return { state: 'unavailable', path: target, message: 'The document path no longer points to a file.' };
       const key = [target, stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':');
       // Poll metadata cheaply; hash again on focus, a new binding or a disk change.
-      if (force || this.sourceCheck?.key !== key) this.sourceCheck = { key, hash: hash(await readLimited(target)) };
+      if (force || this.sourceCheck?.key !== key) this.sourceCheck = { key, hash: await hashFile(target, sourceSizeLimit(target)) };
       return { state: this.sourceCheck.hash === this.store.expectedHash ? 'unchanged' : 'changed', path: target };
     } catch (error) {
       this.sourceCheck = null;
@@ -68,7 +70,7 @@ class DocumentFiles {
     if (!FORMATS.includes(format)) throw new Error('Choose an ODT, DOCX, WRAITER, Markdown, HTML or plain text document.');
     let bytes;
     for (let attempt = 0; ; attempt++) {
-      try { bytes = await readLimited(target); break; }
+      try { bytes = await readLimited(target, sourceSizeLimit(target)); break; }
       catch (error) {
         if (!fresh || attempt >= 3 || !['ENOENT', 'EBUSY', 'EACCES', 'EPERM'].includes(error.code)) throw error;
         await delay(80 * (attempt + 1));
@@ -95,7 +97,7 @@ class DocumentFiles {
     validateProject(project);
     const source = this.openings.get(openToken);
     if (!source) throw new Error('Reopen this document before attaching its file.');
-    if (hash(await readLimited(source.path)) !== source.sourceHash) throw new Error('The original file changed while opening. Reopen it to load the latest version.');
+    if (await hashFile(source.path, sourceSizeLimit(source.path)) !== source.sourceHash) throw new Error('The original file changed while opening. Reopen it to load the latest version.');
     const result = await this.store.replace(project, source.path, source.sourceHash);
     this.binding = { path: source.path, format: source.format, contentHash: contentHash(project), fidelity, reviewed: !fidelity.requiresReview };
     this.openings.delete(openToken);
@@ -106,7 +108,7 @@ class DocumentFiles {
     const format = formatOf(target);
     if (!FORMATS.includes(format) || !path.isAbsolute(target)) throw new Error('Choose a supported document format.');
     let expectedHash = null;
-    try { expectedHash = hash(await readLimited(target)); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    try { expectedHash = await hashFile(target, sourceSizeLimit(target)); } catch (error) { if (error.code !== 'ENOENT') throw error; }
     const token = crypto.randomUUID(); this.targets.set(token, { path: target, format, expectedHash }); return { path: target, format, token };
   }
   async saveSidecar(project) {
@@ -137,14 +139,20 @@ class DocumentFiles {
       return { ...result, binding: null, previousFormat: previousBinding?.format };
     }
     await this.store.writeRecovery(project, this.store.currentPath, this.store.expectedHash);
-    let actual = null, bytes = null;
-    try { bytes = await readLimited(target); actual = hash(bytes); } catch (error) { if (error.code !== 'ENOENT') throw error; }
-    if (actual !== (chosen ? chosen.expectedHash : this.store.expectedHash)) throw new Error('This file changed outside WRAITER. Your edits are safe in recovery. Refresh from disk or locate the file to load it, or save a copy to keep both versions.');
     // This save owns its IPC snapshot. Reuse its fingerprint within this
     // operation, but never cache it across saves where content may change.
     let currentContentHash;
     const fingerprint = () => currentContentHash ??= contentHash(project);
     const unchanged = !chosen && this.binding?.contentHash === fingerprint();
+    let originalBackup = !chosen ? this.binding?.originalBackup : null;
+    let actual = null, originalBytes;
+    try {
+      if (!unchanged && payload && !originalBackup) {
+        originalBytes = await readLimited(target, MAX_NATIVE_BYTES);
+        actual = hash(originalBytes);
+      } else actual = await hashFile(target, MAX_NATIVE_BYTES);
+    } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    if (actual !== (chosen ? chosen.expectedHash : this.store.expectedHash)) throw new Error('This file changed outside WRAITER. Your edits are safe in recovery. Refresh from disk or locate the file to load it, or save a copy to keep both versions.');
     if (this.reviewWarnings(project, payload, options, currentContentHash).length && !options.reviewed) {
       await this.saveSidecar(project); return { path: target, binding: this.binding, recoveryOnly: true, needsReview: true };
     }
@@ -157,20 +165,20 @@ class DocumentFiles {
       // Renderer codecs may deliberately preserve UTF-16, BOM and line endings.
       // Converting their bytes to a UTF-8 string would corrupt a native text file.
       const data = encodedBytes ? Buffer.from(payload.data) : Buffer.from(payload.data, 'utf8');
-      if (data.length > 100 * 1024 * 1024 || (binary && data.subarray(0, 2).toString() !== 'PK')) throw new Error('Invalid or oversized office document.');
-      let originalBackup = !chosen ? this.binding?.originalBackup : null;
-      if (bytes && !originalBackup) {
+      if (data.length > MAX_NATIVE_BYTES || (binary && data.subarray(0, 2).toString() !== 'PK')) throw new Error('Invalid or oversized office document.');
+      if (originalBytes) {
         originalBackup = path.join(this.directory, 'Format originals', `${actual}.${format}`);
         await fs.mkdir(path.dirname(originalBackup), { recursive: true });
-        try { await fs.writeFile(originalBackup, bytes, { flag: 'wx' }); } catch (error) { if (error.code !== 'EEXIST') throw error; }
+        try { await fs.writeFile(originalBackup, originalBytes, { flag: 'wx' }); } catch (error) { if (error.code !== 'EEXIST') throw error; }
       }
-      if (actual !== hash(data)) await atomicWrite(target, data, true, { expectedHash: actual });
+      const nextHash = hash(data);
+      if (actual !== nextHash) await atomicWrite(target, data, true, { expectedHash: actual, maxBytes: MAX_NATIVE_BYTES });
       this.binding = { path: target, format, contentHash: fingerprint(), fidelity: chosen ? {} : this.binding?.fidelity || {}, reviewed: true, reviewedLossWarnings: [...new Set([...(chosen ? [] : this.binding?.reviewedLossWarnings || []), ...(payload.lossWarnings || [])])], originalBackup };
-      await this.store.writeRecovery(project, target, hash(data));
+      await this.store.writeRecovery(project, target, nextHash);
     }
     await this.saveSidecar(project);
     if (chosen) this.targets.delete(options.token);
     return { path: target, binding: this.binding, savedAt: new Date().toISOString() };
   }
 }
-module.exports = { DocumentFiles, FORMATS, formatOf, contentHash };
+module.exports = { DocumentFiles, FORMATS, formatOf, contentHash, sourceSizeLimit };

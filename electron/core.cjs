@@ -18,7 +18,7 @@ async function atomicWrite(file, data, backup = false, options = {}) {
         // brief Windows lock must not hide a concurrent author edit.
         if (Object.hasOwn(options, 'expectedHash')) {
           let actual = null;
-          try { actual = hash(await readLimited(file)); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+          try { actual = await hashFile(file, options.maxBytes); } catch (error) { if (error.code !== 'ENOENT') throw error; }
           if (actual !== options.expectedHash) throw new Error(options.conflictMessage || 'This file changed outside WRAITER. Your edits are safe in recovery. Refresh from disk or locate the file to load it, or save a copy to keep both versions.');
         }
         if (backup) await fs.copyFile(file, `${file}.bak`).catch(error => { if (error.code !== 'ENOENT') throw error; });
@@ -31,12 +31,32 @@ async function atomicWrite(file, data, backup = false, options = {}) {
     }
   } catch (error) { await fs.unlink(temp).catch(() => {}); throw error; }
 }
-async function readLimited(file, max = 60 * 1024 * 1024) {
+function checkSize(stat, max) {
+  if (!stat.isFile()) throw new Error('Choose a regular document file.');
+  if (stat.size > max) throw new Error(`This file exceeds the ${Math.round(max / 1024 / 1024)} MB import limit.`);
+}
+async function hashFile(file, max = MAX_DOCUMENT_BYTES) {
   const handle = await fs.open(file, 'r');
   try {
     const stat = await handle.stat();
-    if (!stat.isFile()) throw new Error('Choose a regular document file.');
-    if (stat.size > max) throw new Error(`This file exceeds the ${Math.round(max / 1024 / 1024)} MB import limit.`);
+    checkSize(stat, max);
+    const digest = crypto.createHash('sha256');
+    const buffer = Buffer.allocUnsafe(Math.min(2 * 1024 * 1024, Math.max(4096, stat.size + 1)));
+    let total = 0;
+    for (;;) {
+      const { bytesRead } = await handle.read(buffer, 0, Math.min(buffer.length, max - total + 1), null);
+      if (!bytesRead) return digest.digest('hex');
+      total += bytesRead;
+      if (total > max) throw new Error('The file grew beyond the import limit while it was being read.');
+      digest.update(buffer.subarray(0, bytesRead));
+    }
+  } finally { await handle.close(); }
+}
+async function readLimited(file, max = MAX_DOCUMENT_BYTES) {
+  const handle = await fs.open(file, 'r');
+  try {
+    const stat = await handle.stat();
+    checkSize(stat, max);
     // A stable file fits in one buffer. Reserve one extra byte to observe
     // growth, then fall back to bounded chunks only if the stat was stale.
     const chunks = [];
@@ -64,7 +84,7 @@ async function writeSnapshot(file, data, previous = null, backup = false) {
   if (previous?.path === file && previous.hash === fingerprint) {
     // Reuse only a snapshot this process already flushed, after verifying
     // its bytes still exist. Missing, changed or unreadable files rewrite.
-    try { unchanged = hash(await readLimited(file, 70 * 1024 * 1024)) === fingerprint; } catch {}
+    try { unchanged = await hashFile(file, 70 * 1024 * 1024) === fingerprint; } catch {}
   }
   if (!unchanged) await atomicWrite(file, data, backup);
   return { path: file, hash: fingerprint };
@@ -116,7 +136,7 @@ class DocumentStore {
     await this.writeRecovery(project, this.currentPath, this.expectedHash);
     if (target) {
       let actual = null;
-      try { actual = hash(await readLimited(target)); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+      try { actual = await hashFile(target); } catch (error) { if (error.code !== 'ENOENT') throw error; }
       if (expectedTargetHash !== undefined && actual !== expectedTargetHash) throw new Error('The save destination changed after it was chosen. Choose a new destination to preserve both versions.');
       const conflictMessage = 'This file changed outside WRAITER, or already exists. Your edits are safe in recovery. Refresh from disk or locate the file to load it, or save a copy to keep both versions.';
       if ((samePath(target, this.currentPath) && actual !== this.expectedHash) || (!samePath(target, this.currentPath) && actual && !overwrite)) throw new Error(conflictMessage);
@@ -126,4 +146,4 @@ class DocumentStore {
     return { path: this.currentPath, savedAt: new Date().toISOString() };
   }
 }
-module.exports = { hash, validatedProjectJSON, validateProject, validateRequest, atomicWrite, readLimited, writeSnapshot, buildPrompt, cleanResult, contextBefore, DocumentStore, samePath, safeFilename, MAX_DOCUMENT_BYTES, DEFAULT_SUGGESTION_COUNTS, getSuggestionCounts, getSuggestionLimit };
+module.exports = { hash, hashFile, validatedProjectJSON, validateProject, validateRequest, atomicWrite, readLimited, writeSnapshot, buildPrompt, cleanResult, contextBefore, DocumentStore, samePath, safeFilename, MAX_DOCUMENT_BYTES, DEFAULT_SUGGESTION_COUNTS, getSuggestionCounts, getSuggestionLimit };
