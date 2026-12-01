@@ -46,6 +46,30 @@ function manuscript() {
   };
 }
 
+test('bulk replacement preserves standard step mapping for adjacent, nested and mixed-format text', () => {
+  const bold = manuscriptSchema.marks.bold.create();
+  const comment = manuscriptSchema.marks.commentAnchor.create({ id: 'keep' });
+  const original = doc(
+    paragraph(text('🙂 aa'), text('aa', [bold, comment]), manuscriptSchema.node('hardBreak'), text('a a')),
+    manuscriptSchema.node('blockquote', null, [
+      paragraph(text('unchanged')),
+      paragraph(text('a', [comment]), manuscriptSchema.node('image', { src: 'fixture' }), text('aaa', [bold]))
+    ])
+  );
+  const source = { chapters: [{ id: 'chapter', title: 'Mixed text', content: original.toJSON() }] };
+  const matches = findManuscriptMatches(source, 'a', { schema: manuscriptSchema });
+  for (const replacement of ['', 'z', '😀two']) {
+    const change = replaceManuscriptMatches(source, matches, replacement, { schema: manuscriptSchema }).changes[0];
+    const reference = change.transform;
+    assert.ok(change.doc.eq(reference.doc));
+    for (let position = 0; position <= original.content.size; position++) {
+      for (const association of [-1, 1]) {
+        assert.deepEqual(change.mapping.mapResult(position, association), reference.mapping.mapResult(position, association));
+      }
+    }
+  }
+});
+
 test('whole-word search respects Unicode letters, numbers, marks and apostrophes', () => {
   const content = doc(paragraph(text("Åsa Åsaland ÅSA ΩμέγαΩ Ωμέγα αΩμέγα 猫 大猫 猫2 é élan don't don’t don 🐈猫🐈")));
   assert.equal(findTextMatches(content, 'Åsa', Infinity, { wholeWord: true }).length, 2);
@@ -266,7 +290,7 @@ test('a persisted replace-all batch restores comment anchors and the mapped pass
   const results = findManuscriptMatches(source, 'quiet hour', { schema: manuscriptSchema, wholeWord: true });
   const replaced = replaceManuscriptMatches(source, results, 'bright evening', { schema: manuscriptSchema });
   const changed = replaced.changes.find(change => change.chapterId === 'first');
-  const selectionAfter = selectionBefore.map(changed.doc, changed.transform.mapping);
+  const selectionAfter = selectionBefore.map(changed.doc, changed.mapping);
   assert.equal(changed.doc.textBetween(selectionAfter.from, selectionAfter.to), 'then');
   assert.equal(selectionAfter.from, selectionBefore.from + 4, 'The selection moves with the longer replacement before it');
   const journal = recordProjectChange(createHistory(source), source, replaced.project, {

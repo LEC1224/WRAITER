@@ -1,4 +1,5 @@
-import { Transform } from '@tiptap/pm/transform';
+import { Fragment } from '@tiptap/pm/model';
+import { Mapping, StepMap, Transform } from '@tiptap/pm/transform';
 import { editorialSchema } from '../electron/editor-schema.mjs';
 import { RE2JS } from 're2js';
 
@@ -217,25 +218,81 @@ function prepareReplacements(doc, ordered, replacement) {
   return prepared;
 }
 
-// Validate the entire preview before changing any chapter. Applying replacements
-// from the end keeps saved positions valid and produces one immutable project for
-// the caller's single history event. Unselected formatting and chapter fields stay.
+// Copy untouched inline nodes directly and cut only text runs at edit boundaries.
+// Both cursors move forward, including when a single rich paragraph has many hits.
+function replaceBlock(block, start, edits, first, last, schema) {
+  const content = [];
+  let index = 0, childStart = 0, offset = 0;
+  function advance(end, copy) {
+    while (offset < end) {
+      const child = block.child(index), childEnd = childStart + child.nodeSize;
+      const next = Math.min(end, childEnd);
+      if (copy) content.push(offset === childStart && next === childEnd ? child : child.cut(offset - childStart, next - childStart));
+      offset = next;
+      if (offset === childEnd) { index++; childStart = childEnd; }
+    }
+  }
+  for (let i = first; i < last; i++) {
+    const edit = edits[i];
+    advance(edit.from - start, true);
+    if (edit.value) content.push(schema.text(edit.value, edit.marks));
+    advance(edit.to - start, false);
+  }
+  advance(block.content.size, true);
+  return block.copy(Fragment.fromArray(content));
+}
+
+function replaceChapter(doc, edits, chapterId, schema) {
+  let cursor = 0;
+  function visit(node, start) {
+    const end = start + node.content.size;
+    if (cursor >= edits.length || edits[cursor].from >= end || node.isLeaf) return node;
+    if (node.isTextblock) {
+      const first = cursor;
+      while (cursor < edits.length && edits[cursor].from < end) cursor++;
+      return replaceBlock(node, start, edits, first, cursor, schema);
+    }
+    const children = [];
+    node.forEach((child, offset) => children.push(visit(child, start + offset + 1)));
+    return node.copy(Fragment.fromArray(children));
+  }
+  const result = visit(doc, 0), mapping = new Mapping();
+  result.check();
+  // Match ProseMirror's association at touching replacements and deletions.
+  for (let i = edits.length - 1; i >= 0; i--) {
+    const edit = edits[i];
+    mapping.appendMap(new StepMap([edit.from, edit.to - edit.from, edit.value.length]));
+  }
+  let transform;
+  return {
+    chapterId, doc: result, mapping,
+    // Callers inspecting individual steps can still obtain the original
+    // Transform. Normal editor saves need only the result and cursor mapping.
+    get transform() {
+      if (!transform) {
+        transform = new Transform(doc);
+        for (let i = edits.length - 1; i >= 0; i--) {
+          const edit = edits[i];
+          transform.replaceWith(edit.from, edit.to, edit.value ? schema.text(edit.value, edit.marks) : []);
+        }
+      }
+      return transform;
+    }
+  };
+}
+
+// Each chapter is staged immutably. A stale match aborts the whole operation.
 export function replaceManuscriptMatches(project, results, replacement, { schema = editorialSchema } = {}) {
   if (typeof replacement !== 'string') throw new SearchReplaceError('Replacement text must be a string.');
   if (!results.length) return { project, count: 0, changedChapterIds: [], changes: [] };
   const groups = groupSearchResults(results), staged = [];
+  const chapters = new Map(project.chapters.map(chapter => [chapter.id, chapter]));
   for (const group of groups) {
-    const chapter = project.chapters.find(item => item.id === group.chapterId);
+    const chapter = chapters.get(group.chapterId);
     if (!chapter) throw new SearchReplaceError();
-    const doc = schema.nodeFromJSON(chapter.content), ordered = [...group.results].sort((a, b) => a.from - b.from);
+    const doc = documentFor(schema, chapter.content), ordered = [...group.results].sort((a, b) => a.from - b.from);
     const prepared = prepareReplacements(doc, ordered, replacement);
-    const transform = new Transform(doc);
-    for (const match of prepared.reverse()) {
-      const content = match.value ? schema.text(match.value, match.marks) : null;
-      transform.replaceWith(match.from, match.to, content || []);
-    }
-    transform.doc.check();
-    if (transform.docChanged) staged.push({ chapterId: chapter.id, doc: transform.doc, transform });
+    if (prepared.length) staged.push(replaceChapter(doc, prepared, chapter.id, schema));
   }
   const changed = new Map(staged.map(change => [change.chapterId, change.doc.toJSON()]));
   return {

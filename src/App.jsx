@@ -1620,7 +1620,7 @@ export default function App({ ContextMenu }) {
       if (!result.count) return true;
       if (!result.changes.length) { notify('No changes needed: the matched text already equals the replacement.'); return true; }
       const current = editorRef.current, changed = result.changes.find(item => item.chapterId === activeId);
-      const selection = current && !current.isDestroyed && changed ? current.state.selection.map(changed.doc, changed.transform.mapping).toJSON() : null;
+      const selection = current && !current.isDestroyed && changed ? current.state.selection.map(changed.doc, changed.mapping).toJSON() : null;
       commitProjectBatch(result.project, `Replace ${result.count} match${result.count === 1 ? '' : 'es'}`, activeId, selection);
       setActiveSearchId(null); notify(`Replaced ${result.count} match${result.count === 1 ? '' : 'es'}. Use Undo to revert this change.`);
       return true;
