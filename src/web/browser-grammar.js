@@ -73,14 +73,18 @@ export function createBrowserGrammar() {
   }
   function getWorker() {
     if (worker) return worker;
-    worker = new Worker(new URL('./neural-grammar-worker.js', import.meta.url), { type: 'module' });
+    const target = new Worker(new URL('./neural-grammar-worker.js', import.meta.url), { type: 'module' });
+    worker = target;
     worker.onmessage = ({ data }) => {
       const job = pending.get(data.id);
       if (!job) return;
       if (data.error) job.reject(new Error(data.error));
       else job.resolve(data.results);
     };
-    worker.onerror = () => stopWorker(new Error('The local English grammar worker could not start.'));
+    worker.onerror = event => {
+      event.preventDefault();
+      if (worker === target) stopWorker(new Error('The local English grammar worker could not start.'));
+    };
     return worker;
   }
   async function check({ texts, language }, signal) {

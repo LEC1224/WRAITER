@@ -10,7 +10,8 @@ const basicQueue = passageQueue(), deepQueue = passageQueue();
 
 function getWorker() {
   if (worker) return worker;
-  worker = new Worker(new URL('./offline-grammar-worker.js', import.meta.url), { type: 'module' });
+  const target = new Worker(new URL('./offline-grammar-worker.js', import.meta.url), { type: 'module' });
+  worker = target;
   worker.onmessage = event => {
     const { id, results, error, cancelled } = event.data || {}, request = waiting.get(id);
     if (!request) return;
@@ -19,9 +20,13 @@ function getWorker() {
     else if (error) request.reject(new Error(error)); else request.resolve(results);
   };
   worker.onerror = event => {
+    // The editor reports degraded checks and retries. Keep this handled worker
+    // error out of the global error handler, including when its script is offline.
+    event.preventDefault();
+    if (worker !== target) return;
     const error = new Error(event.message || 'The offline checker could not start.');
     for (const request of waiting.values()) request.reject(error);
-    waiting.clear(); worker?.terminate(); worker = undefined;
+    waiting.clear(); target.terminate(); worker = undefined;
   };
   return worker;
 }

@@ -3,6 +3,11 @@ import assert from 'node:assert/strict';
 import { checkAdvancedOffline, checkOffline, currentDictionaryVersion } from '../src/offline-grammar-client.js';
 
 const settled = () => new Promise(resolve => setImmediate(resolve));
+function failWorker(worker) {
+  const event = Object.assign(new Event('error', { cancelable: true }), { message: 'Test worker closed' });
+  worker.onerror(event);
+  assert.equal(event.defaultPrevented, true);
+}
 function replaceGlobal(t, key, value) {
   const previous = Object.getOwnPropertyDescriptor(globalThis, key);
   Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
@@ -35,7 +40,7 @@ test('closing several tabs withdraws queued spelling batches and cancels the act
   worker.reply({ id: messages[2].id, results: [[]] });
   assert.deepEqual(await current, [[]]);
   assert.equal(messages.length, 3);
-  worker.onerror({ message: 'Test worker closed' });
+  failWorker(worker);
 });
 
 test('native grammar drains the active inference and sends only remaining live panes in order', async t => {
@@ -84,5 +89,5 @@ test('switching accounts discards queued passages and keeps the new dictionary i
   await Promise.all(withdrawn);
   assert.deepEqual(await spelling, [[]]); assert.deepEqual(await grammar, [[]]);
   assert.deepEqual(words, [[['Only B'], ['ManuscriptB']]]); assert.deepEqual(requests, [['Only B']]);
-  worker.onerror({ message: 'Test worker closed' });
+  failWorker(worker);
 });
