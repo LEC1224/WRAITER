@@ -10,6 +10,32 @@ const { stageAlternateWeb } = require('./ops/stage-alternate-web.cjs');
 const primary = 'https://write.private.example', alternate = 'https://write.second.example';
 const privateHost = 'write.private.example', alternateHost = 'write.second.example';
 
+test('alternate staging scans binary chunk boundaries and can retry a rejected build', async t => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'wraiter-stage-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const source = path.join(directory, 'input'), destination = path.join(directory, 'output');
+  await fs.mkdir(source);
+  await fs.writeFile(path.join(source, 'index.html'), primary);
+  const filename = path.join(source, 'model.onnx');
+  const bytes = Buffer.alloc(260000, 0xfd);
+  const stage = () => stageAlternateWeb(source, destination, primary, alternate, 'noreply@private.example');
+  for (const boundary of [65536, 131072]) {
+    for (const offset of [1, 8, 14]) {
+      const sample = Buffer.from(bytes);
+      sample.write('PrIvAtE.ExAmPlE', boundary - offset, 'ascii');
+      await fs.writeFile(filename, sample);
+      await assert.rejects(stage, /Original domain is still present in model\.onnx/);
+      await assert.rejects(fs.stat(destination), { code: 'ENOENT' });
+    }
+  }
+  await fs.writeFile(filename, bytes);
+  await stage();
+  assert.deepEqual(await fs.readFile(path.join(destination, 'model.onnx')), bytes);
+  assert.equal(await fs.readFile(path.join(destination, 'index.html'), 'utf8'), alternate);
+  await assert.rejects(stage, { code: 'EEXIST' });
+  assert.deepEqual(await fs.readFile(path.join(destination, 'model.onnx')), bytes);
+});
+
 async function setup(t, alternateKey, { alternateEnabled = true } = {}) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'wraiter-origins-'));
   const staticDir = path.join(directory, 'primary'), aliasDir = path.join(directory, 'alternate');

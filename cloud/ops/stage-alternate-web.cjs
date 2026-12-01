@@ -1,5 +1,8 @@
 const fs = require('node:fs/promises');
+const { createReadStream, createWriteStream } = require('node:fs');
 const path = require('node:path');
+const { Transform } = require('node:stream');
+const { pipeline } = require('node:stream/promises');
 
 const textExtensions = new Set(['.css', '.html', '.js', '.json', '.mjs', '.svg', '.txt', '.xml', '.webmanifest']);
 const loginOnlyStyle = '<style>.web-auth-form form:has(input[autocomplete="current-password"]) :is(.web-text-button,.web-auth-switch){display:none}</style>';
@@ -11,6 +14,7 @@ async function stageAlternateWeb(source, destination, primaryOrigin, alternateOr
     throw new Error('Supply two distinct sites and the original account email sender.');
   }
   const inputRoot = await fs.realpath(source);
+  const reference = new RegExp(RegExp.escape(privateDomain), 'i');
   const outputRoot = path.join(await fs.realpath(path.dirname(path.resolve(destination))), path.basename(destination));
   const relative = path.relative(inputRoot, outputRoot);
   if (!relative || (!relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative))) {
@@ -30,25 +34,40 @@ async function stageAlternateWeb(source, destination, primaryOrigin, alternateOr
         continue;
       }
       if (!entry.isFile()) throw new Error(`Unexpected entry in web build: ${entry.name}`);
-      let bytes = await fs.readFile(from);
       const extension = path.extname(entry.name).toLowerCase();
       if (textExtensions.has(extension)) {
-        let text = bytes.toString('utf8')
+        let text = (await fs.readFile(from, 'utf8'))
           .replaceAll(` from ${primarySender}`, '')
           .replaceAll(primary.hostname, alternate.hostname);
         if (loginOnly && extension === '.html' && text.includes('id="root"')) {
           text = text.replace('</head>', `${loginOnlyStyle}</head>`);
         }
-        bytes = Buffer.from(text);
+        if (reference.test(text)) throw new Error(`Original domain is still present in ${entry.name}.`);
+        await fs.writeFile(to, text, { flag: 'wx' });
+        continue;
       }
-      if (bytes.toString('latin1').toLowerCase().includes(privateDomain)) {
-        throw new Error(`Original domain is still present in ${entry.name}.`);
-      }
-      await fs.writeFile(to, bytes, { flag: 'wx' });
+      // Check bytes as they are copied. The suffix catches a hostname split
+      // across reads without holding an entire grammar model or WASM binary.
+      let suffix = '';
+      const scan = new Transform({
+        transform(chunk, encoding, done) {
+          const text = suffix + chunk.toString('latin1');
+          if (reference.test(text)) return done(new Error(`Original domain is still present in ${entry.name}.`));
+          suffix = text.slice(Math.max(0, text.length - privateDomain.length + 1));
+          done(null, chunk);
+        }
+      });
+      await pipeline(createReadStream(from), scan, createWriteStream(to, { flags: 'wx' }));
     }
   }
 
-  await copyDirectory(inputRoot, outputRoot);
+  try {
+    await copyDirectory(inputRoot, outputRoot);
+  } catch (error) {
+    // mkdir above reserved a new directory exclusively for this invocation.
+    await fs.rm(outputRoot, { recursive: true, force: true });
+    throw error;
+  }
   return outputRoot;
 }
 
