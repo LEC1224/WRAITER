@@ -18,11 +18,11 @@ This unsigned MSIX is intended for **Partner Center upload**. Microsoft supplies
 
 ## What the owner needs to do
 
-1. Finish any outstanding account verification. Set the initial release's **Base price to Free**, with no paid market overrides or scheduled paid price changes. Tax/payout setup can wait until paid sales are enabled; it is not required for a free app with no in-app purchases. [Microsoft payout requirements](https://learn.microsoft.com/en-us/partner-center/account-settings/set-up-your-payout-account).
+1. Check account verification and confirm the existing **Free** base price, market overrides and scheduled prices for this update. [Microsoft payout requirements](https://learn.microsoft.com/en-us/partner-center/account-settings/set-up-your-payout-account).
 2. Enter the published privacy URL **https://github.com/LEC1224/WRAITER/blob/main/docs/PRIVACY.md** in Partner Center. The policy was published to `main` on 15 October 2026 and verified accessible without signing in, with contents identical to `docs/PRIVACY.md`. A custom domain is unnecessary.
 3. Open the current draft or create an update. Upload the **0.22.0** MSIX above, wait for validation and check that **1.22.0.0** is selected before submitting. Future package changes need a new version; a pricing or listing change alone does not require rebuilding the MSIX.
 4. Complete **Properties**, **Age ratings**, **Store listings**, **Pricing and availability** and **Submission options** using the prepared listing. Declare optional live generative AI accurately. Enter support email **carl.1224@outlook.com**, website **https://github.com/LEC1224**, support URL **https://github.com/LEC1224/WRAITER/issues**, and the live privacy URL.
-5. For initial installation testing, a **Private audience** containing your own and your friend's personal Microsoft accounts is recommended. Use its private link after approval. At the chosen **Free** price, testers are not charged. The current audience was not visible in the certification overview and has not been changed by this work. [Microsoft private-audience guidance](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msix/visibility-options).
+5. To test the update with selected accounts through the Store, create a **package flight** from the app overview, select the tester group and upload the same MSIX. A flight distributes the update to that group while other users continue receiving the published version. [Microsoft package flights](https://learn.microsoft.com/en-us/windows/apps/publish/package-flights).
 6. The reviewer notes and capability explanation are in the listing file. After approval, install through the Store on a clean consumer PC, perform the checks below and run WACK. Resolve failures before broader distribution. Once a product has been submitted as Public, Microsoft does not allow switching it back to Private. [Visibility rules](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msix/visibility-options).
 
 The privacy policy is published on GitHub. Source, listing assets and the unsigned MSIX are also included with the GitHub 0.22.0 release. GitHub publication does not upload or submit a Partner Center draft.
@@ -30,8 +30,8 @@ The privacy policy is published on GitHub. Source, listing assets and the unsign
 ## Price and product settings
 
 - Launch with **Base price: Free** in every selected market, with no subscription, in-app purchases or scheduled paid price changes. Paid pricing is deferred until future features justify it; no later paid price or launch date is committed. Microsoft supports later base-price changes and market overrides. [Pricing and overrides](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msix/schedule-pricing-changes).
-- Leave **Free trial** disabled for the first release. WRAITER has no implemented trial-expiry interface.
-- WRAITER is initially free. Cloud AI accounts, subscriptions, API charges and model access are separate. Do not imply that the app includes unlimited AI or provider credits.
+- Keep **Free trial** disabled. WRAITER has no trial-expiry interface.
+- WRAITER is free to download. Cloud AI accounts, subscriptions, API charges and model access are separate.
 - Before enabling paid sales later, complete tax/payout setup and review Microsoft's commerce terms. A later acquisition price is not a charge for users who already acquired the app; plan future monetization around existing Store licenses.
 - Suggested category: **Productivity**. Interface/listing language: **English (United States)**. Target **Windows desktop x64**, Windows 10 build 19041 or later / Windows 11. Do not claim ARM, mobile, Xbox, macOS or Linux packages.
 - Complete the age-rating questionnaire based on the product's actual behavior, including optional AI. Private manuscripts are not a public sharing service; do not invent a rating or suppress the AI disclosure.

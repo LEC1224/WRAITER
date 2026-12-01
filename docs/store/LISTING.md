@@ -24,7 +24,7 @@ Choose Codex, Claude Code, API connections or local models. Give the assistant y
 
 The application stores manuscripts, preferences, conversations and recovery history on your computer. Using the optional Cloud library also stores an encrypted cloud copy. Save important drafts as named files and keep your own backups. Help → Privacy and AI data explains processing, and Help → Report an AI concern provides a way to contact the publisher about inappropriate output.
 
-WRAITER is free to download for this initial release. AI subscriptions and credits are separate. Basic text revisions, plain-text footnotes/endnotes and page headers are supported; complex Word/LibreOffice formatting, fields and advanced page layouts may be simplified or omitted. Review the compatibility notice and keep your originals. This package supports Windows desktop on x64 Intel/AMD computers.
+WRAITER is free to download. AI subscriptions and credits are separate. WRAITER supports basic text revisions, plain-text footnotes and endnotes, and page headers. It may simplify complex Word or LibreOffice formatting, fields and advanced page layouts. Review the compatibility notice and keep your originals. This package supports Windows desktop on x64 Intel and AMD computers.
 
 ## Features
 
@@ -104,5 +104,5 @@ Keep this capability in the manifest: it is required for the packaged full-trust
 - Use Base price **Free**, check all market overrides and leave paid price schedules unset. Confirm accurate age ratings, live-AI disclosure and account verification. Payout/tax setup is deferred until paid sales.
 - Review the current Partner Center draft and select the new 0.22.0 / 1.22.0.0 package. The 4 November status recorded 0.17.0 live and a draft for 0.20.2.
 - Check that reviewer steps match the current UI and that a genuine AI route is testable on a clean PC. Provide approved test access if requested.
-- Choose Private audience for initial Store installation testing; review [../MICROSOFT-STORE.md](../MICROSOFT-STORE.md) before submitting or switching to public sales.
+- For a limited Store installation test, distribute the update to a tester group through a package flight. [Store handoff](../MICROSOFT-STORE.md)
 - Source and listing assets accompany the GitHub 0.22.0 release. Partner Center handles submission separately.
