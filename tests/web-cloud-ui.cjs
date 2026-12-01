@@ -141,7 +141,15 @@ const { createApplication } = require('../cloud/server.cjs');
       assert.equal((await context.request.put(origin + '/api/settings', { headers, data: { theme } })).status(), 200); await page.reload(); await unlock(); assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), theme); assert.equal(await page.locator('.web-library').evaluate(node => getComputedStyle(node).backgroundColor), background); assert.equal(await page.locator('.web-submit').evaluate(node => getComputedStyle(node).backgroundColor), accent); await shot('library-' + theme);
     }
     await context.request.put(origin + '/api/settings', { headers, data: { theme: 'paper' } }); await page.reload(); await unlock(); await page.getByRole('button', { name: /Untitled manuscript.*Continue writing/s }).first().click(); await editor.waitFor(); const activeId = await page.evaluate(() => window.wraiter.currentProject().id);
-    await page.setViewportSize({ width: 390, height: 844 }); assert.ok(await page.locator('.mobile-writing-bar').isVisible()); assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)); await shot('editor-mobile'); await page.setViewportSize({ width: 1440, height: 960 }); assert.ok(await page.locator('.sidebar').isVisible(), 'Desktop sidebar restores after mobile resize'); await page.setViewportSize({ width: 390, height: 844 });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('.mobile-writing-bar').waitFor();
+    await page.locator('.sidebar').waitFor({ state: 'hidden' });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+    await shot('editor-mobile');
+    await page.setViewportSize({ width: 1440, height: 960 });
+    await page.locator('.sidebar').waitFor({ state: 'visible' });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('.sidebar').waitFor({ state: 'hidden' });
     current = await detail(activeId); const changed = await sealDocument(key, userId, activeId, { project: { ...current.project, title: 'Changed elsewhere' }, journal: current.journal }); assert.equal((await context.request.put(origin + '/api/documents/' + activeId, { headers, data: { sealed: changed, baseRevision: current.revision } })).status(), 200);
     await editor.click(); await page.keyboard.press('End'); await page.keyboard.type(' Keep this local recovery.'); await page.getByText(/This document changed in another window or device/).first().waitFor({ timeout: 15000 }); current = await detail(activeId); assert.equal(current.project.title, 'Changed elsewhere'); assert.doesNotMatch(JSON.stringify(current.project), /Keep this local recovery/);
     await page.getByRole('button', { name: 'Library', exact: true }).first().click(); await page.getByRole('heading', { name: 'Browser recovery drafts' }).waitFor(); assert.ok(await page.getByRole('button', { name: 'Download recovery' }).isVisible());
