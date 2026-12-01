@@ -1,7 +1,7 @@
 import { newProject, uid } from '../document.js';
 import { browserHistory, browserMerge, checkoutCheckpoint, readCheckpoint, saveCheckpoint } from './checkpoints.js';
 import { request as accountRequest, getRequestSession, download, filename } from './api.js';
-import { readRecovery } from './recovery.js';
+import { acceptedUpload, confirmRecovery, readRecovery } from './recovery.js';
 import { createDocumentSaves } from './document-saves.js';
 import { sealDocument, openGrammarDictionary, sealGrammarDictionary } from '../cloud-vault.js';
 import { grammarExceptionStore } from '../../electron/grammar-exceptions.mjs';
@@ -96,7 +96,7 @@ export function createBrowserAdapter({ user, vaultKey, sessionTag = getRequestSe
     return saves.save(entry);
   }
   async function adopt(project, detail = {}) {
-    const entry = { project, journal: Array.isArray(detail.journal) ? detail.journal : detail.journal?.events || [], revision: detail.revision ?? null, cloudId: detail.id || detail.cloudId || null, pending: Boolean(detail.pending), continuedIV: detail.pending ? detail.sealed?.payload?.iv : undefined, view: {} };
+    const entry = { project, journal: Array.isArray(detail.journal) ? detail.journal : detail.journal?.events || [], revision: detail.revision ?? null, cloudId: detail.id || detail.cloudId || null, pending: Boolean(detail.pending), continuedIV: detail.pending ? detail.sealed?.payload?.iv : undefined, unconfirmedUpload: detail.pending ? detail.upload : undefined, view: {} };
     entries.set(project.id, entry); if (!order.includes(project.id)) order.push(project.id); activeId = project.id;
     if (!entry.cloudId) await saves.save(entry);
     return state();
@@ -105,6 +105,12 @@ export function createBrowserAdapter({ user, vaultKey, sessionTag = getRequestSe
     const data = await readCloudDocument(user.id, vaultKey, id, sessionTag);
     const local = await readRecovery(user.id, data.project.id, vaultKey);
     if (local?.pending) {
+      if (acceptedUpload(local.upload, data)) {
+        const { draftIV, baseRevision } = local.upload;
+        await confirmRecovery(user.id, data.project.id, { writer: local.writer, iv: draftIV, baseRevision, cloudId: id, revision: data.revision });
+        if (local.sealed.payload.iv === draftIV) return adopt(data.project, { ...data, id });
+        return adopt(local.project, { ...local, id, revision: data.revision, upload: undefined });
+      }
       if (local.revision === data.revision) return adopt(local.project, { ...local, id, revision: data.revision });
       onError?.('A recovery draft from this browser differs from the cloud version. Download it in Library before discarding it.');
     }

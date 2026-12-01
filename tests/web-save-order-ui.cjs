@@ -32,7 +32,7 @@ const { launchBrowser } = require('./browser-launch.cjs');
       const user = { id: 'synthetic-save-order' };
       const key = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
       const remote = new Map(), delayed = [], adapters = [];
-      let pause = false, offline = false, encryptions = 0;
+      let pause = false, offline = false, loseResponse = false, encryptions = 0;
       const originalFetch = window.fetch, originalEncrypt = SubtleCrypto.prototype.encrypt;
       SubtleCrypto.prototype.encrypt = function (algorithm, key, data) {
         if (new TextDecoder().decode(algorithm.additionalData).includes('document-payload')) encryptions++;
@@ -42,13 +42,15 @@ const { launchBrowser } = require('./browser-launch.cjs');
         if (typeof url !== 'string' || !url.startsWith('/api/documents')) return originalFetch(url, options);
         const body = options.body ? JSON.parse(options.body) : null;
         const id = url.split('/')[3] || body?.id;
-        if (options.method === 'GET') return Response.json(remote.get(id));
         if (offline) throw new Error('Simulated disconnection');
+        if (options.method === 'GET') return remote.has(id) ? Response.json(remote.get(id)) : Response.json({ error: 'Document unavailable' }, { status: 404 });
         if (pause) await new Promise(resolve => delayed.push(resolve));
         const previous = remote.get(id);
         if (previous && body.baseRevision !== previous.revision) return Response.json({ error: 'Conflict' }, { status: 409 });
         const next = { id, revision: (previous?.revision || 0) + 1, sealed: body.sealed };
-        remote.set(id, next); return Response.json({ id, revision: next.revision });
+        remote.set(id, next);
+        if (loseResponse) { loseResponse = false; throw new Error('Connection closed after commit'); }
+        return Response.json({ id, revision: next.revision });
       };
       const adapter = () => { const api = createBrowserAdapter({ user, vaultKey: key }); adapters.push(api); return api; };
       const make = async (api, id) => { const p = { ...newProject(), id }; await api.newProject(p); return p; };
@@ -109,6 +111,23 @@ const { launchBrowser } = require('./browser-launch.cjs');
         const imported = adapter(); await imported.selectDocument(id); encryptions = 0;
         await imported.save({ ...legacy, title: 'Legacy keys' });
         result.legacyIds = [(await confirmed(id)).title, (await local(legacy.id)).project.title, encryptions];
+
+        const third = await make(api, 'third');
+        loseResponse = true;
+        await api.save({ ...third, title: 'The server already has this edit' }).catch(() => {});
+        await api.flush();
+        result.missingReceipt = [remote.get(third.id).revision, (await local(third.id)).pending];
+
+        const fourth = await make(api, 'fourth');
+        loseResponse = true;
+        await api.save({ ...fourth, title: 'Sent before the tab closed' }).catch(() => {});
+        offline = true;
+        await api.save({ ...fourth, title: 'Typed while offline' }).catch(() => {});
+        offline = false;
+        const reopened = adapter(); await reopened.selectDocument(fourth.id);
+        const title = reopened.currentProject().title;
+        await reopened.flush();
+        result.newerAfterLostResponse = [title, (await confirmed(fourth.id)).title, remote.get(fourth.id).revision, (await local(fourth.id)).pending];
       } finally {
         pause = false; for (const release of delayed) release();
         window.fetch = originalFetch; SubtleCrypto.prototype.encrypt = originalEncrypt;
@@ -121,7 +140,8 @@ const { launchBrowser } = require('./browser-launch.cjs');
       encryptionsPerSave: 1, sameEnvelope: true,
       olderAcknowledgement: [true, 'Newer', true, 2], completed: [false, 'Newer', 2, 'Newer'], rejectedBatch: [2, 'Newer'],
       retry: ['Offline first', 'Offline second'], overlappingDrafts: ['Writer A', 'Writer B'],
-      foreignAcknowledgement: ['Writer A', 'Writer B'], staleDiscard: false, discard: 0, legacyIds: ['Legacy keys', 'Legacy keys', 2]
+      foreignAcknowledgement: ['Writer A', 'Writer B'], staleDiscard: false, discard: 0, legacyIds: ['Legacy keys', 'Legacy keys', 2],
+      missingReceipt: [2, false], newerAfterLostResponse: ['Typed while offline', 'Typed while offline', 3, false]
     });
   } finally { await browser?.close(); await new Promise(resolve => server.close(resolve)); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

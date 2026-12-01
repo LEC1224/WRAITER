@@ -1,5 +1,5 @@
-import { sealDocument } from '../cloud-vault.js';
-import { writeRecovery, confirmRecovery } from './recovery.js';
+import { sealDocument, openDocument } from '../cloud-vault.js';
+import { writeRecovery, markRecoveryUpload, confirmRecovery, acceptedUpload } from './recovery.js';
 
 function enqueue(queue, id, action) {
   const work = (queue.get(id) || Promise.resolve()).catch(() => {}).then(action);
@@ -10,7 +10,7 @@ function enqueue(queue, id, action) {
 }
 
 export function createDocumentSaves({ userId, getKey, request, onChanged }) {
-  const localWrites = new Map(), uploads = new Map(), drafts = new WeakMap();
+  const localWrites = new Map(), uploads = new Map(), drafts = new WeakMap(), attempts = new Map();
   const writer = crypto.randomUUID();
   const serial = (id, action) => enqueue(uploads, id, action);
 
@@ -23,7 +23,7 @@ export function createDocumentSaves({ userId, getKey, request, onChanged }) {
     entry.pending = pending;
     draft.ready = enqueue(localWrites, project.id, async () => {
       const sealed = await sealDocument(key, userId, project.id, draft);
-      await writeRecovery(userId, project.id, { sealed, revision: entry.revision, cloudId: entry.cloudId, pending, writer, continuedIV: entry.continuedIV });
+      await writeRecovery(userId, project.id, { sealed, revision: entry.revision, cloudId: entry.cloudId, pending, writer, continuedIV: entry.continuedIV, upload: attempts.get(project.id) || entry.unconfirmedUpload });
       delete entry.continuedIV;
       if (pending) draft.sealed = sealed;
       else draft.journal = null;
@@ -33,6 +33,47 @@ export function createDocumentSaves({ userId, getKey, request, onChanged }) {
     return draft;
   }
 
+  function acknowledge(entry, attempt, revision) {
+    entry.cloudId = attempt.cloudId;
+    entry.revision = revision;
+    attempts.delete(entry.project.id);
+    delete entry.unconfirmedUpload;
+    return { writer, iv: attempt.draftIV, baseRevision: attempt.baseRevision, cloudId: attempt.cloudId, revision };
+  }
+
+  async function reconcile(entry, draft, key) {
+    const previous = attempts.get(draft.project.id) || entry.unconfirmedUpload;
+    if (!previous) return;
+    let remote;
+    try { remote = await request('/api/documents/' + encodeURIComponent(previous.cloudId)); }
+    catch (error) { if (error.status === 404 && previous.baseRevision == null) return; throw error; }
+    if (!acceptedUpload(previous, remote)) {
+      if (remote.revision !== previous.baseRevision) throw Object.assign(new Error('Cloud revision conflict.'), { status: 409 });
+      return;
+    }
+    // Verify the actual ciphertext under this account before accepting a lost response.
+    await openDocument(key, userId, previous.cloudId, remote.sealed);
+    const ack = acknowledge(entry, previous, remote.revision);
+    if (draft.sealed.payload.iv === previous.draftIV) draft.ack = ack;
+    else await confirmRecovery(userId, draft.project.id, ack);
+  }
+
+  async function upload(entry, draft, key) {
+    await reconcile(entry, draft, key);
+    if (draft.ack) return;
+    const id = draft.project.id, { cloudId, revision: baseRevision } = entry;
+    // Older imports may use a different cloud row ID as authenticated data.
+    const sealed = !cloudId || cloudId === id ? draft.sealed : await sealDocument(key, userId, cloudId, draft);
+    const attempt = { cloudId: cloudId || id, baseRevision, draftIV: draft.sealed.payload.iv, payloadIV: sealed.payload.iv, metadataIV: sealed.metadata.iv };
+    attempts.set(id, attempt);
+    await markRecoveryUpload(userId, id, writer, attempt);
+    if (!getKey()) throw new Error('Unlock your documents before saving.');
+    const result = await request(cloudId ? '/api/documents/' + encodeURIComponent(cloudId) : '/api/documents', {
+      method: cloudId ? 'PUT' : 'POST', body: { sealed, ...(cloudId ? { baseRevision } : { id }) }
+    });
+    draft.ack = acknowledge(entry, attempt, result.revision);
+  }
+
   async function sync(entry, draft = prepare(entry)) {
     await draft.ready;
     const id = draft.project.id;
@@ -40,14 +81,8 @@ export function createDocumentSaves({ userId, getKey, request, onChanged }) {
       if (!draft.ack) {
         const key = getKey();
         if (!key) throw new Error('Unlock your documents before saving.');
-        const { cloudId, revision: baseRevision } = entry;
-        // Older imports may use a different cloud row ID as authenticated data.
-        const sealed = !cloudId || cloudId === id ? draft.sealed : await sealDocument(key, userId, cloudId, draft);
-        let result;
         try {
-          result = await request(cloudId ? '/api/documents/' + encodeURIComponent(cloudId) : '/api/documents', {
-            method: cloudId ? 'PUT' : 'POST', body: { sealed, ...(cloudId ? { baseRevision } : { id }) }
-          });
+          await upload(entry, draft, key);
         } catch (cause) {
           if (cause.code === 'ACCOUNT_CHANGED') throw cause;
           const message = cause.status === 409
@@ -55,9 +90,6 @@ export function createDocumentSaves({ userId, getKey, request, onChanged }) {
             : `${cause.message} Your latest draft is preserved in this browser. Retry Save when the connection returns.`;
           const error = new Error(message, { cause }); error.code = 'CLOUD_DRAFT_PENDING'; throw error;
         }
-        entry.cloudId = result.id || cloudId || id;
-        entry.revision = result.revision;
-        draft.ack = { writer, iv: draft.sealed.payload.iv, baseRevision, cloudId: entry.cloudId, revision: entry.revision };
       }
       await confirmRecovery(userId, id, draft.ack);
       draft.confirmed = true;

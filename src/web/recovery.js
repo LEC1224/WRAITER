@@ -26,7 +26,7 @@ const primaryKey = (userId, projectId) => `${userId}:${projectId}`;
 // Array keys share the existing object store without colliding with older string keys.
 const alternateKey = (userId, projectId, writer) => [userId, projectId, writer];
 
-export async function writeRecovery(userId, projectId, { sealed, revision, cloudId, pending, writer, continuedIV }) {
+export async function writeRecovery(userId, projectId, { sealed, revision, cloudId, pending, writer, continuedIV, upload }) {
   const key = primaryKey(userId, projectId);
   return transaction('readwrite', store => {
     const request = store.get(key);
@@ -37,28 +37,43 @@ export async function writeRecovery(userId, projectId, { sealed, revision, cloud
         store.put({ ...current, key: alternateKey(userId, projectId, owner), projectId });
       }
       store.delete(alternateKey(userId, projectId, writer));
-      store.put({ key, userId, projectId, sealed, revision, cloudId, pending, writer, savedAt: new Date().toISOString() });
+      store.put({ key, userId, projectId, sealed, revision, cloudId, pending, writer, ...(pending && upload && { upload }), savedAt: new Date().toISOString() });
     };
   });
 }
 
-export function confirmRecovery(userId, projectId, { writer, iv, baseRevision, cloudId, revision }) {
+function updateWriterCopies(userId, projectId, writer, edit) {
   return transaction('readwrite', store => {
     for (const key of [primaryKey(userId, projectId), alternateKey(userId, projectId, writer)]) {
       const request = store.get(key);
       request.onsuccess = () => {
         const record = request.result;
-        if (!record?.pending || record.writer !== writer) return;
-        if (record.sealed?.payload?.iv === iv) {
-          if (Array.isArray(key)) store.delete(key);
-          else store.put({ ...record, cloudId, revision, pending: false });
-        } else if (record.revision === baseRevision) {
-          // A newer local draft by the same writer follows this acknowledged revision.
-          store.put({ ...record, cloudId, revision });
-        }
+        if (record?.pending && record.writer === writer) edit(store, key, record);
       };
     }
   });
+}
+
+export function markRecoveryUpload(userId, projectId, writer, upload) {
+  return updateWriterCopies(userId, projectId, writer, (store, _key, record) => store.put({ ...record, upload }));
+}
+
+export function confirmRecovery(userId, projectId, { writer, iv, baseRevision, cloudId, revision }) {
+  return updateWriterCopies(userId, projectId, writer, (store, key, record) => {
+    const { upload, ...metadata } = record;
+    if (record.sealed?.payload?.iv === iv) {
+      if (Array.isArray(key)) store.delete(key);
+      else store.put({ ...metadata, cloudId, revision, pending: false });
+    } else if (record.revision === baseRevision) {
+      // A newer local draft by the same writer follows this acknowledged revision.
+      store.put({ ...metadata, ...(upload && upload.draftIV !== iv && { upload }), cloudId, revision });
+    }
+  });
+}
+
+export function acceptedUpload(upload, remote) {
+  return Boolean(upload && upload.cloudId === remote.id && remote.revision === (upload.baseRevision ?? 0) + 1 &&
+    upload.payloadIV === remote.sealed?.payload?.iv && upload.metadataIV === remote.sealed?.metadata?.iv);
 }
 
 async function openRecovery(userId, record, key) {

@@ -80,14 +80,16 @@ async function recoveryRecord(page, key) {
     async function closeDuringUpload(document) {
       const first = 'An upload is still pending. ' + cycle, latest = 'Written while the upload was waiting. ' + cycle;
       const row = () => app.store.document(user.id, document.id);
-      let held = false, release;
+      let held = false, accepted = false, release, chooseOutcome;
       const path = '**/api/documents/' + document.id;
       const waitForClose = new Promise(resolve => { release = resolve; });
+      const decision = new Promise(resolve => { chooseOutcome = resolve; });
       await page.route(path, async route => {
         if (route.request().method() === 'PUT') {
           const writing = await openDocument(key, user.id, document.id, route.request().postDataJSON().sealed);
           if (manuscriptText(writing.project) === first) {
             held = true;
+            if (await decision) { await route.fetch(); accepted = true; }
             await waitForClose;
             await route.abort().catch(() => {});
             return;
@@ -106,8 +108,14 @@ async function recoveryRecord(page, key) {
           return manuscriptText((await openDocument(key, user.id, document.id, record.sealed)).project) === latest;
         }, 'the second edit to reach local storage while the first upload is stalled');
         assert.equal(manuscriptText((await openDocument(key, user.id, document.id, row().sealed)).project), document.text);
+        const commit = stalledRequests % 2 === 1;
+        chooseOutcome(commit);
+        if (commit) {
+          await until(() => accepted, 'the server to accept the first edit without replying');
+          assert.equal(manuscriptText((await openDocument(key, user.id, document.id, row().sealed)).project), first);
+        }
         await page.close();
-      } finally { release(); if (!page.isClosed()) await page.unroute(path); }
+      } finally { chooseOutcome(false); release(); if (!page.isClosed()) await page.unroute(path); }
       await newPage(); await reopen(document.id);
       assert.equal((await editor().innerText()).trim(), latest);
       await page.evaluate(() => window.wraiter.emitCommand('save'));
