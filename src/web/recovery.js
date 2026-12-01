@@ -76,22 +76,36 @@ export function acceptedUpload(upload, remote) {
     upload.payloadIV === remote.sealed?.payload?.iv && upload.metadataIV === remote.sealed?.metadata?.iv);
 }
 
-async function openRecovery(userId, record, key) {
-  if (!record) return undefined;
-  if (record.sealed) return { ...record, ...await openDocument(key, userId, record.projectId, record.sealed) };
-  if (!record.project?.id) throw new Error('A browser recovery record could not be opened. Its stored copy has been preserved.');
+async function openRecovery(userId, record, key, migrate = true) {
+  if (!record || record.userId !== userId) return undefined;
+  if (record.sealed) {
+    try { return { ...record, ...await openDocument(key, userId, record.projectId, record.sealed) }; }
+    catch (cause) { throw Object.assign(new Error('Cannot decrypt browser recovery.', { cause }), { record }); }
+  }
+  if (!record.project?.id) throw Object.assign(new Error('Cannot open browser recovery.'), { record });
   const projectId = record.project.id;
+  if (!migrate) return { ...record, projectId, raw: record };
   const sealed = await sealDocument(key, userId, projectId, { project: record.project, journal: record.journal || [] });
-  await transaction('readwrite', store => {
+  const updated = await transaction('readwrite', (store, done) => {
     const request = store.get(record.key);
     request.onsuccess = () => {
       const current = request.result;
-      if (!current || current.sealed) return;
+      if (!current || current.userId !== userId || current.sealed ||
+          JSON.stringify(current.project) !== JSON.stringify(record.project) ||
+          JSON.stringify(current.journal) !== JSON.stringify(record.journal)) {
+        done({ current });
+        return;
+      }
       const { project: _prose, journal: _history, ...metadata } = current;
-      store.put({ ...metadata, projectId, sealed });
+      const encrypted = { ...metadata, projectId, sealed };
+      store.put(encrypted);
+      done({ encrypted });
     };
   });
-  return { ...record, projectId, sealed };
+  if (updated.encrypted) return { ...updated.encrypted, project: record.project, journal: record.journal || [] };
+  // An older tab can still write plaintext during encryption. Return its
+  // current copy and leave migration to the next read.
+  return openRecovery(userId, updated.current, key, false);
 }
 export async function readRecovery(userId, projectId, key) {
   requireKey(key);
@@ -101,18 +115,38 @@ export async function readRecovery(userId, projectId, key) {
 }
 export async function listRecovery(userId, key) {
   requireKey(key);
-  const records = await transaction('readonly', (store, done) => {
+  const keys = await transaction('readonly', (store, done) => {
     const result = [];
     for (const range of [IDBKeyRange.bound(userId + ':', userId + ';', false, true), IDBKeyRange.bound([userId], [userId, []])]) {
-      const request = store.getAll(range);
-      request.onsuccess = () => { for (const record of request.result) if (record.userId === userId) result.push(record); };
+      const request = store.getAllKeys(range);
+      request.onsuccess = () => { for (const key of request.result) result.push(key); };
     }
     done(result);
   });
   const opened = [];
-  for (const record of records) {
-    try { const value = await openRecovery(userId, record, key); if (value.pending) opened.push(value); }
-    catch { opened.push({ ...record, raw: record, unreadable: true, project: { id: record.projectId || record.key.slice(userId.length + 1), title: 'Unable to decrypt browser recovery' } }); }
+  // A library can contain hundreds of megabytes of confirmed manuscripts.
+  // Keep only a few encrypted bodies at a time while checking their integrity.
+  const batchSize = 3;
+  for (let start = 0; start < keys.length; start += batchSize) {
+    const records = await transaction('readonly', (store, done) => {
+      const result = [];
+      for (const key of keys.slice(start, start + batchSize)) {
+        const request = store.get(key);
+        request.onsuccess = () => { if (request.result?.userId === userId) result.push(request.result); };
+      }
+      done(result);
+    });
+    const batch = await Promise.all(records.map(async record => {
+      try {
+        const value = await openRecovery(userId, record, key);
+        return value?.pending ? value : undefined;
+      } catch (error) {
+        const raw = error.record || record;
+        const id = raw.projectId || (Array.isArray(raw.key) ? raw.key[1] : raw.key.slice(userId.length + 1));
+        return { ...raw, raw, unreadable: true, project: { id, title: 'Unable to decrypt browser recovery' } };
+      }
+    }));
+    for (const record of batch) if (record) opened.push(record);
   }
   return opened;
 }

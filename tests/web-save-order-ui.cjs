@@ -174,6 +174,35 @@ const { launchBrowser } = require('./browser-launch.cjs');
         const restored = await copying.activateProject(original.id);
         await copying.save({ ...restored.project, title: 'Continue from the remote version' });
         result.copyAfterConflict = [(await confirmed(preserved.copyId)).title, restored.project.title, (await confirmed(original.id)).title];
+
+        const legacyKey = user.id + ':older-browser';
+        const legacyDraft = { key: legacyKey, userId: user.id, pending: true, savedAt: '2024-01-01', journal: [],
+          project: { ...newProject(), id: 'older-browser', title: 'Before migration' } };
+        async function putLegacy(record) {
+          const db = await new Promise((resolve, reject) => {
+            const opening = indexedDB.open('wraiter-cloud-recovery', 1);
+            opening.onsuccess = () => resolve(opening.result); opening.onerror = () => reject(opening.error);
+          });
+          try {
+            await new Promise((resolve, reject) => {
+              const tx = db.transaction('documents', 'readwrite');
+              tx.objectStore('documents').put(record);
+              tx.oncomplete = resolve; tx.onerror = () => reject(tx.error);
+            });
+          } finally { db.close(); }
+        }
+        await putLegacy(legacyDraft);
+        const encrypt = SubtleCrypto.prototype.encrypt;
+        let resumeMigration;
+        SubtleCrypto.prototype.encrypt = async function (...args) {
+          if (!resumeMigration) await new Promise(resolve => { resumeMigration = resolve; });
+          return encrypt.apply(this, args);
+        };
+        const migrating = local(legacyDraft.project.id);
+        await wait(() => resumeMigration);
+        await putLegacy({ ...legacyDraft, project: { ...legacyDraft.project, title: 'A newer legacy edit' } });
+        resumeMigration(); SubtleCrypto.prototype.encrypt = encrypt;
+        result.migrationDuringEdit = [(await migrating).project.title, (await local(legacyDraft.project.id)).project.title];
       } finally {
         pause = false; for (const release of delayed) release();
         window.fetch = originalFetch; SubtleCrypto.prototype.encrypt = originalEncrypt;
@@ -192,7 +221,8 @@ const { launchBrowser } = require('./browser-launch.cjs');
       offlineCheckpoint: ['Before the next edit', 'Offline checkpoint'],
       copyDuringWriting: ['copy-while-editing', true, 'Writing after Save a copy', 'Writing after Save a copy',
         'Writing after Save a copy', 1, 'Writing after Save a copy', 'Copy the draft at this point'],
-      copyAfterConflict: ['Keep my conflicting draft', 'The other window saved first', 'Continue from the remote version']
+      copyAfterConflict: ['Keep my conflicting draft', 'The other window saved first', 'Continue from the remote version'],
+      migrationDuringEdit: ['A newer legacy edit', 'A newer legacy edit']
     });
   } finally { await browser?.close(); await new Promise(resolve => server.close(resolve)); }
 })().catch(error => { console.error(error); process.exitCode = 1; });
