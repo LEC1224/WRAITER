@@ -9,6 +9,26 @@ const passphrase = 'a distinct document passphrase 123';
 const document = { project: { id: 'document1', title: 'Private title', chapters: [{ content: 'Private manuscript words.' }], notes: 'Private note', references: [{ text: 'Private reference' }], chats: [{ content: 'Private chat' }], snapshots: [{ content: 'Private checkpoint' }] }, journal: [{ sequence: 1, change: 'Private history' }] };
 const change = box => ({ ...box, ciphertext: (box.ciphertext[0] === 'A' ? 'B' : 'A') + box.ciphertext.slice(1) });
 
+test('multi-megabyte manuscripts reopen and noncanonical padding is rejected', async () => {
+  const key = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  const large = { project: { ...document.project, references: [{ name: 'Research notes', text: 'Field notes. '.repeat(350000) }] }, journal: document.journal };
+  const sealed = await sealDocument(key, userId, 'document1', large);
+  assert.deepEqual(await openDocument(key, userId, 'document1', sealed), large);
+  // Equivalent decoded bytes must still be rejected if the unused bits are nonzero.
+  for (const [size, padding] of [[1, '=='], [2, '=']]) {
+    let box;
+    for (let i = 0; i < 3; i++) {
+      box = await sealDocument(key, userId, 'document1', { project: { title: 'X'.repeat(i + size) } });
+      if (box.metadata.ciphertext.endsWith(padding) && !box.metadata.ciphertext.slice(0, -padding.length).endsWith('=')) break;
+    }
+    const text = box.metadata.ciphertext, index = text.length - padding.length - 1;
+    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+    const changed = text.slice(0, index) + alphabet[alphabet.indexOf(text[index]) + 1] + padding;
+    assert.deepEqual(Buffer.from(changed, 'base64'), Buffer.from(text, 'base64'));
+    await assert.rejects(openMetadata(key, userId, 'document1', { ...box.metadata, ciphertext: changed }), /could not be decrypted/);
+  }
+});
+
 test('vault wraps a random key separately for passphrase and recovery without serializing secrets', async () => {
   const created = await createVault(userId, passphrase);
   assert.equal(created.key.type, 'secret'); assert.equal(created.key.algorithm.name, 'AES-GCM'); assert.equal(created.key.algorithm.length, 256);
@@ -93,11 +113,11 @@ test('account password changes rewrap the same key without changing document/his
 });
 
 test('browser WebCrypto and desktop Node WebCrypto read each other’s encrypted documents', async t => {
-  const { chromium } = await import('playwright'), moduleSource = await readFile(new URL('../src/cloud-vault.js', import.meta.url));
+  const { launchBrowser } = await import('./browser-launch.cjs'), moduleSource = await readFile(new URL('../src/cloud-vault.js', import.meta.url));
   const server = createServer((_request, response) => { response.writeHead(200, { 'Content-Type': 'text/javascript' }); response.end(moduleSource); });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
-  const browser = await chromium.launch({ channel: process.platform === 'win32' ? 'msedge' : undefined, headless: true }); t.after(() => browser.close());
+  const browser = await launchBrowser(); t.after(() => browser.close());
   const page = await browser.newPage(); await page.goto(`http://127.0.0.1:${server.address().port}/`);
   const created = await createVault(userId, passphrase), sealed = await sealDocument(created.key, userId, 'document1', document);
   const fromBrowser = await page.evaluate(async input => {
@@ -117,4 +137,22 @@ test('browser WebCrypto and desktop Node WebCrypto read each other’s encrypted
   }, { userId, vault: account.vault, password: 'tenletters1', sealed: encrypted });
   assert.deepEqual(accountBrowser.value, document);
   assert.deepEqual(await openDocument(await unlockAccountVault(userId, accountBrowser.vault, 'tenletters1'), userId, 'document1', accountBrowser.sealed), document);
+  const roundTrip = await page.evaluate(async () => {
+    const vault = await import('/cloud-vault.js');
+    const key = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+    const project = { title: 'Large fixture', notes: 'Åsa wrote. '.repeat(400000) };
+    const sealed = await vault.sealDocument(key, 'reader', 'book', { project });
+    const first = await vault.openDocument(key, 'reader', 'book', sealed);
+    // Older supported browsers use the portable encoder and decoder.
+    const encode = Uint8Array.prototype.toBase64, decode = Uint8Array.fromBase64;
+    let portable;
+    try {
+      Uint8Array.prototype.toBase64 = undefined; Uint8Array.fromBase64 = undefined;
+      const second = await vault.openDocument(key, 'reader', 'book', sealed);
+      if (second.project.notes !== project.notes) return false;
+      portable = await vault.sealDocument(key, 'reader', 'book', second);
+    } finally { Uint8Array.prototype.toBase64 = encode; Uint8Array.fromBase64 = decode; }
+    return first.project.notes === project.notes && (await vault.openDocument(key, 'reader', 'book', portable)).project.notes === project.notes;
+  });
+  assert.equal(roundTrip, true);
 });

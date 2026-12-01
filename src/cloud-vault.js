@@ -25,14 +25,25 @@ function accountPassword(value) {
   return value;
 }
 function base64(bytes) {
-  let text = '';
-  for (let start = 0; start < bytes.length; start += 32768) text += String.fromCharCode(...bytes.subarray(start, start + 32768));
-  return btoa(text);
+  if (bytes.toBase64) return bytes.toBase64();
+  if (globalThis.Buffer) return globalThis.Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64');
+  // Whole triples can be encoded independently without padding inside the result.
+  const chunks = [];
+  for (let start = 0; start < bytes.length; start += 24576) chunks.push(btoa(String.fromCharCode(...bytes.subarray(start, start + 24576))));
+  return chunks.join('');
 }
 function unbase64(value, length) {
-  if (typeof value !== 'string' || !value.length || value.length % 4 || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value)) fail('Invalid encrypted document encoding.');
-  const binary = atob(value), bytes = Uint8Array.from(binary, char => char.charCodeAt(0));
-  if ((length !== undefined && bytes.length !== length) || base64(bytes) !== value) fail('Invalid encrypted document encoding.');
+  if (typeof value !== 'string' || !value.length || value.length % 4 || !/^[A-Za-z0-9+/]*={0,2}$/.test(value)) fail('Invalid encrypted document encoding.');
+  const padding = value.endsWith('==') ? 2 : Number(value.endsWith('='));
+  const byteLength = value.length / 4 * 3 - padding;
+  if (length !== undefined && byteLength !== length) fail('Invalid encrypted document encoding.');
+  // Canonical base64 has zero unused bits in the last encoded byte.
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  if (padding && (alphabet.indexOf(value.at(-padding - 1)) & (padding === 2 ? 15 : 3))) fail('Invalid encrypted document encoding.');
+  if (Uint8Array.fromBase64) return Uint8Array.fromBase64(value);
+  if (globalThis.Buffer) return globalThis.Buffer.from(value, 'base64');
+  const binary = atob(value), bytes = new Uint8Array(byteLength);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i);
   return bytes;
 }
 function aad(userId, id, purpose) {
