@@ -1,25 +1,85 @@
 const fs = require('node:fs/promises');
+const { createReadStream, createWriteStream } = require('node:fs');
+const { randomUUID } = require('node:crypto');
 const path = require('node:path');
+const { Readable } = require('node:stream');
+const { pipeline } = require('node:stream/promises');
 const JSZip = require('jszip');
-const root = path.resolve(__dirname,'..');
-async function main() {
-  const pkg=JSON.parse(await fs.readFile(path.join(root,'package.json'),'utf8'));
-  await fs.mkdir(path.join(root,'tmp'),{recursive:true});
-  // A fresh staging directory prevents old hashed assets surviving a rebuild.
-  const staging=await fs.mkdtemp(path.join(root,'tmp','cloud-release-'+pkg.version+'-'));
-  for(const relative of ['cloud','electron','assets/thesaurus','dist-web']) {
-    const source=path.join(root,relative);
-    await fs.cp(source,path.join(staging,relative),{recursive:true,filter:input=>!/(?:^|[\\/])(?:data|config|node_modules|\.runtime|\.backup-transfer)(?:[\\/]|$)/.test(path.relative(source,input))&&!input.endsWith('.test.cjs')&&!input.endsWith('.env')&&!input.endsWith('.env.example')});
-  }
-  await fs.mkdir(path.join(staging,'src'),{recursive:true});
-  for(const file of ['tabs.js','named-styles.js','keyboard-defaults.js','connection-settings.js'])await fs.copyFile(path.join(root,'src',file),path.join(staging,'src',file));
-  for(const file of ['LICENSE','THIRD-PARTY-NOTICES.md'])await fs.copyFile(path.join(root,file),path.join(staging,file));
-  const dependencies=Object.fromEntries(Object.entries(pkg.dependencies).filter(([key])=>!['onnxruntime-node','@huggingface/tokenizers'].includes(key)));
-  await fs.writeFile(path.join(staging,'package.json'),JSON.stringify({name:'wraiter-cloud',version:pkg.version,private:true,type:'module',engines:{node:'>=24.13.0'},scripts:{start:'node cloud/server.cjs'},dependencies},null,2)+'\n');
-  if(!await fs.stat(path.join(staging,'dist-web','index.html')).catch(()=>null))throw new Error('Build the web app first; dist-web/index.html is required.');
-  const zip=new JSZip();
-  async function add(directory,prefix=''){for(const entry of await fs.readdir(directory,{withFileTypes:true})){const relative=prefix+entry.name,full=path.join(directory,entry.name);if(entry.isDirectory())await add(full,relative+'/');else zip.file(relative,await fs.readFile(full));}}
-  await add(staging); const archive=path.join(root,'tmp',`WRAITER-Cloud-${pkg.version}.zip`);await fs.writeFile(archive,await zip.generateAsync({type:'nodebuffer',compression:'DEFLATE',compressionOptions:{level:6}}));
-  console.log(JSON.stringify({archive,staging,bytes:(await fs.stat(archive)).size,version:pkg.version}));
+
+const root = path.resolve(__dirname, '..');
+const cloud = path.join(root, 'cloud');
+const runtimeFiles = ['server.cjs', 'store.cjs', 'auth.cjs', 'mail.cjs', 'site-origins.cjs', 'suggestions.cjs', 'backup.cjs'];
+const ignored = new Set(['config', 'data', 'node_modules']);
+
+async function copyPublicTree(source, destination) {
+  await fs.cp(source, destination, {
+    recursive: true,
+    filter: async input => {
+      const name = path.basename(input);
+      if (name.startsWith('.') || ignored.has(name) || /\.(?:map|env)$/i.test(name)) return false;
+      const stat = await fs.lstat(input);
+      if (!stat.isFile() && !stat.isDirectory()) throw new Error('Unsupported release file: ' + input);
+      return true;
+    }
+  });
 }
-main().catch(error=>{console.error(error.message);process.exitCode=1;});
+
+async function verifyBrowserBuild(directory) {
+  const { grammarPackPath, grammarPackFiles } = await import('../src/web/grammar-pack-assets.js');
+  await fs.access(path.join(directory, 'index.html'));
+  for (const file of grammarPackFiles) {
+    const target = path.join(directory, grammarPackPath.slice(1), file.name);
+    if ((await fs.stat(target)).size !== file.bytes) throw new Error('Incomplete browser grammar file: ' + file.name);
+  }
+}
+
+async function addToArchive(zip, directory, prefix = '') {
+  for (const entry of await fs.readdir(directory, { withFileTypes: true })) {
+    const relative = prefix + entry.name, full = path.join(directory, entry.name);
+    if (entry.isDirectory()) {
+      await addToArchive(zip, full, relative + '/');
+    } else {
+      // JSZip consumes each member in order. Open its descriptor when the
+      // archive requests its first bytes, including for large grammar models.
+      async function* contents() { yield* createReadStream(full); }
+      zip.file(relative, Readable.from(contents(), { objectMode: false }));
+    }
+  }
+}
+
+async function main() {
+  const { version } = require('../package.json');
+  const manifest = { ...require('../cloud/package.json'), version, scripts: { start: 'node cloud/server.cjs' } };
+  const lock = structuredClone(require('../cloud/package-lock.json'));
+  lock.version = version;
+  lock.packages[''].version = version;
+  const output = path.join(root, 'tmp');
+  await fs.mkdir(output, { recursive: true });
+  const web = path.join(root, 'dist-web');
+  try { await verifyBrowserBuild(web); }
+  catch (error) { throw new Error('Run npm run build:web before packaging. ' + error.message); }
+  const staging = await fs.mkdtemp(path.join(output, 'cloud-release-' + version + '-'));
+  const archive = path.join(output, 'WRAITER-Cloud-' + version + '.zip');
+  const partial = archive + '.' + randomUUID() + '.partial';
+  try {
+    await fs.mkdir(path.join(staging, 'cloud'));
+    for (const name of runtimeFiles) await fs.copyFile(path.join(cloud, name), path.join(staging, 'cloud', name));
+    await copyPublicTree(path.join(cloud, 'ops'), path.join(staging, 'cloud', 'ops'));
+    await copyPublicTree(web, path.join(staging, 'dist-web'));
+    for (const name of ['LICENSE', 'THIRD-PARTY-NOTICES.md']) await fs.copyFile(path.join(root, name), path.join(staging, name));
+    await fs.writeFile(path.join(staging, 'package.json'), JSON.stringify(manifest, null, 2) + '\n');
+    await fs.writeFile(path.join(staging, 'package-lock.json'), JSON.stringify(lock, null, 2) + '\n');
+    const zip = new JSZip();
+    await addToArchive(zip, staging);
+    await pipeline(zip.generateNodeStream({ streamFiles: true, compression: 'DEFLATE', compressionOptions: { level: 6 } }),
+      createWriteStream(partial, { flags: 'wx' }));
+    await fs.rename(partial, archive);
+  } catch (error) {
+    await fs.rm(partial, { force: true });
+    await fs.rm(staging, { recursive: true, force: true });
+    throw error;
+  }
+  console.log(JSON.stringify({ archive, staging, bytes: (await fs.stat(archive)).size, version }));
+}
+
+main().catch(error => { console.error(error.message); process.exitCode = 1; });

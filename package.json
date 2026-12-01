@@ -14,6 +14,7 @@
     "test:web-grammar": "node tests/web-grammar-ui.cjs",
     "test:cloud-mobile": "node tests/cloud-mobile-ui.cjs",
     "package:cloud": "node tools/package-cloud.cjs",
+    "verify:cloud": "node tests/cloud-package.cjs",
     "dev": "vite --host 127.0.0.1",
     "prebuild": "node tools/prepare-offline-grammar.cjs && node tools/prepare-neural-grammar.cjs",
     "build": "vite build",

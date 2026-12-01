@@ -19,7 +19,9 @@ Open `http://127.0.0.1:3020`. To enable registration and password reset, set a t
 
 Set `WRAITER_ORIGIN` to the site's HTTPS origin, `WRAITER_SECURE_COOKIES=1`, and `WRAITER_DATA_DIR` and `WRAITER_STATIC_DIR` to the database and built browser directories. Terminate TLS at the reverse proxy, preserve the Host header and set `WRAITER_TRUST_PROXY=1` when the service accepts traffic only from that proxy. The `/api/health` response reports service and mail readiness. A second origin can share the account store with its own assets, cookies and sender. See [alternate hostname configuration](WRAITER-CLOUD-ALTERNATE-HOST.md).
 
-For a distributable server archive, run `npm run package:cloud` after the browser build. Extract it into the application directory, install the package's runtime dependencies, and supply the protected configuration separately.
+For a distributable server archive, run `npm run package:cloud` after the browser build. Extract the archive into a fresh application directory and run `npm ci --omit=dev` there. The archive includes the browser assets and the locked SMTP dependency. When running directly from a checkout with SMTP, install that dependency with `npm ci --prefix cloud`.
+
+From the checkout, run `npm run verify:cloud -- <extracted-directory>` to check the extracted release. It starts the server on loopback with a temporary database, signs in a synthetic account, loads the browser entry and verifies every optional grammar asset over HTTP. Supply the protected production configuration separately for deployment.
 
 ## Windows deployment example
 
