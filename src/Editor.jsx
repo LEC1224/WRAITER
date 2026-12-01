@@ -2,6 +2,7 @@ import { documentExtensions } from '../electron/editor-schema.mjs';
 import React, { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { EditorContent, useEditor } from '@tiptap/react';
 import { Fragment, Slice, Mark } from '@tiptap/pm/model';
+import { TextSelection } from '@tiptap/pm/state';
 
 import Placeholder from '@tiptap/extension-placeholder';
 import { GhostText, SearchHighlight, FormattingMarks, formattingMarksKey, ghostKey } from './extensions.js';
@@ -27,6 +28,22 @@ function withoutCommentAnchors(slice) {
   };
   return new Slice(Fragment.fromArray(Array.from({ length: slice.content.childCount }, (_, index) => clean(slice.content.child(index))).filter(Boolean)), slice.openStart, slice.openEnd);
 }
+function syncNativeTextSelection(view) {
+  // A click or a native caret shortcut can move the DOM selection before
+  // Chromium delivers selectionchange. Typing and Tab can arrive in that gap.
+  const previous = view.state.selection;
+  if (view.composing || !(previous instanceof TextSelection) || !view.hasFocus()) return;
+  const native = view.dom.ownerDocument.getSelection();
+  if (native?.rangeCount !== 1 || !view.dom.contains(native.anchorNode) || !view.dom.contains(native.focusNode)) return;
+  const anchor = view.posAtDOM(native.anchorNode, native.anchorOffset);
+  const head = native.isCollapsed ? anchor : view.posAtDOM(native.focusNode, native.focusOffset);
+  if (anchor === previous.anchor && head === previous.head) return;
+  const doc = view.state.doc;
+  if (anchor < 0 || head < 0 || anchor > doc.content.size || head > doc.content.size) return;
+  if (!doc.resolve(anchor).parent.inlineContent || !doc.resolve(head).parent.inlineContent) return;
+  view.dispatch(view.state.tr.setSelection(TextSelection.create(doc, anchor, head)));
+}
+
 export default function ManuscriptEditor({ chapter, prefs, tracking, layoutSignature, onReady, onChange, onSelection, onAction, onNotice, canImportImages }) {
   const callbacks = useRef({ onReady, onChange, onSelection, onAction, onNotice, canImportImages, prefs });
   const toolbarFrame = useRef(0);
@@ -74,6 +91,7 @@ export default function ManuscriptEditor({ chapter, prefs, tracking, layoutSigna
         return true;
       },
       handleKeyDown(view, event) {
+        if (event.key === 'Tab' || event.ctrlKey || event.metaKey) syncNativeTextSelection(view);
         if (event.key === 'Enter' && view.state.selection.node?.type.name === 'note') { event.preventDefault(); callbacks.current.onAction('edit-note:' + view.state.selection.from); return true; }
         const ghost = ghostKey.getState(view.state);
         const keys = { ...DEFAULT_HOTKEYS, ...callbacks.current.prefs.hotkeys }, pressed = shortcutFromEvent(event);
@@ -97,6 +115,7 @@ export default function ManuscriptEditor({ chapter, prefs, tracking, layoutSigna
       },
       handleDOMEvents: {
         beforeinput(view, event) {
+          if (!event.isComposing && ['insertText', 'deleteContentBackward', 'deleteContentForward'].includes(event.inputType)) syncNativeTextSelection(view);
           if (!['historyUndo', 'historyRedo'].includes(event.inputType)) return false;
           event.preventDefault();
           callbacks.current.onAction(event.inputType === 'historyUndo' ? 'undo' : 'redo');

@@ -87,7 +87,7 @@ const textOf = node => node.type === 'text' ? node.text : (node.content || []).m
     copy.querySelectorAll('.ghost-text,.ai-loading').forEach(node => node.remove());
     return copy.textContent;
   });
-  const atEnd = async () => { await editor.click(); await editor.press('Control+End'); };
+  const atEnd = async () => { await editor.click(); await editor.press(process.platform === 'darwin' ? 'Meta+ArrowDown' : 'Control+End'); };
   const preview = async (expected, baseline = manuscriptText) => {
     await page.locator('.ghost-text').waitFor();
     await page.locator('.generation-inline').waitFor({ state: 'hidden' });
@@ -126,10 +126,10 @@ const textOf = node => node.type === 'text' ? node.text : (node.content || []).m
     await waitFor(async () => await visibleText() === `${manuscriptText} ${firstContinuation}`, 'accepting only sanitized prose');
     await waitFor(async () => await savedText() === `${manuscriptText} ${firstContinuation}`, 'accepted prose recovery');
     assert.equal(await page.locator('.ghost-text').count(), 0);
-    await editor.press('Control+z');
+    await editor.press('ControlOrMeta+z');
     await waitFor(async () => await visibleText() === manuscriptText, 'undo restoring the original manuscript');
     await waitFor(async () => await savedText() === manuscriptText, 'undo recovery');
-    checks.push('The actual ghost preview strips a same-paragraph TECHNIQUE annotation; accepting inserts only prose, and Ctrl+Z restores the manuscript.');
+    checks.push('The actual ghost preview strips a same-paragraph TECHNIQUE annotation; accepting inserts only prose, and undo restores the manuscript.');
 
     stage = 'retrying a status-only answer';
     let beforeCount = requests.length;
