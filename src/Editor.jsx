@@ -92,7 +92,7 @@ export default function ManuscriptEditor({ chapter, prefs, tracking, layoutSigna
         return true;
       },
       handleKeyDown(view, event) {
-        if (event.key === 'Tab' || event.ctrlKey || event.metaKey) syncNativeTextSelection(view);
+        if (event.key === 'Tab' || event.key === 'Escape' || event.ctrlKey || event.metaKey) syncNativeTextSelection(view);
         if (event.key === 'Enter' && view.state.selection.node?.type.name === 'note') { event.preventDefault(); callbacks.current.onAction('edit-note:' + view.state.selection.from); return true; }
         const ghost = ghostKey.getState(view.state);
         const keys = { ...DEFAULT_HOTKEYS, ...callbacks.current.prefs.hotkeys }, pressed = shortcutFromEvent(event);

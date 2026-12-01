@@ -38,7 +38,9 @@ export default memo(function DocumentPane({ id, project, chapterId, epoch, track
         // a double/triple click even after clicking in another document.
         if (current.view.input?.lastClick) current.view.input.lastClick.time = 0;
         const selected = current.state.selection;
-        if (position != null && (event.shiftKey || selected.empty || position < selected.from || position > selected.to)) {
+        // A press at either boundary starts a fresh selection. Inside the
+        // highlighted passage the native drag can still move or copy the text.
+        if (position != null && (event.shiftKey || position <= selected.from || position >= selected.to)) {
           current.commands.setTextSelection(event.shiftKey ? { from: selected.anchor, to: position } : position);
         }
         // Native focus of a freshly editable element otherwise starts at 1.

@@ -33,7 +33,8 @@ const waitFor = async (check, message = 'Selection did not settle') => {
     await app.evaluate(async ({ BrowserWindow, Menu, clipboard, ClipboardItem, ipcMain }) => {
       BrowserWindow.getAllWindows()[0].setSize(1800, 1000);
       Menu.prototype.popup = function() { global.selectionMenu = this; };
-      global.selectionClipboard = await Promise.all((await clipboard.read()).map(async item => new ClipboardItem(Object.fromEntries(await Promise.all(item.types.map(async type => [type, await item.getType(type)]))))));
+      const previous = (await clipboard.read()).filter(item => item.types.length);
+      global.selectionClipboard = await Promise.all(previous.map(async item => new ClipboardItem(Object.fromEntries(await Promise.all(item.types.map(async type => [type, await item.getType(type)]))))));
       // Visible-pane focus must never use the loading/activation path.
       const activate = ipcMain._invokeHandlers.get('workspace:activate');
       ipcMain.removeHandler('workspace:activate');
@@ -103,17 +104,17 @@ const waitFor = async (check, message = 'Selection did not settle') => {
     const copied = await drag('Orchard', 7, 20);
     assert.equal(copied, 'bravo charlie');
     checks.push('First drag selects text while activating an inactive pane');
-    await page.keyboard.press('Control+c');
+    await page.keyboard.press('ControlOrMeta+c');
     assert.equal(await app.evaluate(({ clipboard }) => clipboard.readText()), copied);
     const original = await editor('Harbour').evaluate(element => element.editor.state.doc.textContent);
-    await clickAt('Harbour', 13); await page.keyboard.press('Control+v');
+    await clickAt('Harbour', 13); await page.keyboard.press('ControlOrMeta+v');
     await ready('Harbour'); await focus('Harbour');
     await waitFor(async () => await editor('Harbour').evaluate(element => element.editor.state.doc.textContent) === original.slice(0, 12) + copied + original.slice(12), 'First click did not place the paste at the chosen position');
     assert.equal(await editor('Harbour').evaluate(element => element.editor.state.doc.rangeHasMark(13, 18, element.editor.schema.marks.bold)), true, 'Paste lost the copied formatting');
     assert.equal(await page.getByRole('textbox', { name: 'Private manuscript notes', exact: true }).inputValue(), 'Harbour notes');
     checks.push('Native Ctrl+C, first-click cursor placement and immediate Ctrl+V across panes');
     assert.equal(await page.locator('.manuscript').evaluateAll(elements => elements.every(element => window.selectionEditors.includes(element.editor))), true, 'Switching replaced a retained editor');
-    await page.keyboard.press('Control+z');
+    await page.keyboard.press('ControlOrMeta+z');
     await waitFor(async () => await editor('Harbour').evaluate(element => element.editor.state.doc.textContent) === original);
     // Undo deliberately restores a fresh history view; subsequent focus changes
     // must keep that new instance, along with the other two untouched editors.
@@ -129,7 +130,7 @@ const waitFor = async (check, message = 'Selection did not settle') => {
     await app.evaluate(() => { global.selectionDelay = 500; });
     await drag('Orchard', 7, 57);
     checks.push('Native wrapped-line selection while background saves are delayed');
-    await clickAt('Harbour', 25); await page.keyboard.press('Control+v');
+    await clickAt('Harbour', 25); await page.keyboard.press('ControlOrMeta+v');
     await ready('Harbour'); await focus('Harbour');
     await waitFor(async () => await editor('Harbour').evaluate(element => element.editor.state.doc.textContent) === original.slice(0, 24) + copied + original.slice(24), 'Paste was lost during delayed activation');
     await app.evaluate(() => { global.selectionDelay = 0; });
@@ -138,7 +139,7 @@ const waitFor = async (check, message = 'Selection did not settle') => {
     await app.evaluate(() => { global.selectionDelay = 500; });
     const a = await point('Mountain', 7), b = await point('Mountain', 20);
     await page.mouse.move(a.x, a.y); await page.mouse.down(); await page.mouse.move(b.x, b.y, { steps: 6 }); await page.mouse.up();
-    await page.keyboard.press('Control+c');
+    await page.keyboard.press('ControlOrMeta+c');
     assert.equal(await app.evaluate(({ clipboard }) => clipboard.readText()), copied);
     await ready('Mountain'); await focus('Mountain');
     assert.equal((await selection('Mountain')).text, copied);
@@ -159,9 +160,9 @@ const waitFor = async (check, message = 'Selection did not settle') => {
     await app.evaluate(() => { global.selectionDelay = 500; });
     const cutStart = await point('Mountain', 7), cutEnd = await point('Mountain', 20);
     await page.mouse.move(cutStart.x, cutStart.y); await page.mouse.down(); await page.mouse.move(cutEnd.x, cutEnd.y, { steps: 6 }); await page.mouse.up();
-    await page.keyboard.press('Control+x'); await ready('Mountain'); await focus('Mountain');
+    await page.keyboard.press('ControlOrMeta+x'); await ready('Mountain'); await focus('Mountain');
     await waitFor(async () => await editor('Mountain').evaluate(element => element.editor.state.doc.textContent) === mountainText.slice(0, 6) + mountainText.slice(19));
-    await page.keyboard.press('Control+z');
+    await page.keyboard.press('ControlOrMeta+z');
     await waitFor(async () => await editor('Mountain').evaluate(element => element.editor.state.doc.textContent) === mountainText);
     await editor('Mountain').evaluate(element => window.selectionEditors.push(element.editor));
     checks.push('Delayed cut and undo affect only the selected document');
@@ -194,7 +195,10 @@ const waitFor = async (check, message = 'Selection did not settle') => {
     console.log(JSON.stringify(report, null, 2));
   } catch (error) { await page?.screenshot({ path: path.join(output, 'multitask-selection-failure.png') }).catch(() => {}); throw error; }
   finally {
-    await app?.evaluate(async ({ clipboard }) => { if (global.selectionClipboard) await clipboard.write(global.selectionClipboard); }).catch(() => {});
+    await app?.evaluate(async ({ clipboard }) => {
+      if (global.selectionClipboard?.length) await clipboard.write(global.selectionClipboard);
+      else if (global.selectionClipboard) clipboard.clear();
+    }).catch(() => {});
     await page?.evaluate(() => window.wraiter.finishClose()).catch(() => {}); await app?.close().catch(() => {});
   }
 })().catch(error => { console.error(error); process.exitCode = 1; });
