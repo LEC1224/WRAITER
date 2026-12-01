@@ -1,9 +1,6 @@
 import { newProject, uid } from '../document.js';
 import { browserHistory, browserMerge, checkoutCheckpoint, readCheckpoint, saveCheckpoint } from './checkpoints.js';
-import { incomingWriting, suggestStoryPlacements } from '../../electron/story-merge.mjs';
-import scenes from '../../electron/story-scenes.cjs';
 import { request as accountRequest, getRequestSession, download, filename } from './api.js';
-import { runBrowserAI } from './ai.js';
 import { readRecovery, saveRecovery } from './recovery.js';
 import { sealDocument, openGrammarDictionary, sealGrammarDictionary } from '../cloud-vault.js';
 import { grammarExceptionStore } from '../../electron/grammar-exceptions.mjs';
@@ -136,13 +133,19 @@ export function createBrowserAdapter({ user, vaultKey, sessionTag = getRequestSe
     return { import: true, extension, name: file.name.replace(/\.[^.]+$/, ''), bytes: [...new Uint8Array(await file.arrayBuffer())], openToken };
   }
   async function ai(operation, task, incoming = {}, draft, signal) {
+    signal?.throwIfAborted();
     const selected = cloudProfile(draft ? { ...prefs, ...draft } : profile(task));
     const apiKey = draft?.apiKey?.trim() || keys.get(signature(selected));
     if (!apiKey) throw new Error('Enter your own provider API key in Settings → Connections. Your key is kept for this browser session only.');
     const controller = new AbortController(), id = incoming.id || uid(); cancelled.set(id, controller);
     const abort = () => controller.abort(signal.reason);
     signal?.addEventListener('abort', abort, { once: true });
-    try { signal?.throwIfAborted(); return await runBrowserAI(operation, { settings: cleanSettings(selected), apiKey, request: incoming }, controller.signal); }
+    try {
+      controller.signal.throwIfAborted();
+      const { runBrowserAI } = await import('./ai.js');
+      controller.signal.throwIfAborted();
+      return await runBrowserAI(operation, { settings: cleanSettings(selected), apiKey, request: incoming }, controller.signal);
+    }
     finally { signal?.removeEventListener('abort', abort); cancelled.delete(id); }
   }
   function openEntry(id = activeId) {
@@ -296,7 +299,9 @@ export function createBrowserAdapter({ user, vaultKey, sessionTag = getRequestSe
       const entry = openEntry(projectId);
       verifyMerge(entry, expected);
       const { base, source } = browserMerge(entry.project, expected.sourceRevision);
-      const target = entry.project, candidates = incomingWriting(base, target, source);
+      const target = entry.project;
+      const { incomingWriting, suggestStoryPlacements } = await import('../../electron/story-merge.mjs');
+      const candidates = incomingWriting(base, target, source);
       const controller = new AbortController(); cancelled.set(id, controller);
       try { return await suggestStoryPlacements(target, candidates, prompt => ai('structured', 'chat', { ...prompt, mode: 'chat' }, undefined, controller.signal), controller.signal); }
       finally { cancelled.delete(id); }
@@ -308,6 +313,7 @@ export function createBrowserAdapter({ user, vaultKey, sessionTag = getRequestSe
       const group = history.passages.find(item => item.key === groupId && item.hasProse);
       if (!group) return { status: 'unavailable' };
       const facts = Object.fromEntries(history.entries.map(item => [item.revision, item.passage]));
+      const { default: scenes } = await import('../../electron/story-scenes.cjs');
       const { prompt, starts } = scenes.scenePrompt(project, group, facts);
       const raw = await ai('structured', 'checkpoint', { ...prompt, mode: 'checkpoint' });
       return { status: 'ready', sections: scenes.readSections(raw, group.revisions.length, starts) };

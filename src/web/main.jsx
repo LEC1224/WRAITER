@@ -2,7 +2,6 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BookOpen, Plus, Upload, Download, Trash2, LogOut, Cloud, Search, Mail, Check, LoaderCircle, Settings2, X, ShieldCheck, FileText, RefreshCw } from 'lucide-react';
 import { request, setRequestUser, setRequestSession, download, filename, formatBytes } from './api.js';
-import { createBrowserAdapter } from './adapter.js';
 import { listRecovery, deleteRecovery } from './recovery.js';
 import { newProject } from '../document.js';
 import { sealDocument, createAccountVault, unlockAccountVault, unlockVault, bindVaultToAccount } from '../cloud-vault.js';
@@ -14,7 +13,6 @@ import SuggestionModal from './SuggestionModal.jsx';
 import SuggestionAdmin from './SuggestionAdmin.jsx';
 import { startSuggestionDiagnostics, recordEditorCrash, browserAttachments } from './suggestion-diagnostics.js';
 import { migrateLibrary, readCloudDocument, readCloudLibrary } from './vault-client.js';
-import { exportLibrary } from './library-export.js';
 import appIcon from '../../assets/icon.svg';
 import '../styles.css';
 import './web.css';
@@ -136,7 +134,15 @@ function Root() {
     const epoch = sessionEpoch.current; currentAccount.current = data; setAccount(data); setRequestSession(data.sessionCacheTag); apiRef.current?.setSessionTag(data.sessionCacheTag); try { await rememberSessionKey(data, data.vaultState, key); } catch { if (epoch === sessionEpoch.current) setNotice('Password changed. This browser could not remember document access; sign in again after reloading.'); }
   }
   async function unlockDocuments(key, onProgress) {
-    const data = currentAccount.current, epoch = sessionEpoch.current; if (!data) return; const migration = await migrateLibrary(data.user.id, key, onProgress, data.sessionCacheTag); if (epoch !== sessionEpoch.current || currentAccount.current?.user.id !== data.user.id) return; vaultKey.current = key; if (migration.failures.length) setNotice(`${migration.failures.length} earlier document(s) could not be encrypted. Those copies remain read-only and unencrypted on the server. Download or delete them, then retry encryption. ${migration.failures[0].message}`);
+    const data = currentAccount.current, epoch = sessionEpoch.current;
+    if (!data) return;
+    const [migration, { createBrowserAdapter }] = await Promise.all([
+      migrateLibrary(data.user.id, key, onProgress, data.sessionCacheTag),
+      import('./adapter.js')
+    ]);
+    if (epoch !== sessionEpoch.current || currentAccount.current?.user.id !== data.user.id) return;
+    vaultKey.current = key;
+    if (migration.failures.length) setNotice(`${migration.failures.length} earlier document(s) could not be encrypted. Those copies remain read-only and unencrypted on the server. Download or delete them, then retry encryption. ${migration.failures[0].message}`);
     const api = createBrowserAdapter({ user: data.user, vaultKey: key, sessionTag: data.sessionCacheTag, settings: data.settings || {}, onLibrary: openLibrary, onChanged: () => {}, onError: setError });
     apiRef.current = api; window.wraiter = api; document.body.dataset.platform = 'web';
     if (await refresh() && epoch === sessionEpoch.current && currentAccount.current?.user.id === data.user.id && vaultKey.current === key) setUnlocked(true);
@@ -164,6 +170,8 @@ function Root() {
     setBusy('download-library'); setError(''); setExportProgress('Preparing download…');
     const controller = new AbortController(); exportController.current = controller; let flushed = false;
     try {
+      const { exportLibrary } = await import('./library-export.js');
+      controller.signal.throwIfAborted();
       await exportLibrary({ documents, userId, key, signal: controller.signal, onProgress: value => { const completed = value?.completed ?? value?.current ?? value?.index ?? 0, total = value?.total ?? documents.length; setExportProgress(`Preparing ${completed} of ${total}`); }, loadDocument: async id => { if (!flushed) { await api?.flush(); flushed = true; } return request(`/api/documents/${encodeURIComponent(id)}`, { signal: controller.signal, expectedUser: userId, expectedSession: sessionTag }); } });
       setNotice('Library download prepared.');
     } catch (err) { if (err.name === 'AbortError') setNotice('Library download cancelled.'); else setError(err.message); }
