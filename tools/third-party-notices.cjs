@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const root = path.resolve(__dirname, '..');
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-const buildOnly = new Set(['@vitejs/plugin-react', 'electron', 'electron-builder', 'playwright', 'vite']);
+const buildOnly = new Set(['@vitejs/plugin-react', 'electron', 'electron-builder', 'oxlint', 'playwright', 'unzipper', 'vite']);
 const visited = new Map();
 
 function locate(name, from) {

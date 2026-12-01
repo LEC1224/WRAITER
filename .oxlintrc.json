@@ -1,0 +1,11 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "categories": { "correctness": "off" },
+  "rules": { "no-undef": "error" },
+  "env": { "builtin": true, "node": true },
+  "overrides": [
+    { "files": ["src/**"], "env": { "node": false, "browser": true } },
+    { "files": ["src/web/neural-grammar-worker.js"], "env": { "node": false, "browser": false, "worker": true } },
+    { "files": ["tests/**", "tools/benchmark-outline.cjs", "tools/store-screenshots.cjs", "tools/grammar-model/benchmark-app.cjs"], "env": { "browser": true } }
+  ]
+}

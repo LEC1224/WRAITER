@@ -42,6 +42,8 @@ The frontend is React with TipTap/ProseMirror. Electron's main process handles n
 
 ## Validate your change
 
+Run `npm run lint` to check for undeclared variables in the renderer, worker, desktop and server code, build tools and tests. The check uses each environment’s available globals and also runs on CI.
+
 Build the desktop with `npm run build` and the browser editor with `npm run build:web`. Run `npm test` for the desktop and cloud unit tests. Use `npm run check -- --list` to find focused workflows. For example, `npm run check -- --suite editor --suite history` runs their unit tests and desktop workflows in sequence. Windows GUI tests use a private desktop. Headless Linux uses `xvfb-run`.
 
 `node tools/check.cjs --suite agent --plan --json` lists the exact files without running them. Remove `--plan` for machine-readable results with failure output and durations. `--unit-only` selects just the unit tests. `npm run doctor` checks the local builds and dependencies.

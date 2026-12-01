@@ -27,6 +27,7 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci
+      - run: npm run lint
       - name: Install Chromium for browser checks
         if: runner.os != 'Windows'
         run: npx playwright install chromium --only-shell
