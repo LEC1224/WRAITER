@@ -97,7 +97,7 @@ test('browser WebCrypto and desktop Node WebCrypto read each other’s encrypted
   const server = createServer((_request, response) => { response.writeHead(200, { 'Content-Type': 'text/javascript' }); response.end(moduleSource); });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
-  const browser = await chromium.launch({ channel: 'msedge', headless: true }); t.after(() => browser.close());
+  const browser = await chromium.launch({ channel: process.platform === 'win32' ? 'msedge' : undefined, headless: true }); t.after(() => browser.close());
   const page = await browser.newPage(); await page.goto(`http://127.0.0.1:${server.address().port}/`);
   const created = await createVault(userId, passphrase), sealed = await sealDocument(created.key, userId, 'document1', document);
   const fromBrowser = await page.evaluate(async input => {

@@ -6,12 +6,12 @@ const https = require('node:https');
 const crypto = require('node:crypto');
 const JSZip = require('jszip');
 const tar = require('tar');
+const { developmentGrammarDirectory, javaExecutable } = require('../electron/offline-grammar.cjs');
 const root = path.resolve(__dirname, '..');
 const recipe = require('./local-grammar/dependencies.json');
 const hunspellChecksums = require('./local-grammar/hunspell-checksums.json');
 const base = path.join(root, 'build', 'offline-grammar');
 const cache = path.join(base, 'cache');
-const payload = path.join(base, 'payload');
 const hash = value => crypto.createHash('sha256').update(value).digest('hex');
 
 async function download(url, redirects = 0) {
@@ -44,7 +44,9 @@ async function cached(spec) {
     console.log(`Fetching offline grammar dependency ${spec.file}`);
     data = await download(spec.url);
     if (hash(data) !== spec.sha256) throw new Error(`Checksum mismatch for ${spec.file}.`);
-    await fs.writeFile(file, data);
+    const candidate = `${file}.download-${crypto.randomUUID()}`;
+    await fs.writeFile(candidate, data);
+    await fs.rename(candidate, file);
   }
   return data;
 }
@@ -92,7 +94,7 @@ async function verifyHunspellArchive(file) {
   await verifyHunspellMembers(scratch, files);
   return scratch;
 }
-async function prepareDictionaries() {
+async function prepareDictionaries(payload) {
   const spec = recipe.hunspell, destination = path.join(payload, 'dictionaries');
   if (spec.memberChecksums !== 'hunspell-checksums.json' || !spec.url.includes(hunspellChecksums.sourceCommit)) throw new Error('Invalid dictionary source revision.');
   const sourceZip = path.join(payload, 'sources', 'chromium-hunspell-sources.zip');
@@ -130,7 +132,37 @@ async function prepareDictionaries() {
   await fs.writeFile(sourceZip, await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE', compressionOptions: { level: 6 } }));
   await fs.writeFile(marker, manifestHash);
 }
-async function prepare() {
+async function prepareRuntime(spec, payload, platform) {
+  const runtime = path.join(payload, 'runtime');
+  const marker = path.join(runtime, '.wraiter-runtime-sha256');
+  const executable = javaExecutable(payload, platform);
+  const access = platform === 'win32' ? fs.constants.F_OK : fs.constants.X_OK;
+  if (await fs.readFile(marker, 'utf8').catch(() => '') === spec.sha256 &&
+      await fs.access(executable, access).then(() => true, () => false)) return;
+  console.log(`Preparing ${spec.file}.`);
+  const bytes = await cached(spec);
+  await fs.mkdir(runtime, { recursive: true });
+  if (platform === 'win32') {
+    const archive = await JSZip.loadAsync(bytes, { checkCRC32: true });
+    for (const [name, entry] of Object.entries(archive.files)) {
+      if (entry.dir || !name.startsWith(spec.root)) continue;
+      await writeInside(runtime, name.slice(spec.root.length), await entry.async('nodebuffer'));
+    }
+  } else {
+    // Keep executable modes and the JRE's relative legal-notice symlinks.
+    // The pinned macOS archive nests the runtime inside Contents/Home.
+    await tar.x({ file: path.join(cache, spec.file), cwd: runtime, strict: true,
+      strip: spec.root.split('/').filter(Boolean).length,
+      filter: name => name.startsWith(spec.root) });
+  }
+  await fs.access(executable, access);
+  await fs.writeFile(marker, spec.sha256);
+}
+
+async function prepare({ platform = process.platform, arch = process.arch } = {}) {
+  const spec = recipe.runtimes[`${platform}-${arch}`];
+  if (!spec) throw new Error(`No bundled grammar runtime for ${platform} ${arch}.`);
+  const payload = developmentGrammarDirectory(platform, arch);
   await fs.mkdir(cache, { recursive: true });
   await fs.mkdir(payload, { recursive: true });
   const jars = recipe.artifacts.map(item => ({ ...item, url: mavenUrl(item) }));
@@ -153,19 +185,8 @@ async function prepare() {
       for (const name of names) await writeInside(path.join(payload, 'notices', 'jars', item.artifact), path.basename(name), await zip.file(name).async('nodebuffer'));
     }
   });
-  const runtime = path.join(payload, 'runtime'), marker = path.join(runtime, '.wraiter-runtime-sha256');
-  if (await fs.readFile(marker, 'utf8').catch(() => '') !== recipe.runtime.sha256 || !await fs.access(path.join(runtime, 'bin', 'java.exe')).then(() => true, () => false)) {
-    console.log('Preparing the bundled offline grammar runtime.');
-    const archive = await JSZip.loadAsync(await cached(recipe.runtime), { checkCRC32: true });
-    for (const [name, entry] of Object.entries(archive.files)) {
-      if (entry.dir || !name.startsWith(recipe.runtime.root)) continue;
-      const relative = name.slice(recipe.runtime.root.length);
-      if (!relative || relative.split('/').includes('..') || relative.includes('\\')) throw new Error('Unsafe runtime archive path.');
-      await writeInside(runtime, relative, await entry.async('nodebuffer'));
-    }
-    await fs.writeFile(marker, recipe.runtime.sha256);
-  }
-  await prepareDictionaries();
+  await prepareRuntime(spec, payload, platform);
+  await prepareDictionaries(payload);
   await fs.cp(path.join(__dirname, 'local-grammar', 'notices'), path.join(payload, 'notices'), { recursive: true });
   await copyIfChanged(path.join(__dirname, 'local-grammar', 'WraiterGrammar.jar'), path.join(payload, 'WraiterGrammar.jar'));
   await copyIfChanged(path.join(__dirname, 'local-grammar', 'WraiterGrammar.java'), path.join(payload, 'WraiterGrammar.java'));

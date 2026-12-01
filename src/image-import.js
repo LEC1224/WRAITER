@@ -97,7 +97,7 @@ export function createImageImportPlugin({ canInsert = () => true, onNotice = () 
         tr.setMeta(imageImportKey, { remove: id }).setMeta('historyLabel', images.length === 1 ? 'Insert image' : `Insert ${images.length} images`).setMeta('uiEvent', origin === 'drop' ? 'drop' : 'paste');
         view.dispatch(pending.moved ? tr : tr.scrollIntoView());
         if (!pending.moved) view.focus();
-        onNotice(`${images.length === 1 ? 'Image inserted.' : `${images.length} images inserted.`} Undo with Ctrl+Z.${errors.length ? ` ${errors.join(' ')}` : ''}`);
+        onNotice(`${images.length === 1 ? 'Image inserted.' : `${images.length} images inserted.`} Use Undo to remove the image.${errors.length ? ` ${errors.join(' ')}` : ''}`);
       } else if (errors.length) onNotice(errors.join(' '));
       return Boolean(images.length);
     } catch (error) {

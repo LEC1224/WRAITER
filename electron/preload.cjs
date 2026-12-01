@@ -3,6 +3,7 @@ const invoke = channel => (...args) => ipcRenderer.invoke(channel, ...args);
 contextBridge.exposeInMainWorld('wraiter', {
   submitSuggestion: invoke('cloud:suggest'),
   platform: 'desktop',
+  os: process.platform,
   cloudStatus: invoke('cloud:status'), cloudLogin: invoke('cloud:login'), cloudLogout: invoke('cloud:logout'), cloudList: invoke('cloud:list'), cloudUpload: invoke('cloud:upload'), cloudOpen: invoke('cloud:open'),
   cloudVaultStatus: invoke('cloud:vault-status'), cloudVaultCreate: invoke('cloud:vault-create'), cloudVaultUnlock: invoke('cloud:vault-unlock'), cloudVaultRecover: invoke('cloud:vault-recover'), cloudVaultLock: invoke('cloud:vault-lock'), cloudVaultChange: invoke('cloud:vault-change'), cloudVaultMigrate: invoke('cloud:vault-migrate'),
   reviewMenuState: state => ipcRenderer.send('review:state', state),
@@ -41,7 +42,7 @@ contextBridge.exposeInMainWorld('wraiter', {
   describeStoryPassage: invoke('checkpoint:story-passage'),
   prepareGitMerge: invoke('git:prepare-merge'), applyGitMerge: invoke('git:apply-merge'),
   adviseGitMerge: invoke('git:advise-merge'), cancelGitMergeAdvice: invoke('git:cancel-advice'),
-  chooseCodex: invoke('choose-codex'), reveal: invoke('reveal'), finishClose: invoke('finish-close'),
+  chooseCodex: () => ipcRenderer.invoke('setup:choose', 'codex'), reveal: invoke('reveal'), finishClose: invoke('finish-close'),
   window: action => ipcRenderer.send('window', action),
   onEditorMenu: callback => {
     const listener = async (_event, request) => {

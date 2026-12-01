@@ -1,5 +1,6 @@
 const fs = require('node:fs');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 const { protectedHaveEdit } = require('../src/grammar-verb-groups.js');
 
 const FUNCTION_WORDS = new Set("a an the and or but nor so yet for of on in at to from with by about over under between among into onto than then as if though although because since until unless whether that which who whom whose this these those it its it's he him his she her hers they them their theirs we us our ours i me my mine you your yours you're is are was were be been being am has have had do does did not no".split(' '));
@@ -117,7 +118,8 @@ function allowedEdit(text, word, replacement, tag) {
 class NeuralGrammarEngine {
   constructor(directory, { ort, Tokenizer } = {}) {
     this.directory = directory;
-    this.ort = ort || require('onnxruntime-node');
+    this.ort = ort;
+    this.useWasm = !ort && process.platform === 'darwin' && process.arch === 'x64';
     this.Tokenizer = Tokenizer || require('@huggingface/tokenizers').Tokenizer;
     this.tokenCache = new Map();
   }
@@ -133,9 +135,22 @@ class NeuralGrammarEngine {
       const match = /^([^_]+)_([^:]+):(.+)$/u.exec(line);
       if (match) this.verbs.set(match[1] + ':' + match[3], match[2]);
     }
-    this.session = await this.ort.InferenceSession.create(path.join(this.directory, 'model.onnx'), {
-      executionProviders: ['cpu'], intraOpNumThreads: 2, interOpNumThreads: 1, graphOptimizationLevel: 'all'
-    });
+    const model = path.join(this.directory, 'model.onnx');
+    if (this.useWasm) {
+      // The pinned ONNX Runtime has no native Intel Mac binding. Run the
+      // same weights with its local WebAssembly backend in this worker.
+      const bundled = path.join(this.directory, '..', 'grammar-wasm');
+      const dist = fs.existsSync(bundled) ? bundled : path.dirname(require.resolve('onnxruntime-web'));
+      this.ort = (await import(pathToFileURL(path.join(dist, 'ort.wasm.bundle.min.mjs')).href)).default;
+      this.ort.env.wasm.numThreads = 1;
+      this.ort.env.wasm.wasmBinary = fs.readFileSync(path.join(dist, 'ort-wasm-simd-threaded.wasm'));
+      this.session = await this.ort.InferenceSession.create(fs.readFileSync(model), { executionProviders: ['wasm'] });
+    } else {
+      this.ort ||= require('onnxruntime-node');
+      this.session = await this.ort.InferenceSession.create(model, {
+        executionProviders: ['cpu'], intraOpNumThreads: 2, interOpNumThreads: 1, graphOptimizationLevel: 'all'
+      });
+    }
   }
   tokens(word) {
     if (!this.tokenCache.has(word)) {

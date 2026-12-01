@@ -6,9 +6,9 @@ const { spawnSync } = require('node:child_process');
 const { EventEmitter } = require('node:events');
 const { PassThrough } = require('node:stream');
 const JSZip = require('jszip');
-const { OfflineGrammar, validateOfflineGrammarRequest } = require('../electron/offline-grammar.cjs');
-const directory = path.resolve(__dirname, '../build/offline-grammar/payload');
-const java = path.join(directory, 'runtime', 'bin', 'java.exe');
+const { OfflineGrammar, validateOfflineGrammarRequest, developmentGrammarDirectory, javaExecutable } = require('../electron/offline-grammar.cjs');
+const directory = developmentGrammarDirectory();
+const java = javaExecutable(directory);
 const bridge = path.join(directory, 'WraiterGrammar.jar');
 const available = fs.existsSync(java) && fs.existsSync(bridge);
 

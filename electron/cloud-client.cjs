@@ -2,6 +2,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { randomUUID, createHash } = require('node:crypto');
 const { atomicWrite, validateProject } = require('./core.cjs');
+const { requireSecureStorage } = require('./secure-storage.cjs');
 const vaultCrypto = import('../src/cloud-vault.js');
 
 const CLOUD_ORIGIN = 'https://wraiter.lecani.se';
@@ -39,7 +40,7 @@ class CloudClient {
     return this.state;
   }
   async persist(state) {
-    if (!this.safeStorage?.isEncryptionAvailable()) throw new Error('Secure account storage is unavailable. Your cloud sign-in was not saved.');
+    requireSecureStorage(this.safeStorage);
     await atomicWrite(this.filename, JSON.stringify({ version: 1, encrypted: this.safeStorage.encryptString(JSON.stringify(state)).toString('base64') }));
     this.state = state;
   }
@@ -69,6 +70,7 @@ class CloudClient {
   }
   async login({ email, password } = {}) {
     if (typeof email !== 'string' || typeof password !== 'string' || email.length > 320 || password.length > 1024) throw new Error('Enter your email and password.');
+    requireSecureStorage(this.safeStorage);
     const result = await this.request('/api/auth/login', { method: 'POST', anonymous: true, body: { email, password, device: true } });
     if (typeof result.token !== 'string' || !result.user?.id) throw new Error('The cloud server did not return a device sign-in.');
     const old = await this.load().catch(() => null);

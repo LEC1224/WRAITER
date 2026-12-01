@@ -21,6 +21,9 @@ function visit(name, from, optional = false) {
   if (visited.has(dir)) return;
   const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
   visited.set(dir, manifest);
+  // Intel Mac packages copy only the standalone WASM bundle and its binary.
+  // The other backends and their Node dependency trees are build-time files.
+  if (name === 'onnxruntime-web') return;
   for (const child of Object.keys(manifest.dependencies || {})) visit(child, dir);
   for (const child of Object.keys(manifest.optionalDependencies || {})) visit(child, dir, true);
   for (const child of Object.keys(manifest.peerDependencies || {})) visit(child, dir, Boolean(manifest.peerDependenciesMeta?.[child]?.optional));

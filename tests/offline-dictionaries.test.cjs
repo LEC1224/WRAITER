@@ -6,7 +6,8 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { seedOfflineDictionaries } = require('../electron/offline-dictionaries.cjs');
 const { verifyHunspellMembers } = require('../tools/prepare-offline-grammar.cjs');
-const payload = path.resolve(__dirname, '../build/offline-grammar/payload');
+const { developmentGrammarDirectory } = require('../electron/offline-grammar.cjs');
+const payload = developmentGrammarDirectory();
 
 test('bundled dictionaries seed a fresh profile without replacing user files', () => {
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'wraiter-dictionaries-'));

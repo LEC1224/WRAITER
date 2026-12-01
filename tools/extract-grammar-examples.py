@@ -12,7 +12,7 @@ import zipfile
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
-source = root / 'build/offline-grammar/payload/sources/language-en-6.8-sources.jar'
+source = root / 'build/offline-grammar/cache/language-en-6.8-sources.jar'
 destination = Path(sys.argv[1]) if len(sys.argv) > 1 else root / 'test-output/grammar-examples.json'
 limit = int(sys.argv[2]) if len(sys.argv) > 2 else 1500
 

@@ -3,6 +3,12 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const { documentArguments } = require('../electron/file-open.cjs');
 
+test('desktop file-manager URLs decode once and coalesce with local paths', () => {
+  const file = path.resolve('Åsa & 100%.wraiter');
+  const url = require('node:url').pathToFileURL(file).href;
+  assert.deepEqual(documentArguments(['wraiter', url, file, 'https://example.org/a.wraiter', 'file:///bad%00.wraiter'], process.cwd()), [file]);
+});
+
 test('Explorer arguments accept spaces, Unicode, and uppercase extensions', () => {
   const directory = path.resolve('Books & drafts');
   const target = path.join(directory, 'Ännu en story.WRAITER');

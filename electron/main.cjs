@@ -33,7 +33,7 @@ const { summarizeCheckpoint, checkpointChanges } = require('./checkpoint-summary
 const { StoryHistory } = require('./story-history.cjs');
 const { listFonts, spellLanguage, menuTemplate } = require('./desktop.cjs');
 const { installContextMenu } = require('./context-menu.cjs');
-const { OfflineGrammar } = require('./offline-grammar.cjs');
+const { OfflineGrammar, developmentGrammarDirectory } = require('./offline-grammar.cjs');
 const { NeuralGrammar } = require('./neural-grammar.cjs');
 const { seedOfflineDictionaries } = require('./offline-dictionaries.cjs');
 const { ReferenceLibrary } = require('./references.cjs');
@@ -50,14 +50,15 @@ const { runProofread, validateProofreadRequest } = require('./proofreading.cjs')
 const { validateInlineRequest, runInlineProofread, canReserveInline, cancelInline } = require('./inline-grammar.cjs');
 const { isStore } = require('./distribution.cjs');
 const { CloudClient } = require('./cloud-client.cjs');
+const { requireSecureStorage } = require('./secure-storage.cjs');
 
 const pendingExternalFiles = documentArguments(process.argv, process.cwd(), process.defaultApp);
-const offlineGrammar = new OfflineGrammar(app.isPackaged ? path.join(process.resourcesPath, 'offline-grammar') : path.join(__dirname, '../build/offline-grammar/payload'));
+const offlineGrammar = new OfflineGrammar(app.isPackaged ? path.join(process.resourcesPath, 'offline-grammar') : developmentGrammarDirectory());
 const neuralGrammar = new NeuralGrammar(app.isPackaged ? path.join(process.resourcesPath, 'neural-grammar') : path.join(__dirname, '../build/neural-grammar'));
 let lastNeuralError = 0;
 // Seed the Chromium dictionary cache before the default session is created.
 // Bundled files supplement, but never replace, an existing user cache.
-seedOfflineDictionaries(offlineGrammar.directory, app.getPath('userData'));
+if (process.platform !== 'darwin') seedOfflineDictionaries(offlineGrammar.directory, app.getPath('userData'));
 let win, closing = false, closePending = false, closeFinishing = false, closeTimer, store, bootResult, gitHistory, fontList, referenceLibrary, documentFiles, editJournal, localModels, workspace, lastReferenceWarnings = '';
 let externalFilesReady = false;
 function notifyExternalFiles() {
@@ -67,16 +68,24 @@ function queueExternalFiles(files) {
   for (const target of files) if (!pendingExternalFiles.some(pending => samePath(pending, target))) pendingExternalFiles.push(target);
   notifyExternalFiles();
 }
+function focusMainWindow() {
+  if (!win || win.isDestroyed() || closing) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+app.on('activate', focusMainWindow);
 app.on('second-instance', (_event, commandLine, workingDirectory, additionalData) => {
   const files = Array.isArray(additionalData?.files)
     ? documentArguments([process.execPath, ...additionalData.files], workingDirectory)
     : documentArguments(Array.isArray(additionalData?.argv) ? additionalData.argv : commandLine, typeof additionalData?.cwd === 'string' ? additionalData.cwd : workingDirectory, process.defaultApp);
   queueExternalFiles(files);
-  if (win) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); }
+  focusMainWindow();
 });
 app.on('open-file', (event, target) => {
   event.preventDefault();
   queueExternalFiles(documentArguments([process.execPath, target], process.cwd()));
+  focusMainWindow();
 });
 let writeQueue = Promise.resolve();
 let checkpointLabelQueue = Promise.resolve();
@@ -272,7 +281,7 @@ app.whenReady().then(async () => {
   await profileLayout.load();
   // Set this before creating a window so Chromium cannot fetch dictionaries
   // from a remote CDN while initializing the first editor.
-  session.defaultSession.setSpellCheckerDictionaryDownloadURL(pathToFileURL(path.join(__dirname, '../assets/spellcheck-cache') + path.sep).href);
+  if (process.platform !== 'darwin') session.defaultSession.setSpellCheckerDictionaryDownloadURL(pathToFileURL(path.join(__dirname, '../assets/spellcheck-cache') + path.sep).href);
   const savedPrefs = await tryRead('settings.json', {});
   if (!Object.hasOwn(savedPrefs, 'setupMode')) {
     const mode = await fs.readFile(path.join(path.dirname(app.getPath('exe')), 'setup-mode.txt'), 'utf8').catch(() => 'simple');
@@ -535,7 +544,7 @@ app.whenReady().then(async () => {
   handle('external-files:ready', () => { externalFilesReady = true; notifyExternalFiles(); return true; });
   handle('external-files:next', () => pendingExternalFiles[0] || null);
   handle('external-files:open', (_e, target) => serial(async () => {
-    if (typeof target !== 'string' || target !== pendingExternalFiles[0]) throw new Error('This file was not requested by Windows.');
+    if (typeof target !== 'string' || target !== pendingExternalFiles[0]) throw new Error('This file is no longer waiting to be opened.');
     return openPath(target);
   }));
   handle('external-files:complete', (_e, target) => {
@@ -561,7 +570,7 @@ app.whenReady().then(async () => {
     const keySettings = update.apiKeyTask ? resolveTask(next, update.apiKeyTask) : ('provider' in update || 'baseUrl' in update) ? next : resolveTask(next, 'continue');
     if (clearKey) delete next.keys[keySlot(keySettings)];
     if (apiKey?.trim()) {
-      if (!safeStorage.isEncryptionAvailable()) throw new Error('Secure key storage is unavailable. The key was not saved.');
+      requireSecureStorage(safeStorage);
       next.keys[keySlot(keySettings)] = safeStorage.encryptString(apiKey.trim()).toString('base64');
     }
     await atomicWrite(file('settings.json'), JSON.stringify(next));
@@ -770,10 +779,6 @@ app.whenReady().then(async () => {
     });
     if (result.committed) queueCheckpointLabel({ id: project.id, before: result.before, after: project, revision: result.revision, label: label || 'Manual checkpoint' });
     return result;
-  });
-  handle('choose-codex', async () => {
-    const result = await dialog.showOpenDialog(win, { title: 'Choose codex.exe', properties: ['openFile'], filters: [{ name: 'Codex executable', extensions: ['exe'] }] });
-    return result.canceled ? null : result.filePaths[0];
   });
   handle('export:clipboard', async (_e, payload) => {
     if (!payload || !['txt', 'md', 'html', 'bbcode', 'discord', 'telegram-md', 'telegram-html', 'rich-text', 'deviantart'].includes(payload.format)) throw new Error('This format cannot be exported to clipboard.');

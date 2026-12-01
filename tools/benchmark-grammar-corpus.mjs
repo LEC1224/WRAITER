@@ -9,7 +9,7 @@ import { configureHarper, analyzeHarper } from '../src/offline-grammar-analysis.
 import { grammarHints } from '../src/local-grammar-rules.js';
 
 const require = createRequire(import.meta.url), nspell = require('nspell');
-const { OfflineGrammar } = require('../electron/offline-grammar.cjs');
+const { OfflineGrammar, developmentGrammarDirectory } = require('../electron/offline-grammar.cjs');
 const source = process.argv[2] || 'test-output/grammar-examples.json';
 const output = process.argv[3] || 'test-output/grammar-corpus-results.json';
 const detailOutput = process.argv[4];
@@ -17,7 +17,7 @@ const includeSpelling = process.argv.includes('--include-spelling');
 const data = JSON.parse(await readFile(source, 'utf8'));
 const dictionary = nspell(await readFile('node_modules/dictionary-en/index.aff'), await readFile('node_modules/dictionary-en/index.dic'));
 const linter = new LocalLinter({ binary: binaryInlined, dialect: Dialect.American });
-const deep = new OfflineGrammar(path.resolve('build/offline-grammar/payload'));
+const deep = new OfflineGrammar(developmentGrammarDirectory());
 await linter.setup(); await configureHarper(linter);
 const counts = { positive: data.positive.length, negative: data.negative.length, basicDetected: 0, harperDetected: 0, combinedDetected: 0, exactCorrection: 0, negativeFlagged: 0 };
 const byCategory = {};

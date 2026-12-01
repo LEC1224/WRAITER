@@ -14,14 +14,14 @@ import { acceptsFirstFix } from './quality.mjs';
 import { readCases } from './train.mjs';
 
 const require = createRequire(import.meta.url);
-const { OfflineGrammar } = require('../../electron/offline-grammar.cjs');
+const { OfflineGrammar, developmentGrammarDirectory } = require('../../electron/offline-grammar.cjs');
 const { NeuralGrammarEngine } = require('../../electron/neural-grammar-engine.cjs');
 const files = ['eval-terra.jsonl', 'eval-noise-terra.jsonl', 'calibration-constructions.jsonl'];
 const cases = (await Promise.all(files.map(file => readCases(new URL(file, import.meta.url))))).flat()
   .filter(item => item.category !== 'spelling');
 const counts = {}, seen = new Set();
 const harper = new LocalLinter({ binary: binaryInlined, dialect: Dialect.American });
-const lt = new OfflineGrammar(path.resolve('build/offline-grammar/payload'));
+const lt = new OfflineGrammar(developmentGrammarDirectory());
 const neural = new NeuralGrammarEngine(path.resolve('build/neural-grammar'));
 try {
   await harper.setup(); await configureHarper(harper);

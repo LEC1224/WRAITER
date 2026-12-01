@@ -20,7 +20,10 @@ function serverArgs() {
   const config = ['approval_policy="never"', 'sandbox_mode="read-only"', 'web_search="disabled"', 'model_verbosity="low"', 'model_reasoning_summary="none"', 'project_doc_max_bytes=0', 'mcp_servers={}', 'plugins={}', 'shell_environment_policy.inherit="none"', ...DISABLED_FEATURES.map(name => `features.${name}=false`)];
   return ['app-server', '--listen', 'stdio://', ...config.flatMap(item => ['-c', item])];
 }
-async function isFile(candidate) { return Boolean(candidate && (await fs.stat(candidate).catch(() => null))?.isFile()); }
+async function isFile(candidate) {
+  if (!candidate || !(await fs.stat(candidate).catch(() => null))?.isFile()) return false;
+  return process.platform === 'win32' || await fs.access(candidate, fs.constants.X_OK).then(() => true, () => false);
+}
 async function nativeIn(directory, depth = 0) {
   if (!directory || depth > 7) return null;
   const name = process.platform === 'win32' ? 'codex.exe' : 'codex';
@@ -50,11 +53,12 @@ async function resolveCodex(configured = '') {
     if (!path.isAbsolute(input)) throw new Error('Use a full path for a custom Codex installation.');
     const found = await unwrapExecutable(input);
     if (found) return found;
-    throw new Error('The selected Codex installation could not be found. Choose its codex.exe or npm Codex launcher.');
+    throw new Error('The selected Codex installation could not be found. Choose the Codex executable or npm launcher.');
   }
   const command = input || 'codex';
   const names = process.platform === 'win32' ? [command.endsWith('.exe') ? command : `${command}.exe`, command, `${command}.cmd`, `${command}.ps1`] : [command];
   const directories = (process.env.PATH || '').split(path.delimiter).filter(Boolean).map(directory => directory.replace(/^"|"$/g, ''));
+  if (process.platform !== 'win32') directories.push('/usr/local/bin', '/opt/homebrew/bin');
   // Desktop bundles advertise a native binary on PATH; prefer that over an older
   // npm launcher so the account's current model catalogue is used.
   for (const name of names) {
@@ -80,7 +84,7 @@ class CodexBridge extends EventEmitter {
     this.child.on('error', error => this.transportFailed(error));
     this.child.on('close', () => this.transportFailed(new Error('Codex stopped. Connect again to restart it.')));
     try {
-      await this.rpc('initialize', { clientInfo: { name: 'wraiter', title: 'WRAITER', version: '0.2.0' }, capabilities: { experimentalApi: true, optOutNotificationMethods: ['item/agentMessage/delta', 'thread/tokenUsage/updated'] } });
+      await this.rpc('initialize', { clientInfo: { name: 'wraiter', title: 'WRAITER', version: require('../package.json').version }, capabilities: { experimentalApi: true, optOutNotificationMethods: ['item/agentMessage/delta', 'thread/tokenUsage/updated'] } });
       this.send({ method: 'initialized', params: {} });
       return this;
     } catch (error) { await this.close(); throw error; }

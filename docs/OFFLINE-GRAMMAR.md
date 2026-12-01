@@ -65,11 +65,15 @@ describe the synthetic fiction tests, their limits, and how to replay them.
 
 ## Building and maintaining the bundled rules
 
-`npm run build` and Windows packaging prepare `build/offline-grammar/payload`.
-If the build cache is missing, this **build-time** step downloads pinned
-LanguageTool artifacts, Chromium dictionary sources, and a Windows x64 Eclipse
-Temurin Java 21 runtime from their upstream sources and verifies pinned SHA-256
-digests. The Chromium source archive may be repacked upstream, so every included
+`npm run build` and desktop packaging prepare a separate offline runtime for
+each target operating system and CPU. Windows x64 uses `build/offline-grammar/payload`.
+Linux and macOS use `build/offline-grammar/payload-<platform>-<arch>`. On Intel
+Macs the English neural checker uses local WebAssembly with the same model.
+Other release targets use the native inference library.
+
+On a cold build the preparation step downloads pinned LanguageTool artifacts,
+Chromium dictionary sources and the target's Eclipse Temurin Java 21 runtime.
+It checks the SHA-256 digest of each download. The Chromium source archive may be repacked upstream, so every included
 dictionary, source file, and notice is checked individually against
 `tools/local-grammar/hunspell-checksums.json`. Once populated, the cache can be
 reused offline. The English LanguageTool JAR is repacked to remove an unused

@@ -105,6 +105,7 @@ test('progress decoding preserves Unicode split across network chunks', async ()
 
 test('cancelled runtime installation cleans only new staging and preserves the active engine record', async t => {
   const {directory}=await fixture(t),record=path.join(directory,'runtime.json');await fs.writeFile(record,'previous runtime');const controller=new AbortController();controller.abort();
-  const info={version:'v0.34.0',flavor:'standard',assets:[{name:'ollama-windows-amd64.zip',url:'https://github.com/ollama/ollama/releases/download/v0.34.0/ollama-windows-amd64.zip',size:10,sha256:'a'.repeat(64)}]};
+  const name = `ollama-windows-${process.arch === 'arm64' ? 'arm64' : 'amd64'}.zip`;
+  const info = {version:'v0.34.0',flavor:'standard',assets:[{name,url:`https://github.com/ollama/ollama/releases/download/v0.34.0/${name}`,size:10,sha256:'a'.repeat(64)}]};
   await assert.rejects(installRuntime(directory,info,controller.signal),/abort/i);assert.equal(await fs.readFile(record,'utf8'),'previous runtime');assert.deepEqual(await fs.readdir(path.join(directory,'runtimes')),[]);
 });

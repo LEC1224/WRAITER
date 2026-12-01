@@ -3,6 +3,17 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const readline = require('node:readline');
 
+function developmentGrammarDirectory(platform = process.platform, arch = process.arch) {
+  // Keep the existing Windows cache. Separate native payloads can share one
+  // checkout and download cache when packaging both Mac architectures.
+  const name = platform === 'win32' && arch === 'x64' ? 'payload' : `payload-${platform}-${arch}`;
+  return path.resolve(__dirname, '../build/offline-grammar', name);
+}
+
+function javaExecutable(directory, platform = process.platform) {
+  return path.join(directory, 'runtime', 'bin', platform === 'win32' ? 'java.exe' : 'java');
+}
+
 function validateOfflineGrammarRequest(request) {
   if (!request || typeof request !== 'object' || !/^(?:en|sv)(?:-|$)/i.test(request.language || '') || typeof request.language !== 'string' || request.language.length > 32 ||
       !Array.isArray(request.texts) || !request.texts.length || request.texts.length > 16 ||
@@ -21,7 +32,7 @@ class OfflineGrammar {
   }
   start() {
     if (this.child) return this.child;
-    const executable = path.join(this.directory, 'runtime', 'bin', 'java.exe');
+    const executable = javaExecutable(this.directory);
     const bridge = path.join(this.directory, 'WraiterGrammar.jar');
     if (!fs.existsSync(executable) || !fs.existsSync(bridge)) throw new Error('The bundled grammar engine is unavailable.');
     const environment = { ...process.env };
@@ -83,4 +94,4 @@ class OfflineGrammar {
   }
 }
 
-module.exports = { OfflineGrammar, validateOfflineGrammarRequest };
+module.exports = { OfflineGrammar, validateOfflineGrammarRequest, developmentGrammarDirectory, javaExecutable };

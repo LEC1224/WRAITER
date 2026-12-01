@@ -8,10 +8,15 @@ const dictionaries = {
   en: ['dict-en', 'th_en_US_v2'], de: ['dict-de', 'th_de_DE_v2'], sv: ['dict-sv', 'th_sv_SE']
 };
 const cache = new Map(), pending = new Map();
-async function load(language, root = process.env.ProgramFiles) {
+async function load(language, root) {
   const spec = dictionaries[String(language || '').toLowerCase().split('-')[0]];
-  if (!spec || !root) return null;
-  const dir = path.join(root, 'LibreOffice', 'share', 'extensions', spec[0]);
+  if (!spec) return null;
+  const defaultDir = process.platform === 'darwin'
+    ? '/Applications/LibreOffice.app/Contents/Resources/extensions'
+    : '/usr/lib/libreoffice/share/extensions';
+  const programFiles = root ?? process.env.ProgramFiles;
+  const extensions = programFiles ? path.join(programFiles, 'LibreOffice', 'share', 'extensions') : defaultDir;
+  const dir = path.join(extensions, spec[0]);
   const key = path.join(dir, spec[1]);
   if (cache.has(key)) return cache.get(key);
   if (pending.has(key)) return pending.get(key);
@@ -19,7 +24,7 @@ async function load(language, root = process.env.ProgramFiles) {
     let idx, data, bundled = false;
     try { [idx, data] = await Promise.all([fs.readFile(key + '.idx'), fs.readFile(key + '.dat')]); }
     catch (error) {
-      if (spec[0] !== 'dict-en' || root !== process.env.ProgramFiles) throw error;
+      if (spec[0] !== 'dict-en' || root !== undefined) throw error;
       const base = path.join(__dirname, '..', 'assets', 'thesaurus', spec[1]);
       const compressed = await Promise.all([fs.readFile(base + '.idx.gz'), fs.readFile(base + '.dat.gz')]);
       [idx, data] = await Promise.all([unzip(compressed[0], { maxOutputLength: 30_000_000 }), unzip(compressed[1], { maxOutputLength: 100_000_000 })]);

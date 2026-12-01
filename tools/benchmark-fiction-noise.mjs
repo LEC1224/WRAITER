@@ -10,7 +10,7 @@ import { configureHarper, analyzeHarper } from '../src/offline-grammar-analysis.
 import { grammarHints } from '../src/local-grammar-rules.js';
 
 const require = createRequire(import.meta.url), nspell = require('nspell');
-const { OfflineGrammar } = require('../electron/offline-grammar.cjs');
+const { OfflineGrammar, developmentGrammarDirectory } = require('../electron/offline-grammar.cjs');
 const input = process.argv[2] || 'tmp/alice-public-domain.txt', output = process.argv[3] || 'tmp/fiction-grammar-noise.json', language = process.argv[4] || 'en-GB';
 const raw = await readFile(input, 'utf8');
 const chapter = raw.search(/\nCHAPTER I\.\s*\r?\n/i), startMarker = raw.search(/\*\*\* START OF THE PROJECT GUTENBERG/i), finish = raw.search(/\*\*\* END OF THE PROJECT GUTENBERG/i);
@@ -20,7 +20,7 @@ const paragraphs = raw.slice(start, finish).split(/\r?\n\s*\r?\n/).map(text => t
   .filter(text => text.length >= 40 && text.length <= 3000 && !/^CHAPTER\b/i.test(text) && !/^\*{3}/.test(text) && !text.includes('_'));
 const dictionary = nspell(await readFile('node_modules/dictionary-en-gb/index.aff'), await readFile('node_modules/dictionary-en-gb/index.dic'));
 const linter = new LocalLinter({ binary: binaryInlined, dialect: /^en-US/i.test(language) ? Dialect.American : Dialect.British });
-const deep = new OfflineGrammar(path.resolve('build/offline-grammar/payload'));
+const deep = new OfflineGrammar(developmentGrammarDirectory());
 await linter.setup(); await configureHarper(linter);
 const counts = {}, findings = [];
 try {

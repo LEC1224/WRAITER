@@ -17,8 +17,8 @@
     "prebuild": "node tools/prepare-offline-grammar.cjs && node tools/prepare-neural-grammar.cjs",
     "build": "vite build",
     "start": "electron .",
-    "package": "node tools/package-windows.cjs",
-    "package:preview": "node tools/package-windows.cjs --unsigned-preview",
+    "package": "node tools/package-desktop.cjs",
+    "package:preview": "node tools/package-desktop.cjs --unsigned-preview",
     "package:store": "node tools/store-package.cjs",
     "package:store:preview": "node tools/store-package.cjs --preview",
     "verify:store": "node tools/verify-store-package.cjs",
@@ -51,6 +51,7 @@
     "test:logging": "node tests/logging-ui.cjs",
     "test:rephrase-vibe": "node tests/rephrase-vibe-ui.cjs",
     "test:suggestion-counts": "node tests/suggestion-counts-ui.cjs",
+    "test:platform": "node tests/platform-desktop.cjs",
     "test:desktop": "node tests/desktop-ipc.cjs",
     "test:v04": "node tests/v04-app.cjs",
     "test:local-live": "node tests/local-live.cjs",
@@ -115,6 +116,7 @@
     "mammoth": "1.12.3",
     "markdown-it": "15.0.2",
     "nspell": "2.1.5",
+    "onnxruntime-web": "1.31.1",
     "playwright": "1.63.0",
     "react": "19.3.0",
     "react-dom": "19.3.0",
@@ -131,6 +133,7 @@
       "dist/**/*",
       "electron/**/*",
       "src/tabs.js",
+      "src/keyboard-defaults.js",
       "src/grammar-dismissal.js",
       "src/grammar-model.js",
       "src/grammar-model-coverage.js",
@@ -144,10 +147,7 @@
       "package.json",
       "assets/**/*",
       "LICENSE",
-      "THIRD-PARTY-NOTICES.md",
-      "!node_modules/onnxruntime-node/bin/napi-v6/darwin/**/*",
-      "!node_modules/onnxruntime-node/bin/napi-v6/linux/**/*",
-      "!node_modules/onnxruntime-node/bin/napi-v6/win32/arm64/**/*"
+      "THIRD-PARTY-NOTICES.md"
     ],
     "asar": true,
     "forceCodeSigning": true,
@@ -161,6 +161,16 @@
       "signExts": [
         ".exe",
         ".dll"
+      ],
+      "extraResources": [
+        {
+          "from": "build/offline-grammar/payload",
+          "to": "offline-grammar"
+        }
+      ],
+      "extraFiles": [
+        "LICENSE",
+        "THIRD-PARTY-NOTICES.md"
       ]
     },
     "portable": {
@@ -177,15 +187,7 @@
       "artifactName": "WRAITER-${version}-Setup.exe",
       "include": "build/installer.nsh"
     },
-    "extraFiles": [
-      "LICENSE",
-      "THIRD-PARTY-NOTICES.md"
-    ],
     "extraResources": [
-      {
-        "from": "build/offline-grammar/payload",
-        "to": "offline-grammar"
-      },
       {
         "from": "build/neural-grammar",
         "to": "neural-grammar"
@@ -193,7 +195,54 @@
     ],
     "asarUnpack": [
       "node_modules/onnxruntime-node/bin/**/*"
-    ]
+    ],
+    "mac": {
+      "category": "public.app-category.productivity",
+      "icon": "build/icon-1024.png",
+      "target": [
+        "dmg"
+      ],
+      "artifactName": "WRAITER-${version}-macOS-${arch}.${ext}",
+      "fileAssociations": [
+        {
+          "ext": "wraiter",
+          "name": "WRAITER manuscript",
+          "mimeType": "application/x-wraiter",
+          "role": "Editor"
+        }
+      ],
+      "signIgnore": [
+        "/Resources/(neural-grammar|grammar-wasm)/",
+        "/Resources/offline-grammar/(?!runtime/(bin/[^/]+|lib/(.*\\.dylib|jspawnhelper|jexec))$)"
+      ]
+    },
+    "linux": {
+      "category": "Office",
+      "icon": "build/icon-1024.png",
+      "maintainer": "LEC1224 <lecanistuff@mail.com>",
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "executableArgs": [
+        "%F"
+      ],
+      "artifactName": "WRAITER-${version}-Linux-${arch}.${ext}",
+      "fileAssociations": [
+        {
+          "ext": "wraiter",
+          "name": "WRAITER manuscript",
+          "mimeType": "application/x-wraiter",
+          "role": "Editor"
+        }
+      ],
+      "syncDesktopName": true,
+      "extraFiles": [
+        "LICENSE",
+        "THIRD-PARTY-NOTICES.md"
+      ]
+    },
+    "afterPack": "tools/desktop-bundle.cjs"
   },
   "type": "module",
   "homepage": "https://github.com/LEC1224/WRAITER#readme",
@@ -218,5 +267,11 @@
     "diff": "9.0.0",
     "onnxruntime-node": "1.31.1",
     "re2js": "2.9.1"
-  }
+  },
+  "overrides": {
+    "@electron/osx-sign": {
+      "isbinaryfile": "5.0.7"
+    }
+  },
+  "desktopName": "wraiter.desktop"
 }

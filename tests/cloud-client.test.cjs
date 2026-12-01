@@ -5,7 +5,15 @@ const os = require('node:os');
 const path = require('node:path');
 const { CloudClient, CLOUD_ORIGIN } = require('../electron/cloud-client.cjs');
 
-const secure = { isEncryptionAvailable: () => true, encryptString: text => Buffer.from([...text].reverse().join('')), decryptString: bytes => [...bytes.toString()].reverse().join('') };
+const secure = { isEncryptionAvailable: () => true, getSelectedStorageBackend: () => 'gnome_libsecret', encryptString: text => Buffer.from([...text].reverse().join('')), decryptString: bytes => [...bytes.toString()].reverse().join('') };
+
+test('Linux credentials require a system keyring even when basic encryption reports available', () => {
+  const { requireSecureStorage } = require('../electron/secure-storage.cjs');
+  for (const backend of ['basic_text', 'unknown']) {
+    assert.throws(() => requireSecureStorage({ ...secure, getSelectedStorageBackend: () => backend }, 'linux'), /keyring/);
+  }
+  assert.doesNotThrow(() => requireSecureStorage(secure, 'linux'));
+});
 const manuscript = id => ({ format: 'wraiter', version: 1, id, title: 'Cloud test', language: 'en-US', createdAt: '2026-11-11T00:00:00Z', updatedAt: '2026-11-11T00:00:00Z', chapters: [{ id: 'chapter1', title: 'Chapter one', content: { type: 'doc', content: [{ type: 'paragraph' }] } }], references: [], notes: '', style: '', snapshots: [], chats: [] });
 const response = (result, status = 200) => ({ ok: status < 400, status, json: async () => result });
 const cryptography = import('../src/cloud-vault.js');

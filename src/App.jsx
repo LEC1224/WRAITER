@@ -30,7 +30,7 @@ import { SetupWizard } from './Onboarding.jsx';
 import Privacy, { ReportAI } from './Privacy.jsx';
 import WritingWalkthrough, { useWritingWalkthrough } from './WritingWalkthrough.jsx';
 import { tutorialProject } from './tutorial.js';
-import { DEFAULT_HOTKEYS, shortcutFromEvent, formatShortcut, appendedDuringRequest } from './hotkeys.js';
+import { macKeyboard, DEFAULT_HOTKEYS, shortcutFromEvent, formatShortcut, appendedDuringRequest } from './hotkeys.js';
 import { LANGUAGES, languageName } from './languages.js';
 import FontPicker from './FontPicker.jsx';
 import HighlightPicker from './HighlightPicker.jsx';
@@ -982,7 +982,7 @@ export default function App() {
       const result = splitChapterAtCursor(projectRef.current, activeId, current.state);
       commitProjectBatch(result.project, 'Divide chapter', result.chapterId, result.selection);
       setActiveSearchId(null); setRenameId(null);
-      notify(`Moved the rest of the chapter to “${result.title}”. Ctrl+Z to undo.`);
+      notify(`Moved the rest of the chapter to “${result.title}”. Use Undo to revert this change.`);
     } catch (error) { notify(errorText(error)); }
   }
   function reorderChapter(id, direction) {
@@ -1064,7 +1064,7 @@ export default function App() {
     const history = recordProjectChange(historyRef.current, baseline, result.project, { label: `Proofread: apply ${result.changeCount} correction${result.changeCount === 1 ? '' : 's'}`, chapterId: activeId });
     const next = { ...result.project, historySequence: history.sequence, updatedAt: new Date().toISOString() };
     projectRef.current = next; publishHistory(history); setProject(next); setEpoch(value => value + 1);
-    notify(`Applied ${result.changeCount} proofreading correction${result.changeCount === 1 ? '' : 's'}. Ctrl+Z to undo.`);
+    notify(`Applied ${result.changeCount} proofreading correction${result.changeCount === 1 ? '' : 's'}. Use Undo to revert this change.`);
     return result.findings;
   }
   async function exportDocument(format, options = {}) {
@@ -1175,7 +1175,7 @@ export default function App() {
       current.chain().focus().setTextSelection({ from, to }).insertContent(text.includes('\n') ? text.split('\n').map(p => ({ type: 'paragraph', content: p ? [{ type: 'text', text: p }] : undefined })) : { type: 'text', text, marks: current.state.doc.resolve(from).marks().map(m => m.toJSON()) }).run();
     }
     tourRef.current?.emit('accepted', { mode: proposal.mode });
-    setGhost(null); rejected.current = []; notify('Revision applied. Ctrl+Z to undo.');
+    setGhost(null); rejected.current = []; notify('Revision applied. Use Undo to revert this change.');
   }
   function chooseOption(index) {
     const previous = proposalRef.current, current = editorRef.current;
@@ -1417,7 +1417,7 @@ export default function App() {
     const result = reviewProjectChanges(projectRef.current, changes, accept, schema, activeId, current && !current.isDestroyed ? current.state.selection.toJSON() : null);
     commitProjectBatch(result.project, `${accept ? 'Accept' : 'Reject'} ${changes.length === 1 ? 'tracked edit' : changes.length + ' tracked edits'}`, activeId, result.selection);
     setTrackingIssue('');
-    setActiveRevision(null); notify(`${accept ? 'Accepted' : 'Rejected'} ${changes.length} ${changes.length === 1 ? 'edit' : 'edits'}. Ctrl+Z to undo.`);
+    setActiveRevision(null); notify(`${accept ? 'Accepted' : 'Rejected'} ${changes.length} ${changes.length === 1 ? 'edit' : 'edits'}. Use Undo to revert this change.`);
   }
   function handleCommand(command) {
     if (!projectRef.current) return;
@@ -1497,11 +1497,11 @@ export default function App() {
       if (pressed === keys.toggleAI) { event.preventDefault(); actionRef.current.command('toggle-ai'); }
       if (pressed === keys.toggleContinuous) { event.preventDefault(); actionRef.current.command('toggle-continuous'); }
       if (pressed === 'Escape') actionRef.current.command('close-search');
-      if (event.ctrlKey && event.key === '+' && keys.zoomIn === 'Ctrl+=') { event.preventDefault(); actionRef.current.command('zoom-in'); }
+      if ((macKeyboard ? event.metaKey : event.ctrlKey) && event.key === '+' && keys.zoomIn === DEFAULT_HOTKEYS.zoomIn) { event.preventDefault(); actionRef.current.command('zoom-in'); }
     };
     let lastWheel = 0;
     const onWheel = event => {
-      if (!event.ctrlKey || !event.target.closest?.('.writing-scroll') || document.querySelector('[role="dialog"]')) return;
+      if (!(event.ctrlKey || (macKeyboard && event.metaKey)) || !event.target.closest?.('.writing-scroll') || document.querySelector('[role="dialog"]')) return;
       event.preventDefault();
       if (event.deltaY && performance.now() - lastWheel > 90) { lastWheel = performance.now(); actionRef.current.command(event.deltaY < 0 ? 'zoom-in' : 'zoom-out'); }
     };
@@ -1614,7 +1614,7 @@ export default function App() {
       const current = editorRef.current, changed = result.changes.find(item => item.chapterId === activeId);
       const selection = current && !current.isDestroyed && changed ? current.state.selection.map(changed.doc, changed.transform.mapping).toJSON() : null;
       commitProjectBatch(result.project, `Replace ${result.count} match${result.count === 1 ? '' : 'es'}`, activeId, selection);
-      setActiveSearchId(null); notify(`Replaced ${result.count} match${result.count === 1 ? '' : 'es'}. Ctrl+Z to undo.`);
+      setActiveSearchId(null); notify(`Replaced ${result.count} match${result.count === 1 ? '' : 'es'}. Use Undo to revert this change.`);
       return true;
     } catch (error) { notify(errorText(error)); return false; }
   }
@@ -1736,7 +1736,7 @@ export default function App() {
   function pasteFormat() {
     if (requestRef.current || transition.current) return;
     if (!pasteFormatting(editorRef.current, formatting)) notify('Copy formatting first, then select a passage or place the cursor in a paragraph.');
-    else notify('Formatting applied. Ctrl+Z to undo.');
+    else notify('Formatting applied. Use Undo to revert this change.');
   }
 
   paneActions.current = {
@@ -1774,7 +1774,7 @@ export default function App() {
     if (modal?.type === 'tutorial' && project && !switching) tour.begin();
   }, [modal?.type, !!project, switching]);
 
-  if (!api) return <div className="boot-screen"><Feather /><h1>WRAITER is a desktop application.</h1><p>Launch WRAITER.exe to use local files and writing assistance.</p></div>;
+  if (!api) return <div className="boot-screen"><Feather /><h1>WRAITER is a desktop application.</h1><p>Open WRAITER to work with local files.</p></div>;
   if (!project) return <div className="boot-screen"><Feather size={38} /><h1>{bootError ? 'Could not open the workspace' : 'Opening WRAITER…'}</h1>{bootError ? <><p role="alert">{bootError}</p><button className="primary-button" onClick={() => { setBootError(''); setBootAttempt(value => value + 1); }}>Retry</button></> : toast && <p>{toast}</p>}</div>;
   const totalWords = projectWords(project), chapterWords = contentWordCount(chapter.content);
   const selectedWords = editor && !editor.isDestroyed ? wordCount(editor.state.doc.textBetween(editor.state.selection.from, editor.state.selection.to, ' ')) : 0;
@@ -1926,6 +1926,6 @@ export default function App() {
     {modal?.type === 'reference' && <Modal title={modal.reference.name} subtitle="Attached copy. Linked files refresh separately before each AI request." onClose={() => setModal(null)} wide><pre className="reference-reader">{modal.reference.text}</pre></Modal>}
     {modal?.type === 'notice' && <Modal title={modal.title} onClose={() => setModal(null)}><p className="notice-copy">{modal.text}</p><div className="modal-footer"><button className="primary-button" onClick={() => setModal(null)}>Continue writing</button></div></Modal>}
     {modal?.type === 'assistant-changes' && <Modal title="Assistant changes" onClose={() => setModal(null)} wide><AssistantChanges entry={journal.entries.find(entry => entry.id === modal.entryId)} project={project} state={assistantEditState(journal, modal.entryId)} onRevert={() => revertAssistantEdit(journal.entries.find(entry => entry.id === modal.entryId))} /></Modal>}
-    {modal?.type === 'about' && <Modal title={`WRAITER · ${appVersion}`} subtitle="Desktop writing with integrated AI assistance." onClose={() => setModal(null)}><p className="notice-copy">Keep multiple projects in tabs, reopen recent files from the File menu, and choose whether to restore all tabs or start a clean project. Every project retains its own editing history and saved assistant conversations. Chat requests can finish in their originating project while you work elsewhere.</p><p className="notice-copy">Choose a writing layout and export the full manuscript, a chapter or selected text to office formats, PDF, EPUB, BBCode and more. Office documents with unsupported features need a compatibility review before overwriting; the complete original is preserved.</p><p className="small-muted">Exact live print-layout editing and direct Grok Build connections remain future work. Office import/export supports the documented text and formatting features; complex layouts may require review. Windows preview; macOS and Linux are not yet validated.</p></Modal>}
+    {modal?.type === 'about' && <Modal title={`WRAITER · ${appVersion}`} subtitle="Desktop writing with integrated AI assistance." onClose={() => setModal(null)}><p className="notice-copy">Keep multiple projects in tabs, reopen recent files from the File menu, and choose whether to restore all tabs or start a clean project. Every project retains its own editing history and saved assistant conversations. Chat requests can finish in their originating project while you work elsewhere.</p><p className="notice-copy">Choose a writing layout and export the full manuscript, a chapter or selected text to office formats, PDF, EPUB, BBCode and more. Office documents with unsupported features need a compatibility review before overwriting; the complete original is preserved.</p><p className="small-muted">Exact live print-layout editing and direct Grok Build connections remain future work. Office import/export supports the documented text and formatting features; complex layouts may require review.</p></Modal>}
   </div>;
 }

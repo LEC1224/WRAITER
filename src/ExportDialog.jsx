@@ -3,7 +3,7 @@ import { Clipboard, Download, Printer, RotateCcw } from 'lucide-react';
 import { chatFormats, textFormats } from './formats/chat.js';
 import { EXPORT_FORMATS, defaultExportSettings, readExportSettings, writeExportSettings } from './export-settings.js';
 const help = {
-  deviantart: 'Paste normally (Ctrl+V) into DeviantArt’s Literature editor. Keeps bold, italics, underline, strikethrough, links, headings, lists and quotes, with one empty line between paragraphs. Existing blank paragraphs are normalized. Fonts, colours and page spacing use DeviantArt’s defaults; tables become text rows and images become placeholders. Pasting as plain text removes formatting.',
+  deviantart: 'Paste normally into DeviantArt’s Literature editor. Keeps bold, italics, underline, strikethrough, links, headings, lists and quotes, with one empty line between paragraphs. Existing blank paragraphs are normalized. Fonts, colours and page spacing use DeviantArt’s defaults; tables become text rows and images become placeholders. Pasting as plain text removes formatting.',
   discord: 'Paste into Discord chat. Basic emphasis, headings, lists, quotes and links are retained. Tables become text rows and images become placeholders. Long exports may need several messages; text is never truncated.',
   'rich-text': 'Copy formatted text for Telegram Desktop, email and other rich-text editors, with a plain-text fallback. Formatting depends on the receiving app. Images become placeholders.',
   'telegram-md': 'For Telegram bots using MarkdownV2. This is escaped markup, not ordinary chat paste. Headings become bold, tables become text rows and images become placeholders. Split long messages before sending through a bot.',

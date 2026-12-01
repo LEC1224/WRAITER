@@ -115,6 +115,7 @@ async function main() {
   const directory = path.resolve(root, plan.config.directories.output);
   await fs.mkdir(directory, { recursive: true });
   const { build, Platform, Arch } = require('electron-builder');
+  plan.config.files = require('./desktop-bundle.cjs').filesForTarget('win32', 'x64');
   await build({ targets: Platform.WINDOWS.createTarget(['dir'], Arch.x64), config: plan.config, publish: 'never' });
   // Use the installed Microsoft SDK rather than electron-builder's legacy AppX kit.
   const layout = await fs.mkdtemp(path.join(directory, 'package-layout-'));

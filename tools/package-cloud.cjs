@@ -12,7 +12,7 @@ async function main() {
     await fs.cp(source,path.join(staging,relative),{recursive:true,filter:input=>!/(?:^|[\\/])(?:data|config|node_modules|\.runtime|\.backup-transfer)(?:[\\/]|$)/.test(path.relative(source,input))&&!input.endsWith('.test.cjs')&&!input.endsWith('.env')&&!input.endsWith('.env.example')});
   }
   await fs.mkdir(path.join(staging,'src'),{recursive:true});
-  for(const file of ['tabs.js','named-styles.js'])await fs.copyFile(path.join(root,'src',file),path.join(staging,'src',file));
+  for(const file of ['tabs.js','named-styles.js','keyboard-defaults.js'])await fs.copyFile(path.join(root,'src',file),path.join(staging,'src',file));
   for(const file of ['LICENSE','THIRD-PARTY-NOTICES.md'])await fs.copyFile(path.join(root,file),path.join(staging,file));
   const dependencies=Object.fromEntries(Object.entries(pkg.dependencies).filter(([key])=>!['onnxruntime-node','@huggingface/tokenizers'].includes(key)));
   await fs.writeFile(path.join(staging,'package.json'),JSON.stringify({name:'wraiter-cloud',version:pkg.version,private:true,type:'module',engines:{node:'>=24.13.0'},scripts:{start:'node cloud/server.cjs'},dependencies},null,2)+'\n');

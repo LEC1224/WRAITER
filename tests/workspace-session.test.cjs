@@ -117,10 +117,10 @@ test('a corrupt manifest uses its preceding backup and failed tab changes retain
   await assert.rejects(restored.create(project('Third')), /full disk/); assert.equal(restored.entries.length, 2);
 });
 test('recent menu entries open exact paths and startup/tab shortcuts preserve saved choices', () => {
-  const sent = [], target = path.resolve('A & B.wraiter'), menu = menuTemplate(value => sent.push(value), () => {}, defaults.hotkeys, [target]);
+  const sent = [], target = path.resolve('A & B.wraiter'), menu = menuTemplate(value => sent.push(value), () => {}, defaults.hotkeys, [target], {}, {}, 'win32');
   const recent = menu[0].submenu.find(item => item.label === 'Open &recent'); recent.submenu[0].click(); assert.deepEqual(sent, ['open-recent:' + target]); assert.match(recent.submenu[0].label, /&&/);
   assert.equal(mergeSettings(defaults, { startup: 'new' }).startup, 'new'); assert.throws(() => validateSettings({ startup: 'unknown' }), /restore projects/);
-  const updated = mergeSettings(defaults, { hotkeys: { accept: 'Ctrl+Tab', complete: 'Ctrl+W' } }); assert.equal(updated.hotkeys.nextTab, ''); assert.equal(updated.hotkeys.closeTab, ''); assert.equal(updated.hotkeys.accept, 'Ctrl+Tab');
+  const updated = mergeSettings(defaults, { hotkeys: { accept: 'Ctrl+Tab', complete: defaults.hotkeys.closeTab } }); assert.equal(updated.hotkeys.nextTab, ''); assert.equal(updated.hotkeys.closeTab, ''); assert.equal(updated.hotkeys.accept, 'Ctrl+Tab');
   assert.deepEqual(cleanView({ chapterId: 'chapter', scrollTop: -10, selection: { from: 2, to: 3 }, project: 'ignored' }), { chapterId: 'chapter', scrollTop: 0, selection: { from: 2, to: 3 } });
   assert.deepEqual(cleanView(null), {});
 });
@@ -173,7 +173,7 @@ test('invalid disk documents and checkpoint failures leave the original reload t
 test('numbering settings are independent, validated and reflected by native checkbox menu items', () => {
   const prefs = mergeSettings(defaults, { showRowNumbers: true, showParagraphNumbers: true }), sent = [];
   assert.equal(prefs.showPageNumbers, false); assert.throws(() => validateSettings({ showRowNumbers: 'yes' }), /Invalid/);
-  const menu = menuTemplate(value => sent.push(value), () => {}, {}, [], prefs);
+  const menu = menuTemplate(value => sent.push(value), () => {}, {}, [], prefs, {}, 'win32');
   const items = menu.find(item => item.label === '&View').submenu.find(item => item.label === 'Text numbering').submenu;
   assert.deepEqual(items.map(item => [item.label, item.type, item.checked]), [['Row numbers', 'checkbox', true], ['Page numbers', 'checkbox', false], ['Paragraph numbers', 'checkbox', true]]);
   items.forEach(item => item.click()); assert.deepEqual(sent, ['toggle-row-numbers', 'toggle-page-numbers', 'toggle-paragraph-numbers']);

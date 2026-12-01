@@ -35,7 +35,7 @@ test('task model profiles, credentials, and hotkeys persist independently', () =
   assert.throws(() => resolveTask(second, 'unknown'), /Unknown/);
 });
 test('native Tools groups recording, note and paragraph actions with current recording state', () => {
-  const sent = [], menu = menuTemplate(command => sent.push(command), () => {}, {}, [], {}, { tracking: true, blocked: false });
+  const sent = [], menu = menuTemplate(command => sent.push(command), () => {}, {}, [], {}, { tracking: true, blocked: false }, 'win32');
   const tools = menu.find(item => item.label === '&Tools').submenu;
   const tracking = tools.find(item => item.label === 'Track changes').submenu;
   assert.equal(tracking[0].type, 'checkbox'); assert.equal(tracking[0].checked, true);
@@ -81,7 +81,7 @@ test('suggestion settings accept only whole targets from one through eight', () 
 });
 test('native menu owns document hotkeys and leaves editor AI shortcuts to renderer', () => {
   const sent = []; let closed = false;
-  const menu = menuTemplate(command => sent.push(command), () => { closed = true; }, { ...DEFAULT_HOTKEYS, save: 'Ctrl+Alt+W' });
+  const menu = menuTemplate(command => sent.push(command), () => { closed = true; }, { ...DEFAULT_HOTKEYS, save: 'Ctrl+Alt+W' }, [], {}, {}, 'win32');
   assert.deepEqual(menu.map(item => item.label), ['&File', '&Edit', '&View', '&Tools', '&Settings', '&Help']);
   const items = menu.flatMap(item => item.submenu);
   const save = items.find(item => item.label === '&Save');
@@ -158,4 +158,19 @@ test('missing Git reports a useful status without changing source or recovery', 
   const directory = await temporary(t); const history = new GitHistory(directory, { executable: 'wraiter-nonexistent-git-test' });
   const result = await history.list('new'); assert.equal(result.available, false); assert.match(result.error, /Git is not installed/);
   const environment = gitEnvironment(directory); assert.equal(environment.GIT_TERMINAL_PROMPT, '0'); assert.equal(environment.GIT_CONFIG_NOSYSTEM, '1'); assert.equal(environment.GIT_DIR, undefined);
+});
+
+test('the Mac application menu owns Settings and preserves literal ampersands in recent filenames', () => {
+  const { defaultHotkeys } = require('../src/keyboard-defaults.js');
+  const sent = [];
+  const menu = menuTemplate(command => sent.push(command), () => {}, defaultHotkeys(true), ['/Users/test/Sun & Moon.wraiter'], {}, {}, 'darwin');
+  assert.equal(menu[0].label, 'WRAITER');
+  assert.ok(menu[0].submenu.some(item => item.role === 'quit'));
+  const commands = menu.flatMap(group => group.submenu);
+  const settings = commands.filter(item => item.accelerator === 'Command+,');
+  assert.equal(settings.length, 1);
+  settings[0].click();
+  assert.equal(sent.pop(), 'settings-general');
+  const recent = menu.find(group => group.label === 'File').submenu.find(item => item.label === 'Open recent');
+  assert.equal(recent.submenu[0].label, '/Users/test/Sun & Moon.wraiter');
 });
