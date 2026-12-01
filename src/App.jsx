@@ -1365,7 +1365,7 @@ export default function App({ ContextMenu }) {
       if (editorRef.current?.isFocused && editorRef.current.state.selection.empty && !requestRef.current) actionRef.current.askAI('continue');
     }, 1200);
   }
-  const actionRef = useRef();
+  const actionRef = useRef(), settingsCommand = useRef(null);
   actionRef.current = { askAI, acceptGhost, dismiss, rejectSuggestion, saveNamed, saveLocal, command: handleCommand, updatePrefs, travelHistory, encodeNative, chooseOption, rememberTab, openExternalFiles, prepareEditorMenu, runEditorMenuAction };
   useEffect(() => {
     if (!pendingTabCommand || switching || transition.current) return;
@@ -1472,6 +1472,7 @@ export default function App({ ContextMenu }) {
       return;
     }
     if (command.startsWith('reference-warning:')) { notify(command.slice(18)); return; }
+    if (modal?.type === 'settings') { settingsCommand.current?.(command); return; }
     if (transition.current) return;
     if (['toggle-tracking', 'review-changes', 'insert-footnote', 'insert-endnote', 'document-notes', 'paragraph-layout', 'insert-tab'].includes(command) && (requestRef.current || namedSave.current || document.querySelector('[role="dialog"]'))) return;
     if (command.startsWith('open-link:')) { api.openLink(command.slice(10)).catch(error => notify(errorText(error))); return; }
@@ -1946,7 +1947,7 @@ export default function App({ ContextMenu }) {
       {editor?.state.selection.empty ? <p>Select the text to change, then open Change case.</p> :
         <CaseMenu editor={editor} onApplied={() => setModal(null)} onError={notify} />}
     </Modal>}
-    {modal?.type === 'settings' && <Settings Modal={Modal} initialTab={modal.tab} initialTask={modal.task} prefs={prefs} updatePrefs={updatePrefs} onClose={() => setModal(modal.fromMap ? { type: 'version-tree' } : null)} notify={notify} />}
+    {modal?.type === 'settings' && <Settings Modal={Modal} initialTab={modal.tab} initialTask={modal.task} prefs={prefs} updatePrefs={updatePrefs} commandRef={settingsCommand} onClose={() => setModal(modal.fromMap ? { type: 'version-tree' } : null)} notify={notify} />}
     {modal?.type === 'templates' && <TemplatesDialog Modal={Modal} project={project} onCreate={createFromTemplate} onClose={() => setModal(null)} />}
     {modal?.type === 'rename' && <Modal title="Document title" onClose={() => setModal(null)}><form onSubmit={e => { e.preventDefault(); setModal(null); }}><label className="field-label">TITLE</label><input className="field-input" aria-label="Manuscript title" value={project.title} onChange={e => updateProject({ title: e.target.value })} /><div className="modal-footer"><button className="primary-button">Done</button></div></form></Modal>}
     {modal?.type === 'export' && <ExportDialog Modal={Modal} project={project} chapterId={activeId} hasSelection={Boolean(modal.selectionDoc)} onExport={exportDocument} onClose={() => setModal(null)} initialPreview={modal.print} />}

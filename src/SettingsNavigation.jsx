@@ -1,6 +1,7 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { BookOpenCheck, BrainCircuit, Download, FileText, Globe2, Keyboard, PencilLine, Plug, Search, Settings2, Sun, X } from 'lucide-react';
 import { availableSettingsSections, searchSettings } from './settings-catalog.js';
+import { shortcutFromEvent } from './hotkeys.js';
 
 const icons = { general: Settings2, appearance: Sun, hotkeys: Keyboard, typing: PencilLine, grammar: BookOpenCheck,
   language: Globe2, ai: BrainCircuit, connections: Plug, local: Download, logging: FileText };
@@ -18,7 +19,7 @@ function moveFocus(event, items, active, select) {
   select?.(items[next]?.dataset.section);
 }
 
-export default function SettingsNavigation({ tab, web, onNavigate }) {
+export default function SettingsNavigation({ tab, web, onNavigate, commandRef, findShortcut, disabled }) {
   const [query, setQuery] = useState('');
   const search = useRef(null), list = useRef(null);
   const sections = availableSettingsSections(web);
@@ -32,6 +33,28 @@ export default function SettingsNavigation({ tab, web, onNavigate }) {
     setQuery('');
     search.current?.focus();
   }
+  function focusSearch() {
+    search.current?.focus();
+    search.current?.select();
+  }
+  useImperativeHandle(commandRef, () => command => {
+    if (disabled) return;
+    if (command === 'find') { focusSearch(); return; }
+    const section = command === 'proofreading-connection' ? 'connections' : command.startsWith('settings-') ? command.slice(9) : null;
+    if (section && sections.some(item => item.id === section)) {
+      setQuery('');
+      onNavigate(section, null, command === 'proofreading-connection' ? 'proofread' : null);
+    }
+  });
+  useEffect(() => {
+    function find(event) {
+      if (disabled || event.defaultPrevented || !findShortcut || shortcutFromEvent(event) !== findShortcut) return;
+      event.preventDefault();
+      focusSearch();
+    }
+    document.addEventListener('keydown', find);
+    return () => document.removeEventListener('keydown', find);
+  }, [disabled, findShortcut]);
   function keyDown(event) {
     if (event.key === 'Escape' && query) {
       event.preventDefault();
@@ -57,7 +80,7 @@ export default function SettingsNavigation({ tab, web, onNavigate }) {
       <input ref={search} type="search" aria-label="Search settings" placeholder="Search settings" value={query} onChange={event => setQuery(event.target.value)} />
       {query && <button type="button" aria-label="Clear settings search" onClick={clearSearch}><X size={14}/></button>}
     </div>
-    {searching ? <div className="settings-results" ref={list} aria-label="Settings search results">
+    {searching ? <div className="settings-results" ref={list} role="group" aria-label="Settings search results">
       <p className="settings-results-count" role="status">{results.length === 0 ? 'No matching settings' : results.length === 1 ? '1 matching setting' : results.length + ' matching settings'}</p>
       {results.map(({ section, id, label }) => <button key={id} type="button" onClick={() => choose(section.id, id)}>
         <span>{label}</span><small>{section.label}</small>

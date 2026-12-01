@@ -18,7 +18,7 @@ const profileFor = (settings, task) => ({ provider: settings.provider || (settin
 const connectionKey = profile => [profile.provider, profile.baseUrl.trim().replace(/\/+$/, ''), profile.provider === 'codex' ? profile.codexPath || '' : '', profile.provider === 'claude' ? profile.claudePath || '' : ''].join('|');
 const modelIds = models => [...new Set((models || []).map(model => typeof model === 'string' ? model : model.id || model.model).filter(Boolean))];
 
-export default function Settings({ initialTab, initialTask, prefs, updatePrefs, onClose, notify, Modal }) {
+export default function Settings({ initialTab, initialTask, prefs, updatePrefs, onClose, notify, commandRef, Modal }) {
   const api = window.wraiter;
   const isWeb = api?.platform === 'web';
   const sections = availableSettingsSections(isWeb);
@@ -163,9 +163,10 @@ export default function Settings({ initialTab, initialTask, prefs, updatePrefs, 
 
   const panel = useRef(null);
   const [focusField, setFocusField] = useState(null);
-  function navigate(section, field) {
+  function navigate(section, field, nextTask) {
     setCapturing('');
     setTab(section);
+    if (nextTask) setTask(nextTask);
     setFocusField(field ? { id: field } : null);
   }
   useLayoutEffect(() => {
@@ -181,7 +182,8 @@ export default function Settings({ initialTab, initialTask, prefs, updatePrefs, 
   if (dictionaryOpen) return <PersonalDictionary Modal={Modal} language={draft.language} onClose={() => setDictionaryOpen(false)} />;
   return <Modal title="Settings" onClose={dismiss} wide className="preferences-dialog">
     <div className="preferences-body" inert={saving || confirmDiscard || undefined} aria-busy={saving}>
-      <SettingsNavigation tab={tab} web={isWeb} onNavigate={navigate} />
+      <SettingsNavigation tab={tab} web={isWeb} onNavigate={navigate} commandRef={commandRef}
+        findShortcut={prefs.hotkeys?.find ?? DEFAULT_HOTKEYS.find} disabled={Boolean(saving || confirmDiscard || capturing)} />
       <div ref={panel} id="settings-panel" className="settings-content preferences-panel" role="tabpanel" aria-label={sectionName} tabIndex={-1}>
       {tab === 'logging' && <>
         <h3>Local activity and error logs</h3>
