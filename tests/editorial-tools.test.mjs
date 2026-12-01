@@ -63,6 +63,28 @@ test('200 distinct paragraph revisions fit in one bulk action and any bad source
   assert.throws(() => tools.execute('rewrite_passage', passages[0]), /stale/);
 });
 
+test('repeated reads use the current revision, selection offsets and original formatting', () => {
+  const source = fixture();
+  source.chapters[0].content.content = [{ type: 'paragraph', content: [
+    { type: 'text', text: 'Start ' }, { type: 'text', text: 'blue', marks: [{ type: 'italic' }] }, { type: 'text', text: ' ending.' }
+  ] }];
+  const tools = createEditorialTools(source, { activeChapterId: 'one', selection: { chapterId: 'one', from: 7, to: 11 } });
+  const first = tools.execute('read_document').blocks[0];
+  assert.equal(first.text, 'blue');
+  assert.deepEqual(first.runs, [{ from: 0, to: 4, type: 'text', text: 'blue', marks: [{ type: 'italic' }] }]);
+  tools.outline[0].title = 'mutated return';
+  assert.equal(tools.outline[0].title, source.chapters[0].title);
+  assert.equal(tools.execute('search_document', { find: 'blue' }).count, 1);
+  assert.throws(() => tools.execute('replace_text', { blockId: first.blockId, find: 'blue', replace: 'green', expectedCount: 2 }));
+  assert.equal(tools.revision, 0);
+  assert.deepEqual(tools.execute('read_document', { blockId: first.blockId }).blocks[0], first);
+  assert.deepEqual(tools.changes().operations, []);
+  tools.execute('replace_text', { blockId: first.blockId, find: 'blue', replace: 'green', expectedCount: 1 });
+  assert.equal(tools.execute('search_document', { find: 'blue' }).count, 0);
+  assert.equal(tools.execute('read_document').blocks[0].text, 'green');
+  assert.throws(() => tools.execute('read_document', { blockId: first.blockId }), /stale/);
+});
+
 test('real paragraph splits, block moves and rich replacements preserve untouched formatting', async () => {
   const source = fixture(); source.chapters[0].content.content[0] = schema.node('paragraph', { pageBreakBefore: true }, [schema.text('Bold words.', [schema.marks.bold.create()])]).toJSON();
   const tools = createEditorialTools(source);

@@ -87,6 +87,8 @@ function applyReplacements(block, replacements) {
 function createDocumentTools(project, { activeChapterId, selection } = {}) {
   const blocks = collectBlocks(project, selection);
   const titles = new Map(project.chapters.map(chapter => [chapter.id, { before: chapter.title, after: chapter.title }]));
+  const chapterBlocks = new Map(project.chapters.map(chapter => [chapter.id, []]));
+  for (const block of blocks) chapterBlocks.get(block.chapterId).push(block);
   const defaultScope = selection && project.chapters.some(chapter => chapter.id === selection.chapterId) && Number.isInteger(selection.from) && Number.isInteger(selection.to) && selection.from < selection.to ? 'selection' : 'all';
   const activeId = project.chapters.some(chapter => chapter.id === activeChapterId) ? activeChapterId : project.chapters[0].id;
   let textGrowth = 0;
@@ -96,7 +98,7 @@ function createDocumentTools(project, { activeChapterId, selection } = {}) {
     if (scope === 'all') return blocks.filter(block => !block.deleted);
     const id = scope === 'active' ? activeId : scope;
     if (!titles.has(id)) throw new Error('This chapter scope does not exist. Use all, active, selection, or a listed chapter ID.');
-    return blocks.filter(block => !block.deleted && block.chapterId === id);
+    return chapterBlocks.get(id).filter(block => !block.deleted);
   }
   function rangeFor(block, args) { return (args.scope || defaultScope) === 'selection' ? block.selection : { from: 0, to: block.text.length }; }
   function selectedBlocks(args) {
@@ -132,11 +134,13 @@ function createDocumentTools(project, { activeChapterId, selection } = {}) {
   }
   const tools = {
     read_document(args) {
-      const items = content(args); const cursor = clamp(args.cursor, 0, 0, items.length); const limit = clamp(args.limitChars, 24000, 1000, 30000);
+      const items = selectedBlocks(args); const cursor = clamp(args.cursor, 0, 0, items.length); const limit = clamp(args.limitChars, 24000, 1000, 30000);
       const result = []; let remaining = limit; let index = cursor;
       for (; index < items.length && result.length < 200; index++) {
         if (remaining < 1) break;
-        const { block, text } = items[index]; const offset = args.blockId ? clamp(args.offset, 0, 0, text.length) : 0; const excerpt = text.slice(offset, offset + remaining);
+        const block = items[index], range = rangeFor(block, args);
+        const text = block.text.slice(range.from, range.to);
+        const offset = args.blockId ? clamp(args.offset, 0, 0, text.length) : 0; const excerpt = text.slice(offset, offset + remaining);
         result.push({ blockId: block.id, chapterId: block.chapterId, type: block.kind, text: excerpt, offset, nextOffset: offset + excerpt.length < text.length ? offset + excerpt.length : null, complete: offset === 0 && excerpt.length === text.length, totalCharacters: text.length }); remaining -= excerpt.length + 100;
       }
       return { blocks: result, nextCursor: index < items.length ? index : null, scope: args.scope || defaultScope, label: `Read ${result.length} passage${result.length === 1 ? '' : 's'}` };
@@ -201,7 +205,7 @@ function createDocumentTools(project, { activeChapterId, selection } = {}) {
   };
   return {
     blocks, defaultScope,
-    outline: project.chapters.map(chapter => ({ id: chapter.id, title: chapter.title, active: chapter.id === activeId, characters: blocks.filter(block => block.chapterId === chapter.id).reduce((sum, block) => sum + block.text.length, 0) })),
+    outline: project.chapters.map(chapter => ({ id: chapter.id, title: chapter.title, active: chapter.id === activeId, characters: chapterBlocks.get(chapter.id).reduce((sum, block) => sum + block.text.length, 0) })),
     execute(name, args) {
       if (!Object.hasOwn(tools, name)) throw new Error(`Unknown document tool: ${String(name).slice(0, 80)}. Host tools, file access, and shell commands are unavailable.`);
       return tools[name](args);

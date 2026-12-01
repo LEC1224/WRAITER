@@ -23,6 +23,14 @@ export function createEditorialTools(project, options = {}) {
   const selectionActive = Boolean(selection && selection.from < selection.to && current.chapters.some(c => c.id === selection.chapterId));
   const defaultScope = selectionActive ? 'selection' : 'all';
   const activeId = options.activeChapterId || current.chapters[0].id;
+  let reading, outline;
+  function readWorkspace() {
+    if (reading?.project !== current) {
+      const workspace = legacy.createDocumentTools(current, { activeChapterId: activeId, selection });
+      reading = { project: current, workspace, byId: new Map(workspace.blocks.map(block => [block.id, block])) };
+    }
+    return reading;
+  }
   const token = id => `r${revision}:${id}`;
   const untoken = id => {
     if (typeof id !== 'string') throw new Error('Read the passage to obtain its block ID.');
@@ -117,22 +125,22 @@ export function createEditorialTools(project, options = {}) {
   }
   const tools = {
     read_document(args) {
-      const workspace = legacy.createDocumentTools(current, { activeChapterId: activeId, selection });
+      const { workspace, byId } = readWorkspace();
       const result = workspace.execute('read_document', { ...args, ...(args.blockId ? { blockId: untoken(args.blockId) } : {}) });
-      const all = new Map(blocks(args).map(b => [b.id, b]));
       result.blocks = result.blocks.map(item => {
-        const block = all.get(item.blockId); let offset = 0;
-        const lower = block.range.from + item.offset, upper = lower + item.text.length;
+        const block = byId.get(item.blockId); let offset = 0;
+        const startOfScope = result.scope === 'selection' ? block.selection.from : 0;
+        const lower = startOfScope + item.offset, upper = lower + item.text.length;
         const runs = (block.node.content || []).flatMap(node => {
           const length = node.type === 'text' ? node.text.length : 1, from = Math.max(offset, lower), to = Math.min(offset + length, upper), start = offset; offset += length;
-          return from < to ? [{ from: from - block.range.from, to: to - block.range.from, type: node.type, ...(node.type === 'text' ? { text: node.text.slice(from - start, to - start) } : {}), marks: providerMarks(node.marks) }] : [];
+          return from < to ? [{ from: from - startOfScope, to: to - startOfScope, type: node.type, ...(node.type === 'text' ? { text: node.text.slice(from - start, to - start) } : {}), marks: providerMarks(node.marks) }] : [];
         });
         return { ...item, blockId: token(item.blockId), attrs: structuredClone(block.node.attrs || {}), runs };
       });
       return { ...result, revision };
     },
     search_document(args) {
-      const workspace = legacy.createDocumentTools(current, { activeChapterId: activeId, selection });
+      const { workspace } = readWorkspace();
       const result = workspace.execute('search_document', { ...args, ...(args.blockId ? { blockId: untoken(args.blockId) } : {}) });
       return { ...result, revision, matches: result.matches.map(item => ({ ...item, blockId: token(item.blockId) })) };
     },
@@ -323,7 +331,14 @@ export function createEditorialTools(project, options = {}) {
     defaultScope,
     get metadata() { return { title: current.title, subtitle: current.subtitle || '', language: current.language || '', documentStyle: current.documentStyle || { fontFamily: 'Cambria', fontSize: 12, lineHeight: 1.5 } }; },
     get revision() { return revision; },
-    get outline() { return current.chapters.map(item => ({ id: item.id, title: item.title, active: item.id === activeId, blocks: item.content.content.length, characters: schema.nodeFromJSON(item.content).textContent.length })); },
+    get outline() {
+      if (outline?.project !== current) {
+        const entries = current.chapters.map(item => ({ id: item.id, title: item.title, active: item.id === activeId,
+          blocks: item.content.content.length, characters: schema.nodeFromJSON(item.content).textContent.length }));
+        outline = { project: current, entries };
+      }
+      return outline.entries.map(entry => ({ ...entry }));
+    },
     execute(name, args = {}) {
       if (!Object.hasOwn(tools, name) && !textTools.has(name)) throw new Error(`Unknown document tool: ${name}.`);
       if (readTools.has(name)) return tools[name](args);
@@ -334,12 +349,20 @@ export function createEditorialTools(project, options = {}) {
         const result = textTools.has(name) ? runText(name, args) : tools[name](args);
         validate(before);
         const changed = documentChanges(before, current).length > 0;
-        if (changed) { revision++; operations.push({ tool: name, label: result.label, count: result.count || 0 }); }
+        if (changed) {
+          revision++;
+          operations.push({ tool: name, label: result.label, count: result.count || 0 });
+          reading = outline = null;
+        } else {
+          current = before;
+          selection = previousSelection;
+        }
         return { ...result, revision, changed };
       } catch (error) { current = before; selection = previousSelection; throw error; }
     },
     changes() {
-      const changes = documentChanges(initial, current);
+      const changes = revision ? documentChanges(initial, current) : [];
+      if (!changes.length) return { version: 2, documentChanges: [], edits: [], chapterTitles: [], operations: [] };
       // Legacy text summaries remain available to older consumers. The version
       // two documentChanges are the authoritative, complete rich edit batch.
       const oldBlocks = legacy.collectBlocks(initial), newBlocks = new Map(legacy.collectBlocks(current).map(block => [JSON.stringify([block.chapterId, block.path]), block]));
