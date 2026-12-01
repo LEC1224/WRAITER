@@ -4,7 +4,8 @@ import { createRequire } from 'node:module';
 import JSZip from 'jszip';
 import { createVault, sealDocument } from '../src/cloud-vault.js';
 import { createHistory, recordProjectChange, prepareHistoryLoad, historyStatus } from '../src/history.js';
-import { writeLibraryArchive, exportLibrary } from '../src/web/library-export.js';
+import { writeLibraryArchive } from '../src/web/library-export.js';
+import { exportLibrary } from '../src/web/library-download.js';
 
 const { validateProject } = createRequire(import.meta.url)('../electron/core.cjs');
 const userId = 'archive-fixture-user';

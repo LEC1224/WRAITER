@@ -98,25 +98,3 @@ export async function writeLibraryArchive({ documents, userId, key, onProgress =
   await emit(header(22, [[0, 0x06054b50], [8, directory.length, 2], [10, directory.length, 2], [12, centralBytes], [16, centralStart]]));
   return { count: completed, bytes };
 }
-
-export async function exportLibrary(options) {
-  const day = new Date(), date = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}`, filename = `WRAITER Library - ${date}.zip`;
-  let writable;
-  if (typeof window.showSaveFilePicker === 'function') {
-    // Keep this before the first asynchronous document load to retain the click's
-    // user activation. A cancelled picker must not start any library requests.
-    const handle = await window.showSaveFilePicker({ suggestedName: filename, types: [{ description: 'ZIP archive', accept: { 'application/zip': ['.zip'] } }] });
-    writable = await handle.createWritable();
-  }
-  const parts = [];
-  try {
-    const result = await writeLibraryArchive(options, chunk => writable ? writable.write(chunk) : parts.push(chunk));
-    stopped(options.signal);
-    if (writable) await writable.close();
-    else {
-      const blob = new Blob(parts, { type: 'application/zip' }), url = URL.createObjectURL(blob), link = document.createElement('a'); parts.length = 0;
-      link.href = url; link.download = filename; link.click(); setTimeout(() => URL.revokeObjectURL(url), 60000);
-    }
-    return { filename, ...result, streamed: Boolean(writable) };
-  } catch (error) { parts.length = 0; await writable?.abort().catch(() => {}); throw error; }
-}

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BookOpen, Cloud, Mail, Check, LoaderCircle, X, ShieldCheck } from 'lucide-react';
 import { request, setRequestUser, setRequestSession, download, filename } from './api.js';
+import { exportLibrary } from './library-download.js';
 import { discardRecovery } from './recovery.js';
 import { newProject } from '../document.js';
 import { sealDocument, createAccountVault, unlockAccountVault, unlockVault, bindVaultToAccount } from '../cloud-vault.js';
@@ -247,8 +248,6 @@ function Root() {
     const current = () => exportController.current === controller;
     let flushed = false;
     try {
-      const { exportLibrary } = await import('./library-export.js');
-      controller.signal.throwIfAborted();
       await exportLibrary({
         documents, userId, key, signal: controller.signal,
         onProgress: ({ completed, total }) => { if (current()) setExportProgress(`Preparing ${completed} of ${total}`); },

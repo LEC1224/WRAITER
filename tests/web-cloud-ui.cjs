@@ -34,7 +34,19 @@ const { createApplication } = require('../cloud/server.cjs');
   const shot = name => page.screenshot({ path: path.join(output, name + '.png'), fullPage: true });
   const library = () => page.getByRole('heading', { name: 'Document library', exact: true }).waitFor();
   let key, userId;
-  const unlock = async () => { await library(); assert.equal(await page.locator('input[name=vault-passphrase]').count(), 0); };
+  const unlock = async () => {
+    const documents = page.getByRole('heading', { name: 'Document library', exact: true });
+    const locked = page.getByRole('heading', { name: 'Unlock documents', exact: true });
+    await documents.or(locked).first().waitFor();
+    const needsPassword = await locked.isVisible();
+    if (needsPassword) {
+      await page.getByLabel('Account password', { exact: true }).fill('myfirstdraft2026');
+      await page.getByRole('button', { name: 'Unlock documents', exact: true }).click();
+    }
+    await library();
+    assert.equal(await page.locator('input[name=vault-passphrase]').count(), 0);
+    return needsPassword;
+  };
   const list = async () => (await context.request.get(origin + '/api/documents')).json();
   const detail = async id => { const row = await (await context.request.get(origin + '/api/documents/' + id)).json(); return { ...row, ...await openDocument(key, userId, id, row.sealed) }; };
   try {
@@ -72,10 +84,16 @@ const { createApplication } = require('../cloud/server.cjs');
       request.onerror = () => reject(request.error);
     }), { userId, projectId: legacy.id, record: JSON.parse(legacyRow.sealed) });
     libraryRequests = 0;
-    await page.reload(); await library(); assert.equal(await page.locator('input[type=password]').count(), 0);
+    await page.reload(); const locallyUnlocked = await unlock(); assert.equal(await page.locator('input[type=password]').count(), 0);
     assert.equal(libraryRequests, 1, 'Unlock reads the current encrypted library once');
     assert.equal(await page.evaluate(() => window.recoveryPayloadReads), 1, 'Unlock checks the confirmed recovery copy once');
-    const cached = await page.evaluate(() => new Promise(resolve => { const r = indexedDB.open('wraiter-session-keys', 1); r.onsuccess = () => { const q = r.result.transaction('keys').objectStore('keys').getAll(); q.onsuccess = () => resolve(q.result.map(item => ({ userId: item.userId, tag: item.sessionCacheTag, keyType: item.key?.constructor.name, fields: Object.keys(item) }))); }; })); assert.equal(cached.length, 1); assert.equal(cached[0].keyType, 'CryptoKey'); assert.ok(cached[0].tag); assert.ok(!cached[0].fields.some(name => /password|secret|raw/i.test(name)));
+    const cached = await page.evaluate(() => new Promise(resolve => { const r = indexedDB.open('wraiter-session-keys', 1); r.onsuccess = () => { const q = r.result.transaction('keys').objectStore('keys').getAll(); q.onsuccess = () => resolve(q.result.map(item => ({ userId: item.userId, tag: item.sessionCacheTag, keyType: item.key?.constructor.name, fields: Object.keys(item) }))); }; }));
+    assert.equal(cached.length, locallyUnlocked ? 0 : 1);
+    for (const record of cached) {
+      assert.equal(record.keyType, 'CryptoKey');
+      assert.ok(record.tag);
+      assert.ok(!record.fields.some(name => /password|secret|raw/i.test(name)));
+    }
     await page.evaluate(() => {
       window.fontRequests = 0;
       window.wraiter.listFonts = () => {
@@ -136,6 +154,24 @@ const { createApplication } = require('../cloud/server.cjs');
     await page.getByRole('button', { name: 'Library', exact: true }).first().click(); await library();
     const downloaded = page.waitForEvent('download'); await page.getByRole('button', { name: 'Download Untitled manuscript', exact: true }).first().click(); const exported = JSON.parse(fs.readFileSync(await (await downloaded).path(), 'utf8')); assert.equal(exported.format, 'wraiter');
     const chooser = page.waitForEvent('filechooser'); await page.getByRole('button', { name: 'Import document', exact: true }).click(); await (await chooser).setFiles({ name: 'Imported copy.wraiter', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ ...exported, title: 'Imported copy' })) }); await editor.waitFor(); await page.getByRole('button', { name: 'Library', exact: true }).first().click(); await library(); assert.equal((await list()).documents.length, 4);
+    let archiveChunks = 0, privateReads = 0;
+    const watchPicker = req => {
+      const url = new URL(req.url());
+      if (/\/library-export-[^/]+\.js$/.test(url.pathname)) archiveChunks++;
+      if (req.method() === 'GET' && /\/api\/documents\/[^/]+$/.test(url.pathname)) privateReads++;
+    };
+    page.on('request', watchPicker);
+    await page.evaluate(() => Object.defineProperty(window, 'showSaveFilePicker', { configurable: true, value: () => {
+      window.pickerHadActivation = navigator.userActivation.isActive;
+      throw new DOMException('Dismissed test picker', 'AbortError');
+    } }));
+    await page.getByRole('button', { name: 'Download library', exact: true }).click();
+    await page.getByText('Library download cancelled.', { exact: true }).waitFor();
+    assert.equal(await page.evaluate(() => window.pickerHadActivation), true);
+    assert.equal(archiveChunks, 0, 'The first picker must open before downloading ZIP code');
+    assert.equal(privateReads, 0, 'Cancelling the picker must not read any manuscripts');
+    page.off('request', watchPicker);
+    await page.evaluate(() => Object.defineProperty(window, 'showSaveFilePicker', { configurable: true, value: undefined }));
     const zipDownload = page.waitForEvent('download'); await page.getByRole('button', { name: 'Download library', exact: true }).click(); const archive = await JSZip.loadAsync(fs.readFileSync(await (await zipDownload).path())); const manuscripts = Object.values(archive.files).filter(file => !file.dir && file.name.endsWith('.wraiter')); assert.equal(manuscripts.length, 4); assert.equal(new Set(manuscripts.map(file => file.name)).size, 4); for (const file of manuscripts) assert.equal(JSON.parse(await file.async('string')).format, 'wraiter'); assert.ok(Object.keys(archive.files).some(name => /history.*\.json$/.test(name)), 'Archive preserves editing history separately');
     for (const [theme, background, accent] of [['paper', 'rgb(227, 229, 232)', 'rgb(23, 92, 170)'], ['dark', 'rgb(26, 28, 31)', 'rgb(139, 188, 255)'], ['contrast', 'rgb(0, 0, 0)', 'rgb(128, 229, 255)']]) {
       assert.equal((await context.request.put(origin + '/api/settings', { headers, data: { theme } })).status(), 200); await page.reload(); await unlock(); assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), theme); assert.equal(await page.locator('.web-library').evaluate(node => getComputedStyle(node).backgroundColor), background); assert.equal(await page.locator('.web-submit').evaluate(node => getComputedStyle(node).backgroundColor), accent); await shot('library-' + theme);
