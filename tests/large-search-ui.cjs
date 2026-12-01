@@ -44,8 +44,8 @@ const paragraph = text => ({ type: 'paragraph', content: [{ type: 'text', text }
     assert.ok(await find().evaluate(element => element === document.activeElement));
     await find().press('Enter'); await activeVisible(); assert.match(await search().getByRole('status').innerText(), /^1 of 2405/);
     assert.equal(await editor.locator('.search-match').count(), 2000);
-    await find().press('Shift+F3'); await activeVisible(); assert.match(await search().getByRole('status').innerText(), /2405 of 2405/);
-    checks.push('Shift+Enter and Shift+F3 reveal result 2405 while Find retains focus; wrapping to result one reuses the bounded ordinary highlights.');
+    await find().press(process.platform === 'darwin' ? 'Meta+Shift+g' : 'Shift+F3'); await activeVisible(); assert.match(await search().getByRole('status').innerText(), /2405 of 2405/);
+    checks.push('Shift+Enter and the platform’s previous-match shortcut reveal result 2405 while Find retains focus; wrapping to result one reuses the bounded ordinary highlights.');
     assert.equal((await page.evaluate(() => window.wraiter.loadEditHistory('large-search'))).totalEvents, initialHistory.totalEvents);
 
     await find().fill('NEEDLE'); await page.getByLabel('Match case', { exact: true }).check();
