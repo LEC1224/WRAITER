@@ -76,7 +76,27 @@ const { createApplication } = require('../cloud/server.cjs');
     assert.equal(libraryRequests, 1, 'Unlock reads the current encrypted library once');
     assert.equal(await page.evaluate(() => window.recoveryPayloadReads), 1, 'Unlock checks the confirmed recovery copy once');
     const cached = await page.evaluate(() => new Promise(resolve => { const r = indexedDB.open('wraiter-session-keys', 1); r.onsuccess = () => { const q = r.result.transaction('keys').objectStore('keys').getAll(); q.onsuccess = () => resolve(q.result.map(item => ({ userId: item.userId, tag: item.sessionCacheTag, keyType: item.key?.constructor.name, fields: Object.keys(item) }))); }; })); assert.equal(cached.length, 1); assert.equal(cached[0].keyType, 'CryptoKey'); assert.ok(cached[0].tag); assert.ok(!cached[0].fields.some(name => /password|secret|raw/i.test(name)));
-    await page.getByRole('button', { name: 'New document', exact: true }).click(); const editor = page.locator('.tiptap[contenteditable=true]').first(); await editor.waitFor(); const originalId = await page.evaluate(() => window.wraiter.currentProject().id); await editor.click(); await page.keyboard.type('A story saved from the browser.');
+    await page.evaluate(() => {
+      window.fontRequests = 0;
+      window.wraiter.listFonts = () => {
+        window.fontRequests++;
+        return new Promise(resolve => { window.completeFontRequest = () => resolve(['Georgia', 'Synthetic Font Family']); });
+      };
+    });
+    await page.getByRole('button', { name: 'New document', exact: true }).click();
+    const editor = page.locator('.tiptap[contenteditable=true]').first(); await editor.waitFor();
+    const originalId = await page.evaluate(() => window.wraiter.currentProject().id);
+    assert.equal(await page.evaluate(() => window.fontRequests), 0, 'Writing can begin before asking the OS for its fonts');
+    const fontPicker = page.getByRole('combobox', { name: 'Font family', exact: true });
+    await fontPicker.click();
+    const fontSearch = page.getByRole('textbox', { name: 'Search fonts' });
+    await fontSearch.fill('Synthetic'); await page.getByText('Loading fonts…', { exact: true }).waitFor();
+    await page.evaluate(() => window.completeFontRequest());
+    await page.getByRole('option', { name: /Synthetic Font Family/ }).waitFor();
+    await fontSearch.press('Escape');
+    await fontPicker.click(); await fontSearch.press('Escape');
+    assert.equal(await page.evaluate(() => window.fontRequests), 1);
+    await editor.click(); await page.keyboard.type('A story saved from the browser.');
     // Capture MIME payloads without writing to the operator's clipboard.
     await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { write: async items => {
       window.literatureClipboard = Object.fromEntries(await Promise.all(items[0].types.map(async type => [type, await (await items[0].getType(type)).text()])));

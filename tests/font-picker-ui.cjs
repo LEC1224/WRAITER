@@ -29,10 +29,15 @@ const wait=async(fn,label)=>{const end=Date.now()+15000;while(Date.now()<end){if
   const original=await editor.innerText();
   await editor.evaluate(e=>{const ed=e.editor;let position;ed.state.doc.forEach((n,offset,index)=>{if(index===599)position=offset+1+n.textContent.indexOf('river')});ed.commands.setTextSelection({from:position,to:position+5});ed.view.focus()});
   const selection=await editor.evaluate(e=>({from:e.editor.state.selection.from,to:e.editor.state.selection.to}));
-  const toolbar=page.getByRole('combobox',{name:'Font family',exact:true});await toolbar.focus();await toolbar.press('ArrowDown');await search().fill('Arial');await search().press('Enter');
+  const toolbar=page.getByRole('combobox',{name:'Font family',exact:true});await toolbar.focus();await toolbar.press('ArrowDown');
+  const installed = await page.evaluate(() => window.wraiter.listFonts());
+  const chosen = ['Arial', 'Liberation Sans', 'DejaVu Sans'].find(family => installed.includes(family)) || installed[0];
+  await page.locator('.font-picker-list[aria-busy=false]').waitFor();
+  await search().fill(chosen); await search().press('Enter');
   await wait(()=>focus(editor),'toolbar font returns focus to editor');
   assert.deepEqual(await editor.evaluate(e=>({from:e.editor.state.selection.from,to:e.editor.state.selection.to})),selection);
-  assert.match(await editor.evaluate(e=>JSON.stringify(e.editor.state.doc.lastChild.toJSON())),/Arial/);
+  assert.ok(await editor.evaluate((e, family) => e.editor.state.doc.lastChild.toJSON().content.some(node =>
+    node.marks?.some(mark => mark.attrs.fontFamily === family)), chosen));
   checks.push('Keyboard toolbar font choice retains the distant selected word and returns focus to the editor.');
   await resize(960,650);
   for(const theme of ['Light','Dark','High contrast']){
