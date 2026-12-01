@@ -1,17 +1,26 @@
-import { defineConfig } from 'vite';
+import { defineConfig, normalizePath } from 'vite';
 import react from '@vitejs/plugin-react';
-import { version } from './package.json';
+import metadata from './package.json' with { type: 'json' };
 import { resolve } from 'node:path';
 import { copyFileSync, mkdirSync, cpSync } from 'node:fs';
 import webGrammarPack from './tools/web-grammar-pack.mjs';
 import privacyPolicy from './tools/privacy-policy.mjs';
 function webEntry() {
-  let outputDir;
+  let config;
   return {
     name: 'web-entry',
-    apply: 'build',
-    configResolved(config) { outputDir = config.build.outDir; },
+    configResolved(resolved) { config = resolved; },
+    configureServer(server) {
+      server.middlewares.use((request, _response, next) => {
+        const url = new URL(request.url, 'http://localhost');
+        if (/^\/(?:verify\/?|reset\/?)?$/.test(url.pathname)) request.url = '/web.html' + url.search;
+        if (url.pathname === '/privacy.html') request.url = '/src/web/privacy.html' + url.search;
+        next();
+      });
+    },
     closeBundle() {
+      if (config.command !== 'build') return;
+      const outputDir = config.build.outDir;
       copyFileSync(resolve(outputDir, 'web.html'), resolve(outputDir, 'index.html'));
       copyFileSync('src/web/privacy.html', resolve(outputDir, 'privacy.html'));
       mkdirSync(resolve(outputDir, 'assets'), { recursive: true });
@@ -22,10 +31,21 @@ function webEntry() {
 }
 
 export default defineConfig({
-  define: { 'import.meta.env.VITE_WRAITER_VERSION': JSON.stringify(version) },
+  cacheDir: 'node_modules/.vite-web',
+  define: { 'import.meta.env.VITE_WRAITER_VERSION': JSON.stringify(metadata.version) },
   plugins: [react(), privacyPolicy(), webEntry(), webGrammarPack()],
-  optimizeDeps: { entries: ['web.html'] },
-  server: { host: '127.0.0.1', proxy: { '/api': 'http://127.0.0.1:3020' } },
+  optimizeDeps: {
+    entries: ['web.html'],
+    include: ['story-passages', 'document-core', 'rephrase-options', 'proofreading', 'inline-grammar', 'writing-agent-core'].map(name => 'wraiter/electron/' + name + '.cjs')
+  },
+  server: {
+    host: '127.0.0.1',
+    port: 5174,
+    strictPort: true,
+    watch: { ignored: ['release', 'test-output', 'tmp', 'dist', 'dist-web', 'build/offline-grammar', 'build/neural-grammar']
+      .map(directory => normalizePath(resolve(directory)) + '/**') },
+    proxy: { '/api': 'http://127.0.0.1:3020', '/admin': 'http://127.0.0.1:3020' }
+  },
   build: {
     commonjsOptions: { include: [/node_modules/, /electron/], transformMixedEsModules: true },
     outDir: 'dist-web',

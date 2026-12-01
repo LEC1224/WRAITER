@@ -34,6 +34,8 @@ The separate profile keeps development drafts and settings away from your regula
 
 On macOS and Linux, run `npm ci` and `npm run build`, then launch with `WRAITER_USER_DATA="$PWD/tmp/dev-profile" npm start`.
 
+For browser development, set `WRAITER_ORIGIN=http://127.0.0.1:5174` and `WRAITER_SECURE_COOKIES=0` in the terminal running the local HTTP service, then run `npm run start:cloud`. In another terminal, run `npm run dev:web` and open the local URL printed by Vite. Its API proxy uses port 3020. The scoped web checks exercise the same development entry and API with a temporary account and database.
+
 Build a Linux package with `npm run package -- --arch=x64 --target=deb` or `--target=AppImage`. Use `--arch=arm64` for ARM machines. Omit `--target` to build both formats. On a Mac, the same command with `--target=dmg` builds a disk image. Each build accepts `--output=directory` and prepares the offline grammar engines for the chosen architecture.
 
 The frontend is React with TipTap/ProseMirror. Electron's main process handles native operations through the preload bridge. Rebuild the frontend before launching Electron after a renderer change. `npm run dev` alone does not provide native desktop features.

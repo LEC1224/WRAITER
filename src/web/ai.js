@@ -1,10 +1,10 @@
 // Inference runs on the writer's device. Neither prompts nor API keys use the
 // manuscript host as a relay, so encrypted storage is not undone by AI requests.
-import core from '../../electron/document-core.cjs';
-import rephrasing from '../../electron/rephrase-options.cjs';
-import proofreading from '../../electron/proofreading.cjs';
-import inline from '../../electron/inline-grammar.cjs';
-import agent from '../../electron/writing-agent-core.cjs';
+import core from 'wraiter/electron/document-core.cjs';
+import rephrasing from 'wraiter/electron/rephrase-options.cjs';
+import proofreading from 'wraiter/electron/proofreading.cjs';
+import inline from 'wraiter/electron/inline-grammar.cjs';
+import agent from 'wraiter/electron/writing-agent-core.cjs';
 import { createEditorialTools } from '../../electron/editorial-tools.mjs';
 
 const BASES = new Map([

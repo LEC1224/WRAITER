@@ -6,7 +6,9 @@
   "author": "WRAITER",
   "license": "MIT",
   "main": "electron/main.cjs",
+  "exports": { ".": "./electron/main.cjs", "./*": "./*" },
   "scripts": {
+    "dev:web": "vite --config vite.web.config.js",
     "build:web": "vite build --config vite.web.config.js",
     "start:cloud": "node cloud/server.cjs",
     "test:cloud": "node --test cloud/cloud.test.cjs tests/cloud-client.test.cjs",

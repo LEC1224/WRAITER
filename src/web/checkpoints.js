@@ -1,5 +1,5 @@
 import { nodeText, snapshot } from '../document.js';
-import passages from '../../electron/story-passages.cjs';
+import passages from 'wraiter/electron/story-passages.cjs';
 
 const limit = 20;
 const cache = new WeakMap();
