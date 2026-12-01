@@ -3,6 +3,29 @@ const assert = require('node:assert/strict');
 const { storeVersion, validateIdentity, manifest, storePlan } = require('../tools/store-package.cjs');
 const identity = require('../build/store-identity.json');
 
+test('Store verifier streams all entries and rejects damaged uncompressed bytes', async t => {
+  const { inspectStoreArchive } = require('../tools/verify-store-package.cjs');
+  const fs = require('node:fs/promises'), path = require('node:path');
+  const dir = await fs.mkdtemp(path.join(require('node:os').tmpdir(), 'wraiter-store-archive-test-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'fixture.msix'), asar = path.join(dir, 'app.asar');
+  const zip = new (require('jszip'))();
+  zip.file('app/resources/app.asar', Buffer.from('synthetic app archive'));
+  zip.file('assets/StoreLogo.png', Buffer.alloc(1024, 17));
+  zip.file('other', 'checksum marker');
+  const bytes = await zip.generateAsync({ type: 'nodebuffer', compression: 'STORE' });
+  await fs.writeFile(file, bytes);
+  const { entries, headers } = await inspectStoreArchive(file, asar);
+  assert.equal(entries.size, 3);
+  assert.equal(await fs.readFile(asar, 'utf8'), 'synthetic app archive');
+  assert.deepEqual(headers.get('assets/StoreLogo.png'), Buffer.alloc(24, 17));
+  const marker = bytes.indexOf('checksum marker');
+  assert.ok(marker > 0);
+  bytes[marker] ^= 1;
+  await fs.writeFile(file, bytes);
+  await assert.rejects(inspectStoreArchive(file, path.join(dir, 'second.asar')), /CRC mismatch.*other/);
+});
+
 test('Store verifier follows imported renderer chunks and detects missing shipped policy controls', () => {
   const { verifyRenderer } = require('../tools/verify-store-package.cjs');
   const entry = 'dist/assets/index-hash.js', editor = 'dist/assets/editor-hash.js', policy = 'dist/assets/policy-hash.js';
