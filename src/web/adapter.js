@@ -1,7 +1,8 @@
 import { newProject, uid } from '../document.js';
 import { browserHistory, browserMerge, checkoutCheckpoint, readCheckpoint, saveCheckpoint } from './checkpoints.js';
 import { request as accountRequest, getRequestSession, download, filename } from './api.js';
-import { readRecovery, saveRecovery } from './recovery.js';
+import { readRecovery } from './recovery.js';
+import { createDocumentSaves } from './document-saves.js';
 import { sealDocument, openGrammarDictionary, sealGrammarDictionary } from '../cloud-vault.js';
 import { grammarExceptionStore } from '../../electron/grammar-exceptions.mjs';
 import { updateWordList, validateNewWord } from '../../electron/personal-spelling.mjs';
@@ -32,8 +33,10 @@ export function createBrowserAdapter({ user, vaultKey, sessionTag = getRequestSe
   const request = (path, options = {}) => accountRequest(path, { ...options, expectedUser: user.id, expectedSession: sessionTag });
   let prefs = { ...defaults, ...settings, setupComplete: true, tutorialComplete: true, distribution: 'web' };
   if (!PROVIDERS.has(prefs.provider)) prefs = { ...prefs, provider: 'openai', baseUrl: defaults.baseUrl, model: '', enabled: false, taskProfiles: {} };
-  let activeId = null, order = [], commands = new Set(), cancelled = new Map(), pendingOpen = new Map(), queues = new Map(), saveCurrent = null;
+  let activeId = null, order = [], commands = new Set(), cancelled = new Map(), pendingOpen = new Map(), saveCurrent = null;
   const entries = new Map(), keys = new Map();
+  const saves = createDocumentSaves({ userId: user.id, getKey: () => vaultKey, request, onChanged });
+  const { preserve, sync, serial } = saves;
   const grammarPack = createBrowserGrammar();
   const dictionarySlot = 'wraiter-grammar-exceptions:' + user.id;
   const grammarListeners = new Set();
@@ -74,42 +77,28 @@ export function createBrowserAdapter({ user, vaultKey, sessionTag = getRequestSe
   const publicPrefs = () => ({ ...prefs, hasKey: keys.has(signature(profile('continue'))), taskHasKey: Object.fromEntries(TASKS.map(task => [task, PROVIDERS.has((prefs.taskProfiles?.[task] || prefs).provider) && keys.has(signature({ ...prefs, ...prefs.taskProfiles?.[task] }))])), recent: order.map(id => `cloud:${id}`) });
   const state = () => { const entry = entries.get(activeId); return { project: entry?.project || null, path: entry ? `Cloud / ${entry.project.title}` : null, binding: null, workspace: { activeId, tabs: order.filter(id => entries.has(id)).map(id => ({ id, title: entries.get(id).project.title, path: `Cloud / ${entries.get(id).project.title}`, view: entries.get(id).view || {} })) } }; };
   function append(entry, events = []) {
+    const additions = [];
     for (const event of events) {
       const index = event.sequence - 1;
-      if (!Number.isSafeInteger(index) || index < 0 || index > entry.journal.length) throw new Error('The editing history is out of sequence. Your document remains in browser recovery.');
-      if (index === entry.journal.length) entry.journal.push(event);
-      else if (JSON.stringify(entry.journal[index]) !== JSON.stringify(event)) throw new Error('Conflicting editing history was preserved. Reopen the document before continuing.');
+      const length = entry.journal.length + additions.length;
+      if (!Number.isSafeInteger(index) || index < 0 || index > length) throw new Error('The editing history is out of sequence. Your document remains in browser recovery.');
+      if (index === length) additions.push(event);
+      else if (JSON.stringify(entry.journal[index] ?? additions[index - entry.journal.length]) !== JSON.stringify(event)) throw new Error('Conflicting editing history was preserved. Reopen the document before continuing.');
     }
+    for (const event of additions) entry.journal.push(event);
   }
-  async function preserve(entry, pending = true) { await saveRecovery(user.id, { project: entry.project, journal: entry.journal, revision: entry.revision, cloudId: entry.cloudId, pending }, vaultKey); }
-  async function sync(entry) {
-    const project = structuredClone(entry.project), journal = structuredClone(entry.journal), cloudId = entry.cloudId, baseRevision = entry.revision;
-    await saveRecovery(user.id, { project, journal, revision: baseRevision, cloudId, pending: true }, vaultKey);
-    const sealed = await sealDocument(vaultKey, user.id, cloudId || project.id, { project, journal });
-    let result;
-    try { result = await request(cloudId ? `/api/documents/${encodeURIComponent(cloudId)}` : '/api/documents', { method: cloudId ? 'PUT' : 'POST', body: { sealed, ...(cloudId ? { baseRevision } : { id: project.id }) } }); }
-    catch (error) {
-      if (error.status === 409) throw new Error('This document changed in another window or device. Your edits are preserved in browser recovery. Open Library to download your recovery copy before reopening the cloud version.');
-      throw new Error(`${error.message} Your latest draft is preserved in this browser. Keep this window open and retry Save when the connection returns.`);
-    }
-    entry.cloudId = result.id || cloudId || project.id; entry.revision = result.revision;
-    if (entry.project === project) await preserve(entry, false);
-    else await saveRecovery(user.id, { project: entry.project, journal: entry.journal, revision: entry.revision, cloudId: entry.cloudId, pending: JSON.stringify(entry.project) !== JSON.stringify(project) || entry.journal.length !== journal.length }, vaultKey);
-    onChanged?.(); return { path: `Cloud / ${entry.project.title}`, binding: null, recoveryOnly: false, revision: result.revision };
-  }
-  function serial(id, action) { const work = (queues.get(id) || Promise.resolve()).catch(() => {}).then(action); queues.set(id, work); return work; }
   async function persist(project, _payload, events = []) {
     let entry = entries.get(project.id);
     if (!entry) { entry = { project, journal: [], revision: null, cloudId: null }; entries.set(project.id, entry); order.push(project.id); activeId = project.id; }
     const previousSnapshots = entry.project.snapshots || [];
-    entry.project = { ...project, snapshots: previousSnapshots.length ? previousSnapshots : project.snapshots || [] }; append(entry, events);
-    await preserve(entry);
-    return serial(project.id, () => sync(entry));
+    append(entry, events);
+    entry.project = previousSnapshots.length && previousSnapshots !== project.snapshots ? { ...project, snapshots: previousSnapshots } : project;
+    return saves.save(entry);
   }
   async function adopt(project, detail = {}) {
-    const entry = { project, journal: Array.isArray(detail.journal) ? detail.journal : detail.journal?.events || [], revision: detail.revision ?? null, cloudId: detail.id || detail.cloudId || null, view: {} };
+    const entry = { project, journal: Array.isArray(detail.journal) ? detail.journal : detail.journal?.events || [], revision: detail.revision ?? null, cloudId: detail.id || detail.cloudId || null, pending: Boolean(detail.pending), continuedIV: detail.pending ? detail.sealed?.payload?.iv : undefined, view: {} };
     entries.set(project.id, entry); if (!order.includes(project.id)) order.push(project.id); activeId = project.id;
-    if (!entry.cloudId) await serial(project.id, () => sync(entry));
+    if (!entry.cloudId) await saves.save(entry);
     return state();
   }
   async function loadCloud(id) {
@@ -164,7 +153,7 @@ export function createBrowserAdapter({ user, vaultKey, sessionTag = getRequestSe
     platform: 'web', setSessionTag: tag => { sessionTag = tag; }, openLibrary: () => onLibrary?.(),
     dispose() {
       vaultKey = null; saveCurrent = null;
-      entries.clear(); keys.clear(); commands.clear(); pendingOpen.clear(); queues.clear(); order = []; activeId = null;
+      entries.clear(); keys.clear(); commands.clear(); pendingOpen.clear(); order = []; activeId = null;
       for (const controller of cancelled.values()) controller.abort();
       cancelled.clear(); grammarPack.dispose();
       window.removeEventListener('online', online);
@@ -174,7 +163,7 @@ export function createBrowserAdapter({ user, vaultKey, sessionTag = getRequestSe
     async selectDocument(id) { return loadCloud(id); },
     async initialize(id) { if (id) await loadCloud(id); },
     registerSave(callback) { saveCurrent = callback; return () => { if (saveCurrent === callback) saveCurrent = null; }; },
-    flush: async () => { await saveCurrent?.(); await Promise.all([...queues.values()]); for (const entry of entries.values()) { const local = await readRecovery(user.id, entry.project.id, vaultKey); if (local?.pending) await serial(entry.project.id, () => sync(entry)); } },
+    flush: () => saves.flush(entries, saveCurrent),
     currentProject: () => entries.get(activeId)?.project,
     async boot() { if (!activeId) { const project = newProject(); await adopt(project); } return { ...state(), prefs: publicPrefs(), availableSpellLanguages: [] }; },
     async autosave(project, payload, events) { return persist(project, payload, events); },
@@ -204,7 +193,7 @@ export function createBrowserAdapter({ user, vaultKey, sessionTag = getRequestSe
       activeId = id;
       return true;
     },
-    async closeProject(id) { await queues.get(id); entries.delete(id); order = order.filter(item => item !== id); if (activeId === id) activeId = order.at(-1) || null; if (!activeId) { await adopt(newProject()); } return state(); },
+    async closeProject(id) { await saves.wait(id); if (entries.get(id)?.pending) await saves.save(entries.get(id)); entries.delete(id); order = order.filter(item => item !== id); if (activeId === id) activeId = order.at(-1) || null; if (!activeId) { await adopt(newProject()); } return state(); },
     async reorderProjects(ids) { if (!Array.isArray(ids) || ids.length !== order.length || new Set(ids).size !== ids.length || ids.some(id => !entries.has(id))) throw new Error('The document tabs changed. Try again.'); order = ids; return state().workspace; },
     async rememberProjectView(view, panes, id = activeId) {
       if (!entries.has(id)) return false;

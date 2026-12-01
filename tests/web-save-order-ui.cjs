@@ -1,0 +1,127 @@
+// Real WebCrypto and IndexedDB with controlled document responses on loopback.
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const { launchBrowser } = require('./browser-launch.cjs');
+
+(async () => {
+  const { build } = await import('vite');
+  const root = path.resolve(process.env.WRAITER_TEST_SOURCE_ROOT || path.join(__dirname, '..'));
+  const input = Object.fromEntries(Object.entries({ adapter: 'web/adapter', recovery: 'web/recovery', vault: 'cloud-vault', document: 'document' })
+    .map(([name, source]) => [name, path.join(root, 'src', source + '.js')]));
+  const bundle = await build({ root, configFile: false, publicDir: false, logLevel: 'error', build: {
+    write: false, minify: false, commonjsOptions: { include: [/node_modules/, /electron/], transformMixedEsModules: true },
+    rollupOptions: { input, preserveEntrySignatures: 'strict', output: { entryFileNames: '[name].js' } }
+  } });
+  const assets = new Map(bundle.output.map(item => ['/' + item.fileName, item.code || item.source]));
+  const server = require('node:http').createServer((req, res) => {
+    if (req.url === '/') { res.setHeader('content-type', 'text/html'); res.end('<!doctype html><title>Document saves</title>'); }
+    else if (assets.has(req.url)) { res.setHeader('content-type', 'text/javascript'); res.end(assets.get(req.url)); }
+    else { res.writeHead(404); res.end(); }
+  });
+  let browser;
+  try {
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    browser = await launchBrowser();
+    const page = await browser.newPage();
+    await page.goto('http://127.0.0.1:' + server.address().port);
+    const results = await page.evaluate(async () => {
+      const { createBrowserAdapter } = await import('/adapter.js');
+      const { readRecovery, listRecovery, discardRecovery } = await import('/recovery.js');
+      const { sealDocument, openDocument } = await import('/vault.js');
+      const { newProject } = await import('/document.js');
+      const user = { id: 'synthetic-save-order' };
+      const key = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+      const remote = new Map(), delayed = [], adapters = [];
+      let pause = false, offline = false, encryptions = 0;
+      const originalFetch = window.fetch, originalEncrypt = SubtleCrypto.prototype.encrypt;
+      SubtleCrypto.prototype.encrypt = function (algorithm, key, data) {
+        if (new TextDecoder().decode(algorithm.additionalData).includes('document-payload')) encryptions++;
+        return originalEncrypt.call(this, algorithm, key, data);
+      };
+      window.fetch = async (url, options) => {
+        if (typeof url !== 'string' || !url.startsWith('/api/documents')) return originalFetch(url, options);
+        const body = options.body ? JSON.parse(options.body) : null;
+        const id = url.split('/')[3] || body?.id;
+        if (options.method === 'GET') return Response.json(remote.get(id));
+        if (offline) throw new Error('Simulated disconnection');
+        if (pause) await new Promise(resolve => delayed.push(resolve));
+        const previous = remote.get(id);
+        if (previous && body.baseRevision !== previous.revision) return Response.json({ error: 'Conflict' }, { status: 409 });
+        const next = { id, revision: (previous?.revision || 0) + 1, sealed: body.sealed };
+        remote.set(id, next); return Response.json({ id, revision: next.revision });
+      };
+      const adapter = () => { const api = createBrowserAdapter({ user, vaultKey: key }); adapters.push(api); return api; };
+      const make = async (api, id) => { const p = { ...newProject(), id }; await api.newProject(p); return p; };
+      const local = id => readRecovery(user.id, id, key);
+      const confirmed = async id => (await openDocument(key, user.id, id, remote.get(id).sealed)).project;
+      async function wait(until) {
+        const end = Date.now() + 8000;
+        while (Date.now() < end) { const result = await until(); if (result) return result; await new Promise(resolve => setTimeout(resolve, 15)); }
+        throw new Error('Timed out waiting for an ordered save.');
+      }
+      const result = {};
+      try {
+        const api = adapter(), first = await make(api, 'first'), second = await make(api, 'second');
+        encryptions = 0;
+        await api.save({ ...first, title: 'Confirmed' });
+        result.encryptionsPerSave = encryptions;
+        result.sameEnvelope = (await local(first.id)).sealed.payload.iv === remote.get(first.id).sealed.payload.iv;
+        pause = true;
+        const older = api.autosave({ ...first, title: 'Older' }, null, [{ sequence: 1, text: 'one' }]);
+        await wait(() => delayed.length === 1);
+        const newer = api.autosave({ ...first, title: 'Newer' }, null, [{ sequence: 2, text: 'two' }]);
+        await wait(async () => (await local(first.id))?.project.title === 'Newer');
+        delayed.shift()(); await older; await wait(() => delayed.length === 1);
+        const intermediate = await local(first.id);
+        result.olderAcknowledgement = [intermediate.pending, intermediate.project.title, intermediate.revision === remote.get(first.id).revision, intermediate.journal.length];
+        pause = false; delayed.shift()(); await newer;
+        const final = await local(first.id);
+        result.completed = [final.pending, final.project.title, final.journal.length, (await confirmed(first.id)).title];
+        await api.autosave({ ...first, title: 'Invalid journal' }, null, [{ sequence: 3 }, { sequence: 9 }]).catch(() => {});
+        result.rejectedBatch = [(await api.loadEditHistory(first.id)).totalEvents, (await confirmed(first.id)).title];
+        offline = true;
+        await Promise.allSettled([api.save({ ...first, title: 'Offline first' }), api.save({ ...second, title: 'Offline second' })]);
+        offline = false;
+        try { await api.flush(); } catch {}
+        result.retry = [(await confirmed(first.id)).title, (await confirmed(second.id)).title];
+
+        const a = adapter(), b = adapter(), shared = await make(a, 'shared');
+        await b.selectDocument(shared.id);
+        pause = true;
+        const aWrite = a.save({ ...shared, title: 'Writer A' });
+        await wait(() => delayed.length === 1);
+        const aListing = (await listRecovery(user.id, key)).find(r => r.project.title === 'Writer A');
+        offline = true;
+        await b.save({ ...shared, title: 'Writer B' }).catch(() => {});
+        const both = await listRecovery(user.id, key);
+        result.overlappingDrafts = both.filter(r => r.project.id === shared.id).map(r => r.project.title).sort();
+        offline = false; pause = false; delayed.shift()(); await aWrite;
+        await b.flush().catch(() => {});
+        const remaining = await listRecovery(user.id, key);
+        result.foreignAcknowledgement = [(await confirmed(shared.id)).title, ...remaining.filter(r => r.project.id === shared.id).map(r => r.project.title).sort()];
+        result.staleDiscard = await discardRecovery(user.id, aListing);
+        const other = remaining.find(r => r.project.title === 'Writer B');
+        if (other) { await discardRecovery(user.id, other); result.discard = (await listRecovery(user.id, key)).filter(r => r.project.id === shared.id).length; }
+
+        // Legacy imports may use a different cloud row ID and manuscript ID.
+        const legacy = { ...newProject(), id: 'original-project' }, id = 'legacy-cloud-row';
+        remote.set(id, { id, revision: 1, sealed: await sealDocument(key, user.id, id, { project: legacy, journal: [] }) });
+        const imported = adapter(); await imported.selectDocument(id); encryptions = 0;
+        await imported.save({ ...legacy, title: 'Legacy keys' });
+        result.legacyIds = [(await confirmed(id)).title, (await local(legacy.id)).project.title, encryptions];
+      } finally {
+        pause = false; for (const release of delayed) release();
+        window.fetch = originalFetch; SubtleCrypto.prototype.encrypt = originalEncrypt;
+        for (const api of adapters) api.dispose();
+      }
+      return result;
+    });
+    console.log(JSON.stringify(results, null, 2));
+    assert.deepEqual(results, {
+      encryptionsPerSave: 1, sameEnvelope: true,
+      olderAcknowledgement: [true, 'Newer', true, 2], completed: [false, 'Newer', 2, 'Newer'], rejectedBatch: [2, 'Newer'],
+      retry: ['Offline first', 'Offline second'], overlappingDrafts: ['Writer A', 'Writer B'],
+      foreignAcknowledgement: ['Writer A', 'Writer B'], staleDiscard: false, discard: 0, legacyIds: ['Legacy keys', 'Legacy keys', 2]
+    });
+  } finally { await browser?.close(); await new Promise(resolve => server.close(resolve)); }
+})().catch(error => { console.error(error); process.exitCode = 1; });

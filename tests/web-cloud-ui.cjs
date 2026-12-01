@@ -121,12 +121,12 @@ const { createApplication } = require('../cloud/server.cjs');
     const { hashPassword } = require('../cloud/auth.cjs'), other = app.store.createUser('other-web@example.com', await hashPassword('otherpassword2026')); app.store.verify(other.id);
     const delayedProject = newProject(); delayedProject.title = 'Delayed private document';
     await page.evaluate(project => {
-      const prototype = Object.getPrototypeOf(crypto.subtle), original = prototype.encrypt; let payloads = 0;
+      const prototype = Object.getPrototypeOf(crypto.subtle), original = prototype.encrypt;
       window.delayedAdapter = window.wraiter;
       prototype.encrypt = async function(algorithm, ...args) {
         const result = await original.call(this, algorithm, ...args);
         const context = algorithm.additionalData && JSON.parse(new TextDecoder().decode(algorithm.additionalData));
-        if (context?.[2] === 'document-payload' && ++payloads === 2) { window.encryptionHeld = true; await new Promise(resolve => { window.releaseEncryption = () => { prototype.encrypt = original; resolve(); }; }); }
+        if (context?.[2] === 'document-payload' && !window.encryptionHeld) { window.encryptionHeld = true; await new Promise(resolve => { window.releaseEncryption = () => { prototype.encrypt = original; resolve(); }; }); }
         return result;
       };
       window.delayedWork = window.wraiter.newProject(project).then(() => { window.delayedResult = { ok: true }; }, error => { window.delayedResult = { ok: false, message: error.message }; });
@@ -137,7 +137,7 @@ const { createApplication } = require('../cloud/server.cjs');
     await page.locator('input[name=email]').fill(other.email); await page.locator('input[name=password]').fill('otherpassword2026'); await page.getByRole('button', { name: 'Sign in', exact: true }).click(); await library();
     await page.evaluate(() => window.releaseEncryption()); await page.waitForFunction(() => window.delayedResult); assert.equal((await page.evaluate(() => window.delayedResult)).ok, false);
     assert.equal(app.store.list(other.id).documents.length, 0, 'Old encryption finishing after disposal and B sign-in cannot upload into B'); assert.equal(app.store.db.prepare('SELECT 1 FROM documents WHERE user_id=? AND id=?').get(userId, delayedProject.id), undefined);
-    assert.equal(writes.find(item => item.body.id === delayedProject.id)?.user, userId, 'Delayed adapter request retains A even after global identity becomes B'); await library();
+    assert.ok(writes.filter(item => item.body.id === delayedProject.id).every(item => item.user === userId), 'A delayed save can only address its originating account'); await library();
     await page.getByRole('button', { name: 'New document', exact: true }).first().click(); await editor.waitFor();
     await editor.click(); await page.keyboard.insertText('Written only by the second synthetic account.');
     await page.getByRole('button', { name: 'Library', exact: true }).first().click(); await library();

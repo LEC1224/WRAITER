@@ -9,6 +9,7 @@ const { hashPassword } = require('../cloud/auth.cjs');
 const { setTimeout: delay } = require('node:timers/promises');
 
 const minutes = Number(process.argv.find(arg => arg.startsWith('--minutes='))?.slice(10) || 1);
+const slowSaves = process.argv.includes('--slow-save');
 assert.ok(Number.isFinite(minutes) && minutes > 0 && minutes <= 480, 'Choose a duration between 0 and 480 minutes.');
 const textOf = node => node?.text || (node?.content || []).map(textOf).join('');
 const manuscriptText = project => textOf(project.chapters[0].content);
@@ -38,7 +39,7 @@ async function recoveryRecord(page, key) {
   const password = 'synthetic-recovery-2026';
   const app = createApplication({ env: { WRAITER_DATA_DIR: data, WRAITER_ORIGIN: origin, WRAITER_SECURE_COOKIES: '0',
     WRAITER_STATIC_DIR: process.env.WRAITER_WEB_TEST_DIST }, sendMail: async () => { throw new Error('Unexpected email'); } });
-  let context, page, key, cycle = 0, closedTabs = 0, offlineEdits = 0;
+  let context, page, key, cycle = 0, closedTabs = 0, offlineEdits = 0, stalledRequests = 0;
   const errors = [], documents = [];
   try {
     await new Promise((resolve, reject) => app.server.once('error', reject).listen(port, '127.0.0.1', resolve));
@@ -75,6 +76,45 @@ async function recoveryRecord(page, key) {
       assert.deepEqual(recovery, cloud);
       return true;
     };
+    const replaceText = async text => { await editor().click(); await editor().press('ControlOrMeta+a'); await page.keyboard.insertText(text); };
+    async function closeDuringUpload(document) {
+      const first = 'An upload is still pending. ' + cycle, latest = 'Written while the upload was waiting. ' + cycle;
+      const row = () => app.store.document(user.id, document.id);
+      let held = false, release;
+      const path = '**/api/documents/' + document.id;
+      const waitForClose = new Promise(resolve => { release = resolve; });
+      await page.route(path, async route => {
+        if (route.request().method() === 'PUT') {
+          const writing = await openDocument(key, user.id, document.id, route.request().postDataJSON().sealed);
+          if (manuscriptText(writing.project) === first) {
+            held = true;
+            await waitForClose;
+            await route.abort().catch(() => {});
+            return;
+          }
+        }
+        await route.continue().catch(() => {});
+      });
+      try {
+        await replaceText(first);
+        await until(() => held, 'the first cloud request to be held');
+        await replaceText(latest);
+        if (stalledRequests % 2) await page.evaluate(() => window.wraiter.emitCommand('save'));
+        await until(async () => {
+          const record = await recoveryRecord(page, user.id + ':' + document.id);
+          if (!record?.pending) return false;
+          return manuscriptText((await openDocument(key, user.id, document.id, record.sealed)).project) === latest;
+        }, 'the second edit to reach local storage while the first upload is stalled');
+        assert.equal(manuscriptText((await openDocument(key, user.id, document.id, row().sealed)).project), document.text);
+        await page.close();
+      } finally { release(); if (!page.isClosed()) await page.unroute(path); }
+      await newPage(); await reopen(document.id);
+      assert.equal((await editor().innerText()).trim(), latest);
+      await page.evaluate(() => window.wraiter.emitCommand('save'));
+      await until(() => confirmed(document.id, latest), 'the recovered edits and journal after a stalled upload');
+      document.text = latest;
+      closedTabs++; stalledRequests++;
+    }
     await newPage();
     await page.goto(origin);
     await signIn();
@@ -94,10 +134,11 @@ async function recoveryRecord(page, key) {
         await reopen(document.id);
         assert.equal((await editor().innerText()).trim(), document.text);
       }
+      if (slowSaves && cycle % 47 === 0) await closeDuringUpload(document);
       const expected = 'Synthetic draft ' + (cycle + 1) + '. Åsa wrote “the café by the sea”. 🦊';
       const offline = cycle % 3 !== 0;
       if (offline) await context.setOffline(true);
-      await editor().click(); await editor().press('ControlOrMeta+a'); await page.keyboard.insertText(expected);
+      await replaceText(expected);
       if (offline) {
         offlineEdits++;
         await until(async () => {
@@ -115,9 +156,9 @@ async function recoveryRecord(page, key) {
       await until(() => confirmed(document.id, expected), 'matching cloud and recovery contents, journal and revision');
       assert.deepEqual(errors, []);
       document.text = expected; cycle++;
-      if (cycle % 15 === 0) console.log(JSON.stringify({ cycles: cycle, offlineEdits, closedTabs, elapsedMinutes: Math.round((Date.now() - start) / 6000) / 10 }));
+      if (cycle % 15 === 0) console.log(JSON.stringify({ cycles: cycle, offlineEdits, closedTabs, stalledRequests, elapsedMinutes: Math.round((Date.now() - start) / 6000) / 10 }));
     } while (Date.now() < deadline);
-    console.log(JSON.stringify({ passed: true, cycles: cycle, manuscripts: documents.length, offlineEdits, closedTabs, elapsedMs: Date.now() - start }));
+    console.log(JSON.stringify({ passed: true, cycles: cycle, manuscripts: documents.length, offlineEdits, closedTabs, stalledRequests, elapsedMs: Date.now() - start }));
   } finally {
     await context?.close();
     await new Promise(resolve => app.server.close(resolve));

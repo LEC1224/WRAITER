@@ -367,6 +367,16 @@ export default function App({ ContextMenu }) {
     }
   }
 
+  function queueDocumentSave(operation) {
+    const previous = pendingSave.current;
+    // The browser adapter orders its own uploads. Give newer writing to local
+    // encrypted recovery immediately, even while the first request is in flight.
+    const work = isWeb ? operation() : previous.then(operation);
+    const settled = work.catch(() => {});
+    pendingSave.current = isWeb ? Promise.all([previous, settled]).then(() => {}) : settled;
+    return work;
+  }
+
   const saveLocal = useCallback(async () => {
     clearTimeout(autosaveTimer.current);
     if (!projectRef.current || opening.current) return;
@@ -376,7 +386,7 @@ export default function App({ ContextMenu }) {
     if (locallySavedProjects.current.get(tabId) === captured) return;
     const history = historyRef.current, capturedBinding = bindingRef.current, format = capturedBinding?.format;
     setSaveState('saving');
-    const work = pendingSave.current.then(async () => api.autosave(captured, await encodeForSave(captured, format, history, capturedBinding, tabId), history?.events.slice(persistedHistory.current.get(captured.id) || 0) || [], tabId)).then(result => {
+    const work = queueDocumentSave(async () => api.autosave(captured, await encodeForSave(captured, format, history, capturedBinding, tabId), history?.events.slice(persistedHistory.current.get(captured.id) || 0) || [], tabId)).then(result => {
       locallySavedProjects.current.set(tabId, captured);
       const state = result.recoveryOnly ? 'recovery' : 'saved', error = result.needsReview ? 'Edits are safe in recovery. Use Save to review this file’s format compatibility.' : '';
       const resident = paneSnapshots.current.get(tabId);
@@ -396,7 +406,6 @@ export default function App({ ContextMenu }) {
     });
     pendingDocumentSaves.current.set(captured, work);
     work.finally(() => pendingDocumentSaves.current.delete(captured)).catch(() => {});
-    pendingSave.current = work.catch(() => {});
     return work;
   }, []);
   useEffect(() => isWeb ? api.registerSave?.(() => saveLocal()) : undefined, [saveLocal]);
@@ -482,14 +491,13 @@ export default function App({ ContextMenu }) {
     namedSave.current = true; setSavingNamed(true);
     let finished; namedSaveCompletion.current = new Promise(resolve => { finished = resolve; });
     clearTimeout(autosaveTimer.current);
-    await pendingSave.current;
+    if (!isWeb) await pendingSave.current;
     try {
       if (historyLoadError.current) throw new Error(historyLoadError.current);
       const captured = projectRef.current, history = historyRef.current;
       const target = !path || copy ? await api.chooseSaveTarget({ title: captured.title, format: bindingRef.current?.format || 'wraiter', copy }) : null;
       if ((!path || copy) && !target) return;
-      const work = pendingSave.current.then(async () => api.saveEncoded(captured, await encodeForSave(captured, target?.format || bindingRef.current?.format, history), target ? { token: target.token } : {}, history.events.slice(persistedHistory.current.get(captured.id) || 0)));
-      pendingSave.current = work.catch(() => {});
+      const work = queueDocumentSave(async () => api.saveEncoded(captured, await encodeForSave(captured, target?.format || bindingRef.current?.format, history), target ? { token: target.token } : {}, history.events.slice(persistedHistory.current.get(captured.id) || 0)));
       const result = await work;
       if (result?.chooseCopy) { namedSave.current = false; await saveNamed(true); return; }
       if (isWeb && result?.workspace && result?.project) await installWorkspace(result);

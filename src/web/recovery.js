@@ -2,7 +2,19 @@ import { openDocument, sealDocument } from '../cloud-vault.js';
 
 let connection;
 function database() {
-  if (!connection) connection = new Promise((resolve, reject) => { const opening = indexedDB.open('wraiter-cloud-recovery', 1); opening.onupgradeneeded = () => opening.result.createObjectStore('documents', { keyPath: 'key' }); opening.onsuccess = () => resolve(opening.result); opening.onerror = () => reject(new Error('Browser recovery storage is unavailable. Check your browser storage settings before editing.')); });
+  if (!connection) connection = new Promise((resolve, reject) => {
+    const opening = indexedDB.open('wraiter-cloud-recovery', 1);
+    opening.onupgradeneeded = () => opening.result.createObjectStore('documents', { keyPath: 'key' });
+    opening.onsuccess = () => {
+      const db = opening.result;
+      db.onversionchange = () => { db.close(); connection = undefined; };
+      resolve(db);
+    };
+    opening.onerror = () => {
+      connection = undefined;
+      reject(new Error('Browser recovery storage is unavailable. Check your browser storage settings before editing.'));
+    };
+  });
   return connection;
 }
 async function transaction(mode, run) {
@@ -10,18 +22,61 @@ async function transaction(mode, run) {
   return new Promise((resolve, reject) => { const tx = db.transaction('documents', mode), store = tx.objectStore('documents'); let value; run(store, result => { value = result; }); tx.oncomplete = () => resolve(value); tx.onerror = tx.onabort = () => reject(tx.error || new Error('Your browser could not preserve the recovery copy.')); });
 }
 function requireKey(key) { if (!key) throw new Error('Unlock your documents before accessing browser recovery.'); }
-export async function saveRecovery(userId, record, key) {
-  requireKey(key);
-  const projectId = record.project.id, sealed = await sealDocument(key, userId, projectId, { project: record.project, journal: record.journal || [] });
-  const stored = { key: `${userId}:${projectId}`, userId, projectId, sealed, revision: record.revision, cloudId: record.cloudId, pending: Boolean(record.pending), savedAt: new Date().toISOString() };
-  return transaction('readwrite', (store, done) => { store.put(stored); done(true); });
+const primaryKey = (userId, projectId) => `${userId}:${projectId}`;
+// Array keys share the existing object store without colliding with older string keys.
+const alternateKey = (userId, projectId, writer) => [userId, projectId, writer];
+
+export async function writeRecovery(userId, projectId, { sealed, revision, cloudId, pending, writer, continuedIV }) {
+  const key = primaryKey(userId, projectId);
+  return transaction('readwrite', store => {
+    const request = store.get(key);
+    request.onsuccess = () => {
+      const current = request.result;
+      if (current?.pending && current.writer !== writer && !(continuedIV && current.sealed?.payload?.iv === continuedIV)) {
+        const owner = current.writer || current.sealed?.payload?.iv || crypto.randomUUID();
+        store.put({ ...current, key: alternateKey(userId, projectId, owner), projectId });
+      }
+      store.delete(alternateKey(userId, projectId, writer));
+      store.put({ key, userId, projectId, sealed, revision, cloudId, pending, writer, savedAt: new Date().toISOString() });
+    };
+  });
 }
+
+export function confirmRecovery(userId, projectId, { writer, iv, baseRevision, cloudId, revision }) {
+  return transaction('readwrite', store => {
+    for (const key of [primaryKey(userId, projectId), alternateKey(userId, projectId, writer)]) {
+      const request = store.get(key);
+      request.onsuccess = () => {
+        const record = request.result;
+        if (!record?.pending || record.writer !== writer) return;
+        if (record.sealed?.payload?.iv === iv) {
+          if (Array.isArray(key)) store.delete(key);
+          else store.put({ ...record, cloudId, revision, pending: false });
+        } else if (record.revision === baseRevision) {
+          // A newer local draft by the same writer follows this acknowledged revision.
+          store.put({ ...record, cloudId, revision });
+        }
+      };
+    }
+  });
+}
+
 async function openRecovery(userId, record, key) {
   if (!record) return undefined;
   if (record.sealed) return { ...record, ...await openDocument(key, userId, record.projectId, record.sealed) };
   if (!record.project?.id) throw new Error('A browser recovery record could not be opened. Its stored copy has been preserved.');
-  await saveRecovery(userId, record, key);
-  return record;
+  const projectId = record.project.id;
+  const sealed = await sealDocument(key, userId, projectId, { project: record.project, journal: record.journal || [] });
+  await transaction('readwrite', store => {
+    const request = store.get(record.key);
+    request.onsuccess = () => {
+      const current = request.result;
+      if (!current || current.sealed) return;
+      const { project: _prose, journal: _history, ...metadata } = current;
+      store.put({ ...metadata, projectId, sealed });
+    };
+  });
+  return { ...record, projectId, sealed };
 }
 export async function readRecovery(userId, projectId, key) {
   requireKey(key);
@@ -31,7 +86,14 @@ export async function readRecovery(userId, projectId, key) {
 }
 export async function listRecovery(userId, key) {
   requireKey(key);
-  const records = await transaction('readonly', (store, done) => { const req = store.getAll(); req.onsuccess = () => done(req.result.filter(record => record.userId === userId)); });
+  const records = await transaction('readonly', (store, done) => {
+    const result = [];
+    for (const range of [IDBKeyRange.bound(userId + ':', userId + ';', false, true), IDBKeyRange.bound([userId], [userId, []])]) {
+      const request = store.getAll(range);
+      request.onsuccess = () => { for (const record of request.result) if (record.userId === userId) result.push(record); };
+    }
+    done(result);
+  });
   const opened = [];
   for (const record of records) {
     try { const value = await openRecovery(userId, record, key); if (value.pending) opened.push(value); }
@@ -39,4 +101,21 @@ export async function listRecovery(userId, key) {
   }
   return opened;
 }
-export function deleteRecovery(userId, projectId) { return transaction('readwrite', (store, done) => { store.delete(`${userId}:${projectId}`); done(true); }); }
+export function discardRecovery(userId, record) {
+  const projectId = record.projectId || record.project?.id;
+  if (record.userId !== userId || !projectId) throw new Error('This recovery copy belongs to a different document.');
+  const primary = primaryKey(userId, projectId), iv = record.sealed?.payload?.iv;
+  const owner = record.writer || iv || (Array.isArray(record.key) && record.key[2]);
+  return transaction('readwrite', (store, done) => {
+    done(false);
+    for (const key of owner ? [primary, alternateKey(userId, projectId, owner)] : [primary]) {
+      const request = store.get(key);
+      request.onsuccess = () => {
+        const current = request.result;
+        if (!current || current.userId !== userId) return;
+        const matches = iv ? current.sealed?.payload?.iv === iv : current.savedAt === record.savedAt && JSON.stringify(current) === JSON.stringify(record.raw);
+        if (matches) { store.delete(key); done(true); }
+      };
+    }
+  });
+}
