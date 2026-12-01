@@ -15,6 +15,7 @@ function filesForTarget(platform, arch) {
 
 async function afterPack({ appOutDir, electronPlatformName: platform, arch: builderArch, packager }) {
   const arch = Arch[builderArch];
+  if (platform === 'linux') await fs.chmod(path.join(appOutDir, 'AppRun'), 0o755);
   const resources = platform === 'darwin'
     ? path.join(appOutDir, packager.appInfo.productFilename + '.app', 'Contents', 'Resources')
     : path.join(appOutDir, 'resources');

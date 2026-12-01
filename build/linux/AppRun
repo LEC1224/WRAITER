@@ -1,0 +1,30 @@
+#!/bin/sh
+# Keep the AppImage's libraries and desktop resources local to this process.
+app_dir=${APPDIR:-$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)}
+export LD_LIBRARY_PATH="$app_dir/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export XDG_DATA_DIRS="$app_dir/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+if [ -d "$app_dir/usr/share/glib-2.0/schemas" ]; then
+  export GSETTINGS_SCHEMA_DIR="$app_dir/usr/share/glib-2.0/schemas"
+fi
+
+if ! command -v unshare >/dev/null 2>&1 || unshare -Ur true 2>/dev/null; then
+  exec "$app_dir/wraiter" "$@"
+fi
+
+# Chromium may still have a working sandbox helper. Let it try before showing
+# installation help. The Debian package installs the distribution integration.
+started=$(date +%s)
+"$app_dir/wraiter" "$@"
+status=$?
+if [ "$status" -ne 0 ] && [ "$(( $(date +%s) - started ))" -lt 15 ]; then
+  message="This system restricts the user namespaces Chromium uses for its sandbox. If WRAITER could not start, install the WRAITER .deb package on Debian or Ubuntu."
+  printf '%s\n' "$message" >&2
+  if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+    if command -v zenity >/dev/null 2>&1; then
+      zenity --error --title=WRAITER --text="$message" 2>/dev/null || true
+    elif command -v kdialog >/dev/null 2>&1; then
+      kdialog --title WRAITER --error "$message" 2>/dev/null || true
+    fi
+  fi
+fi
+exit "$status"

@@ -130,6 +130,9 @@
     "vite": "8.3.0"
   },
   "build": {
+    "toolsets": {
+      "appimage": "1.0.3"
+    },
     "appId": "studio.wraiter.desktop",
     "productName": "WRAITER",
     "directories": {
@@ -235,9 +238,7 @@
         "AppImage",
         "deb"
       ],
-      "executableArgs": [
-        "%F"
-      ],
+      "executableArgs": [],
       "artifactName": "WRAITER-${version}-Linux-${arch}.${ext}",
       "fileAssociations": [
         {
@@ -249,6 +250,10 @@
       ],
       "syncDesktopName": true,
       "extraFiles": [
+        {
+          "from": "build/linux/AppRun",
+          "to": "AppRun"
+        },
         "LICENSE",
         "THIRD-PARTY-NOTICES.md"
       ]
