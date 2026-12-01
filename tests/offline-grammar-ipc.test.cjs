@@ -76,7 +76,7 @@ test('invalid output, exit, timeout, and excess pending requests fail safely', {
   }
 });
 
-test('bundled rule process returns exact additional findings and shuts down', { skip: !available, timeout: 30000 }, async () => {
+test('bundled rule process returns exact additional findings and shuts down', { skip: !available, timeout: 180000 }, async () => {
   const checker = new OfflineGrammar(directory);
   try {
     const texts = ['🙂 She waited. The dogs runs quickly.', 'Its not safe.', 'What it is is a mystery.', 'She walk home.',

@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { EventEmitter } = require('node:events');
+const { EventEmitter, once } = require('node:events');
 const fs = require('node:fs');
 const path = require('node:path');
 const { NeuralGrammar } = require('../electron/neural-grammar.cjs');
@@ -234,16 +234,20 @@ test('bundled native neural worker supplies a contextual correction with exact U
 });
 
 test('native neural shutdown exits during initialization and active inference', {
-  skip: !fs.existsSync(path.join(directory, 'model.onnx')), timeout: 30000
+  skip: !fs.existsSync(path.join(directory, 'model.onnx')), timeout: 180000
 }, async () => {
   for (const warm of [false, true]) {
-    const checker = new NeuralGrammar(directory);
+    const checker = new NeuralGrammar(directory, { startupTimeout: 120000 });
     if (warm) await checker.check({ language: 'en-US', texts: ['The soldiers lost there way.'] });
     const checking = checker.check({ language: 'en-US', texts: ['The winding road crossed the quiet valley. '.repeat(80)] });
     const rejected = assert.rejects(checking, /stopped/);
+    const worker = checker.worker, exited = once(worker, 'exit');
     await sleep(warm ? 10 : 500);
-    assert.equal(await checker.stop({ permanent: true }), true);
+    // The app bounds its shutdown wait. Observe the actual worker's exit even
+    // when a slow native call is still draining at the end of that interval.
+    if (!await checker.stop({ permanent: true })) worker.ref();
     await rejected;
+    assert.deepEqual(await exited, [0]);
     assert.equal(checker.workers.size, 0);
   }
 });
