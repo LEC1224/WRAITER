@@ -128,6 +128,24 @@ const { launchBrowser } = require('./browser-launch.cjs');
         const title = reopened.currentProject().title;
         await reopened.flush();
         result.newerAfterLostResponse = [title, (await confirmed(fourth.id)).title, remote.get(fourth.id).revision, (await local(fourth.id)).pending];
+
+        const checkpointApi = adapter(), fifth = await make(checkpointApi, 'checkpoint-edits');
+        pause = true;
+        const checkpoint = checkpointApi.commitGitSnapshot(fifth, 'Before the next edit');
+        await wait(() => delayed.length === 1);
+        const written = { ...fifth, title: 'Edited during the checkpoint', historySequence: 1 };
+        const edit = checkpointApi.autosave(written, null, [{ sequence: 1, text: written.title }]);
+        await wait(async () => (await local(fifth.id))?.project.title === written.title);
+        pause = false; delayed.shift()();
+        await checkpoint; await edit;
+        const checkpointCloud = await confirmed(fifth.id), checkpointLocal = await local(fifth.id);
+        result.checkpointWithEdit = [checkpointCloud.title, checkpointCloud.snapshots?.map(item => item.name) || [],
+          checkpointLocal.project.snapshots?.map(item => item.name) || [], checkpointLocal.journal.length];
+        offline = true;
+        await checkpointApi.commitGitSnapshot(written, 'Offline checkpoint').catch(() => {});
+        offline = false;
+        await checkpointApi.flush();
+        result.offlineCheckpoint = (await confirmed(fifth.id)).snapshots.map(item => item.name);
       } finally {
         pause = false; for (const release of delayed) release();
         window.fetch = originalFetch; SubtleCrypto.prototype.encrypt = originalEncrypt;
@@ -141,7 +159,9 @@ const { launchBrowser } = require('./browser-launch.cjs');
       olderAcknowledgement: [true, 'Newer', true, 2], completed: [false, 'Newer', 2, 'Newer'], rejectedBatch: [2, 'Newer'],
       retry: ['Offline first', 'Offline second'], overlappingDrafts: ['Writer A', 'Writer B'],
       foreignAcknowledgement: ['Writer A', 'Writer B'], staleDiscard: false, discard: 0, legacyIds: ['Legacy keys', 'Legacy keys', 2],
-      missingReceipt: [2, false], newerAfterLostResponse: ['Typed while offline', 'Typed while offline', 3, false]
+      missingReceipt: [2, false], newerAfterLostResponse: ['Typed while offline', 'Typed while offline', 3, false],
+      checkpointWithEdit: ['Edited during the checkpoint', ['Before the next edit'], ['Before the next edit'], 1],
+      offlineCheckpoint: ['Before the next edit', 'Offline checkpoint']
     });
   } finally { await browser?.close(); await new Promise(resolve => server.close(resolve)); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -264,14 +264,12 @@ export function createBrowserAdapter({ user, vaultKey, sessionTag = getRequestSe
     async commitGitSnapshot(project, label, preserveRevision) {
       return serial(project.id, async () => {
         const entry = openEntry(project.id);
-        const next = { ...entry, project: saveCheckpoint({ ...project, snapshots: entry.project.snapshots }, label, null, preserveRevision) };
-        await sync(next);
-        if (entries.get(project.id) === entry) {
-          entry.revision = next.revision;
-          entry.cloudId = next.cloudId;
-          entry.project = { ...entry.project, snapshots: next.project.snapshots };
-        }
-        return browserHistory(next.project);
+        const checkpoint = saveCheckpoint({ ...project, snapshots: entry.project.snapshots }, label, null, preserveRevision);
+        // The saved version describes the instant the writer chose. Newer edits
+        // to the live manuscript must carry that version in their own recovery.
+        entry.project = { ...entry.project, snapshots: checkpoint.snapshots };
+        await sync(entry);
+        return browserHistory(checkpoint);
       });
     },
     async getGitRevision(revision) { return readCheckpoint(openEntry().project, revision); },
