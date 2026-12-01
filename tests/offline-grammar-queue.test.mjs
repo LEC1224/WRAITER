@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { checkAdvancedOffline, checkOffline } from '../src/offline-grammar-client.js';
+import { checkAdvancedOffline, checkOffline, currentDictionaryVersion } from '../src/offline-grammar-client.js';
 
 const settled = () => new Promise(resolve => setImmediate(resolve));
 function replaceGlobal(t, key, value) {
@@ -56,4 +56,33 @@ test('native grammar drains the active inference and sends only remaining live p
   await settled(); assert.deepEqual(calls[2].request, { texts: ['other pane'], language: 'en-GB' });
   calls[2].resolve([[]]); assert.deepEqual(await otherPane, [[]]);
   assert.equal(calls.length, 3);
+});
+
+test('switching accounts discards queued passages and keeps the new dictionary independent', async t => {
+  const requests = [], words = [];
+  let releaseDictionary, releaseEngine, worker;
+  const a = {
+    offlineDictionaryWords: () => new Promise(resolve => { releaseDictionary = resolve; }),
+    offlineGrammar: () => new Promise(resolve => { releaseEngine = resolve; })
+  };
+  const b = { offlineDictionaryWords: () => ['ManuscriptB'], offlineGrammar: ({ texts }) => { requests.push(texts); return [[]]; } };
+  replaceGlobal(t, 'window', { wraiter: a });
+  replaceGlobal(t, 'Worker', class {
+    constructor() { worker = this; }
+    postMessage(message) { words.push([message.texts, message.words]); queueMicrotask(() => this.onmessage({ data: { id: message.id, results: [[]] } })); }
+    terminate() {}
+  });
+  const previous = currentDictionaryVersion();
+  const obsolete = [checkOffline(['First A'], 'en-US', previous), checkOffline(['Queued A'], 'en-US', previous),
+    checkAdvancedOffline(['First A'], 'en-US'), checkAdvancedOffline(['Queued A'], 'en-US')];
+  const withdrawn = obsolete.map(work => assert.rejects(work, { name: 'AbortError' }));
+  await settled();
+  window.wraiter = b;
+  assert.notEqual(currentDictionaryVersion(), previous);
+  const spelling = checkOffline(['Only B'], 'en-US', currentDictionaryVersion()), grammar = checkAdvancedOffline(['Only B'], 'en-US');
+  releaseDictionary(['ManuscriptA']); releaseEngine([[]]);
+  await Promise.all(withdrawn);
+  assert.deepEqual(await spelling, [[]]); assert.deepEqual(await grammar, [[]]);
+  assert.deepEqual(words, [[['Only B'], ['ManuscriptB']]]); assert.deepEqual(requests, [['Only B']]);
+  worker.onerror({ message: 'Test worker closed' });
 });

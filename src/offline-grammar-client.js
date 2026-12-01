@@ -2,7 +2,7 @@ import { passageQueue } from './grammar-passage-queue.js';
 
 // A single shared worker prevents a second 20 MB grammar engine from being
 // loaded for every chapter or multitask pane.
-let worker, nextId = 0, dictionaryVersion = 0;
+let worker, nextId = 0, nextDictionaryVersion = 0;
 const waiting = new Map();
 const profiles = new WeakMap(), offline = {};
 
@@ -26,11 +26,15 @@ function getWorker() {
   return worker;
 }
 
-export function currentDictionaryVersion() { return dictionaryVersion; }
+const currentAPI = () => globalThis.window?.wraiter || offline;
+function requireCurrent(api) {
+  if (api !== currentAPI()) throw new DOMException('The grammar session changed.', 'AbortError');
+}
+export function currentDictionaryVersion() { return dictionaryProfile().version; }
 function dictionaryProfile() {
-  const api = globalThis.window?.wraiter || offline;
+  const api = currentAPI();
   if (!profiles.has(api)) {
-    const state = { api, listeners: new Set(), reading: null, updates: Promise.resolve() };
+    const state = { api, version: ++nextDictionaryVersion, listeners: new Set(), reading: null, updates: Promise.resolve() };
     profiles.set(api, state);
     // Chromium can also add a word directly from its native spelling menu.
     api.onOfflineDictionaryChanged?.(() => queueDictionaryUpdate(state).catch(() => {}));
@@ -61,7 +65,7 @@ function queueDictionaryUpdate(state, change) {
   const request = state.updates.then(change).then(async () => {
     state.reading = null;
     const words = await readDictionary(state);
-    dictionaryVersion++;
+    state.version = ++nextDictionaryVersion;
     for (const listener of state.listeners) listener(words);
     return words;
   });
@@ -79,29 +83,37 @@ export function addPersonalWord(word) { return changeDictionaryWord('addOfflineD
 export function updatePersonalWord(previous, word) { return changeDictionaryWord('updateOfflineDictionaryWord', previous, word); }
 export function removePersonalWord(word) { return changeDictionaryWord('removeOfflineDictionaryWord', word); }
 export function checkOffline(texts, language, version, signal) {
+  const state = dictionaryProfile();
   return basicQueue(signal, async () => {
-    const words = await personalDictionary().catch(() => []);
+    requireCurrent(state.api);
+    const words = await state.updates.then(() => readDictionary(state)).catch(() => []);
+    requireCurrent(state.api);
     signal?.throwIfAborted();
     const target = getWorker(), id = ++nextId;
     const cancel = () => { if (target === worker && waiting.has(id)) target.postMessage({ cancel: id }); };
     signal?.addEventListener('abort', cancel, { once: true });
     try {
-      return await new Promise((resolve, reject) => {
+      const results = await new Promise((resolve, reject) => {
         waiting.set(id, { resolve, reject });
         target.postMessage({ id, texts, language, words, dictionaryVersion: version });
       });
+      requireCurrent(state.api);
+      return results;
     } finally { waiting.delete(id); signal?.removeEventListener('abort', cancel); }
   });
 }
 
 export function checkAdvancedOffline(texts, language, signal) {
-  return deepQueue(signal, () => advancedResults(texts, language, signal));
+  const api = currentAPI();
+  return deepQueue(signal, () => advancedResults(api, texts, language, signal));
 }
 
-async function advancedResults(texts, language, signal) {
-  if (!globalThis.window?.wraiter?.offlineGrammar) throw new Error('The expanded local grammar engine is unavailable.');
+async function advancedResults(api, texts, language, signal) {
+  requireCurrent(api);
+  if (!api.offlineGrammar) throw new Error('The expanded local grammar engine is unavailable.');
   const safe = texts.map(text => text.replace(/[\p{L}\p{N}_]{128,}/gu, word => '\ufffc'.repeat(word.length)));
-  const batches = await globalThis.window.wraiter.offlineGrammar({ texts: safe, language }, signal);
+  const batches = await api.offlineGrammar({ texts: safe, language }, signal);
+  requireCurrent(api);
   signal?.throwIfAborted();
   if (!Array.isArray(batches) || batches.length !== texts.length) throw new Error('The expanded local grammar engine returned an invalid result.');
   return batches.map((items, index) => {
