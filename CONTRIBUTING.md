@@ -34,6 +34,8 @@ The separate profile keeps development drafts and settings away from your regula
 
 On macOS and Linux, run `npm ci` and `npm run build`, then launch with `WRAITER_USER_DATA="$PWD/tmp/dev-profile" npm start`.
 
+Build a Linux package with `npm run package -- --arch=x64 --target=deb` or `--target=AppImage`. Use `--arch=arm64` for ARM machines. Omit `--target` to build both formats. On a Mac, the same command with `--target=dmg` builds a disk image. Each build accepts `--output=directory` and prepares the offline grammar engines for the chosen architecture.
+
 The frontend is React with TipTap/ProseMirror. Electron's main process handles native operations through the preload bridge. Rebuild the frontend before launching Electron after a renderer change. `npm run dev` alone does not provide native desktop features.
 
 ## Validate your change

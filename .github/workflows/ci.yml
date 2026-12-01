@@ -17,7 +17,7 @@ jobs:
       matrix:
         runner: [windows-latest, ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-15-intel]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 35
+    timeout-minutes: 50
     env:
       ONNXRUNTIME_NODE_INSTALL: skip
     steps:
@@ -37,6 +37,9 @@ jobs:
       - name: Exercise the desktop editor and both offline engines
         if: runner.os != 'Linux'
         run: npm run test:platform
-      - name: Exercise the Linux desktop on a virtual display
+      - name: Install and exercise the Linux desktop package
         if: runner.os == 'Linux'
-        run: xvfb-run -a npm run test:platform
+        run: |
+          npm run package -- --target=deb --output=release/ci-linux
+          sudo apt-get install -y ./release/ci-linux/*.deb
+          WRAITER_EXECUTABLE=/opt/WRAITER/wraiter xvfb-run -a npm run test:platform

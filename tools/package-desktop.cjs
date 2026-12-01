@@ -9,11 +9,13 @@ async function main() {
   const mac = process.platform === 'darwin';
   if (!mac && process.platform !== 'linux') throw new Error('Build WRAITER on Windows, macOS or Linux.');
   const { values } = parseArgs({ options: {
-    arch: { type: 'string', default: process.arch }, output: { type: 'string' },
+    arch: { type: 'string', default: process.arch }, output: { type: 'string' }, target: { type: 'string' },
     'unsigned-preview': { type: 'boolean', default: false }
   } });
   const { arch } = values;
   if (!['arm64', 'x64'].includes(arch)) throw new Error('Choose x64 or arm64.');
+  const formats = mac ? ['dmg'] : ['AppImage', 'deb'];
+  if (values.target && !formats.includes(values.target)) throw new Error('Choose a package target: ' + formats.join(', ') + '.');
   const { version } = require('../package.json');
   await require('./prepare-offline-grammar.cjs').prepare({ arch });
   await require('./prepare-neural-grammar.cjs').prepare();
@@ -34,7 +36,8 @@ async function main() {
       ...(mac && (signed ? { identity: process.env.CSC_NAME, type: 'distribution' } : { identity: '-', hardenedRuntime: false, notarize: false }))
     }
   };
-  const artifacts = await build({ targets: (mac ? Platform.MAC : Platform.LINUX).createTarget(null, Arch[arch]), config, publish: 'never' });
+  const targets = (mac ? Platform.MAC : Platform.LINUX).createTarget(values.target ? [values.target] : null, Arch[arch]);
+  const artifacts = await build({ targets, config, publish: 'never' });
   for (const artifact of artifacts) console.log(artifact);
 }
 
