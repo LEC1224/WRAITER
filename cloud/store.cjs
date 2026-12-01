@@ -6,6 +6,8 @@ const { randomUUID } = require('node:crypto');
 const QUOTA = 1_000_000_000;
 const MAX_PAYLOAD_BYTES = 64 * 1024 * 1024 + 16;
 const MAX_METADATA_BYTES = 64 * 1024;
+const libraryTitle = 'CASE WHEN sealed IS NULL THEN title END';
+const libraryMetadata = "CASE WHEN json_valid(sealed) THEN json_quote(json_extract(sealed,'$.metadata')) END";
 class CloudError extends Error { constructor(status, message, code) { super(message); this.status = status; this.code = code; } }
 function object(value, keys, label) {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length !== keys.length || keys.some(key => !Object.hasOwn(value,key))) throw new CloudError(400,`Invalid ${label}. Reload the updated WRAITER app.`,'INVALID_ENCRYPTED_DATA');
@@ -57,6 +59,10 @@ class Store {
       CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY,value TEXT NOT NULL);
       INSERT OR IGNORE INTO metadata VALUES('schema','1');`);
     if (!this.db.prepare('PRAGMA table_info(documents)').all().some(column => column.name === 'sealed')) this.db.exec('ALTER TABLE documents ADD COLUMN sealed TEXT');
+    // Older writers also maintain this index through SQLite. Only the small
+    // encrypted header and public row fields are needed to open the library.
+    this.db.exec(`CREATE INDEX IF NOT EXISTS documents_library ON documents
+      (user_id,updated_at DESC,id,revision,bytes,${libraryTitle},sealed IS NOT NULL,${libraryMetadata})`);
     this.db.prepare("UPDATE metadata SET value='2' WHERE key='schema'").run();
   }
   transaction(action) { this.db.exec('BEGIN IMMEDIATE'); try { const value = action(); this.db.exec('COMMIT'); return value; } catch (error) { this.db.exec('ROLLBACK'); throw error; } }
@@ -103,12 +109,23 @@ class Store {
     });
   }
   list(userId) {
-    // Extract just the small encrypted header inside SQLite. Selecting every
-    // sealed payload here would load a near-quota library into Node memory.
-    const documents = this.db.prepare('SELECT id,CASE WHEN sealed IS NULL THEN title END AS title,sealed IS NOT NULL AS encrypted,CASE WHEN sealed IS NOT NULL THEN json_extract(sealed,\'$.metadata\') END AS metadata,revision,bytes,updated_at AS updatedAt FROM documents WHERE user_id=? ORDER BY updated_at DESC').all(userId).map(({title,encrypted,metadata,...row}) => encrypted ? { ...row,encrypted:true,metadata:JSON.parse(metadata) } : { ...row,legacy:true,title });
+    const records = this.db.prepare(`SELECT id,${libraryTitle} AS title,sealed IS NOT NULL AS encrypted,
+      ${libraryMetadata} AS metadata,revision,bytes,updated_at AS updatedAt
+      FROM documents WHERE user_id=? ORDER BY updated_at DESC,id`).all(userId);
+    const documents = records.map(({ title, encrypted, metadata, ...row }) => encrypted
+      ? { ...row, encrypted: true, metadata: JSON.parse(metadata) }
+      : { ...row, legacy: true, title });
     return { documents,usedBytes:this.used(userId),quotaBytes:this.quota };
   }
-  document(userId, id) { const row = this.db.prepare('SELECT * FROM documents WHERE user_id=? AND id=?').get(userId,id); if (!row) throw new CloudError(404, 'Document not found.'); const info = { id:row.id,revision:row.revision,bytes:row.bytes,updatedAt:row.updated_at }; return row.sealed === null ? { ...info,legacy:true,project:JSON.parse(row.project),journal:JSON.parse(row.journal) } : { ...info,sealed:JSON.parse(row.sealed) }; }
+  document(userId, id) {
+    const row = this.db.prepare('SELECT * FROM documents WHERE user_id=? AND id=?').get(userId,id);
+    if (!row) throw new CloudError(404, 'Document not found.');
+    const info = { id: row.id, revision: row.revision, bytes: row.bytes, updatedAt: row.updated_at };
+    if (row.sealed === null) return { ...info, legacy: true, project: JSON.parse(row.project), journal: JSON.parse(row.journal) };
+    // An unreadable envelope can still be downloaded exactly as it was stored.
+    try { return { ...info, sealed: JSON.parse(row.sealed) }; }
+    catch { return { ...info, sealed: row.sealed }; }
+  }
   save(userId, id, input, create = false) {
     encryptedInput(input);
     if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,200}$/.test(id)) throw new CloudError(400, 'Invalid cloud document identifier.');

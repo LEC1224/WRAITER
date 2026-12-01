@@ -67,6 +67,8 @@ test('library listing projects only encrypted metadata out of SQLite, without tr
   s.store.db.prepare=function(sql){
     const statement=original.call(this,sql);
     if(sql.includes('FROM documents WHERE user_id=? ORDER BY')){
+      const plan = original.call(this, 'EXPLAIN QUERY PLAN ' + sql).all('synthetic-id');
+      assert.ok(plan.some(step => step.detail.includes('COVERING INDEX documents_library')), 'Library reads use only the header index');
       const all=statement.all;
       statement.all=function(...args){const rows=all.apply(this,args);checked++;for(const row of rows){for(const field of ['sealed','project','journal'])assert.equal(Object.hasOwn(row,field),false,'full private packages must not cross the SQLite listing boundary');for(const value of Object.values(row))if(typeof value==='string')assert.ok(value.length<1000,'only the small encrypted metadata header should enter Node');}return rows;};
     }
@@ -78,6 +80,28 @@ test('library listing projects only encrypted metadata out of SQLite, without tr
   assert.equal(item.encrypted,true);assert.equal(item.id,project.id);assert.equal(item.revision,1);
   assert.deepEqual(item.metadata,(await s.request('/api/documents/'+project.id)).body.sealed.metadata);
   assert.ok(JSON.stringify(listed.body).length<1000);assert.ok(listed.body.usedBytes>1024*1024);
+});
+
+test('upgrading a library preserves unreadable rows and follows older clients updating the storage table', async t => {
+  const s = await setup(t), signed = await s.account('library-upgrade@example.test');
+  const userId = signed.body.user.id, project = makeProject();
+  const original = await s.seal(project), replacement = await s.seal({ ...project, title: 'Updated on an old client' });
+  s.store.db.exec('DROP INDEX documents_library');
+  const insert = s.store.db.prepare('INSERT INTO documents(id,user_id,title,project,journal,revision,bytes,updated_at,sealed) VALUES(?,?,?,?,?,?,?,?,?)');
+  const put = (id, value) => insert.run(id, userId, 'Encrypted document', '{}', '[]', 1, value.length, '2026-01-01', value);
+  put(project.id, JSON.stringify(original));
+  put('damaged', 'Unreadable synthetic envelope');
+  const upgraded = new Store(s.directory);
+  try {
+    const list = () => upgraded.list(userId).documents;
+    assert.deepEqual(list().find(item => item.id === project.id).metadata, original.metadata);
+    assert.equal(list().find(item => item.id === 'damaged').metadata, null);
+    assert.equal(upgraded.document(userId, 'damaged').sealed, 'Unreadable synthetic envelope');
+    s.store.db.prepare('UPDATE documents SET sealed=?,revision=2 WHERE user_id=? AND id=?').run(JSON.stringify(replacement), userId, project.id);
+    assert.deepEqual(list().find(item => item.id === project.id).metadata, replacement.metadata);
+    assert.equal(list().find(item => item.id === project.id).revision, 2);
+    assert.deepEqual(upgraded.document(userId, project.id).sealed, replacement);
+  } finally { upgraded.close(); }
 });
 test('settings discard credentials recursively and reset revokes old sessions',async t=>{const s=await setup(t);await s.account('writer@example.com');const saved=await s.request('/api/settings','PUT',{theme:'dark',apiKey:'secret-value',tasks:{chat:{provider:'openai',apiKey:'other-secret'}}});assert.equal(saved.status,200);assert.deepEqual(saved.body,{theme:'dark',tasks:{chat:{provider:'openai'}}});await s.request('/api/auth/forgot','POST',{email:'writer@example.com'});const token=new URLSearchParams(new URL(s.sent.at(-1).link).hash.slice(1)).get('token');assert.equal((await s.request('/api/auth/reset','POST',{token,password:'different123'})).status,200);assert.equal((await s.request('/api/auth/me')).status,401);assert.equal((await s.request('/api/auth/login','POST',{email:'writer@example.com',password:'lowercase123'})).status,401);assert.equal((await s.request('/api/auth/login','POST',{email:'writer@example.com',password:'different123'})).status,200);});
 test('browser account binding rejects cross-tab cookie changes before private reads, mutations or sign-out',async t=>{
