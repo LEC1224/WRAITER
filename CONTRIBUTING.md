@@ -125,3 +125,14 @@ Remove-Item Env:WRAITER_EXECUTABLE
 `npm run package:store` is the separate Microsoft Store route: an unsigned MSIX with exact public Partner Center identifiers, packed and validated by the installed Windows SDK. It does not use personal Authenticode credentials or change Windows certificate/security settings. `npm run test:store` needs `WRAITER_EXECUTABLE` set to its `win-unpacked/WRAITER.exe`; it uses an isolated profile with Git unavailable, synthetic writing and captured external links. It does not register/install the MSIX, send reports or call a live provider. See [Microsoft Store preparation](docs/MICROSOFT-STORE.md) for remaining registered-package, WACK, reviewer and owner steps.
 
 Regenerate logos with `npm run store:assets` and screenshots with `npm run store:screenshots`. These use installed Microsoft Edge and the actual Store runtime respectively. Source screenshots contain only the app's synthetic sample and no fake AI results.
+
+## Release checksums
+
+Collect the two Windows executables, both Mac disk images, both Linux AppImages, both Debian packages, the reserved-identity Store MSIX and the standalone cloud ZIP in one directory. The filenames use the version from `package.json`.
+
+```sh
+npm run release:checksums -- ./release/downloads
+npm run release:checksums -- ./release/downloads --verify
+```
+
+The first command streams each file and writes a standard SHA-256 manifest. The second reads the files again and compares the complete manifest. Add `--json` for the filenames, exact byte counts and digests used when checking release uploads.

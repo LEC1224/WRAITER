@@ -30,6 +30,7 @@
     "store:assets": "node tools/store-assets.cjs",
     "store:screenshots": "node tools/store-screenshots.cjs",
     "verify:windows-release": "node tools/verify-windows-release.cjs",
+    "release:checksums": "node tools/release-checksums.cjs",
     "test": "node tools/check.cjs --suite unit",
     "lint": "oxlint src electron cloud tools tests vite.config.js vite.web.config.js",
     "check": "node tools/check.cjs",
