@@ -7,6 +7,7 @@ const crypto = require('node:crypto');
 const JSZip = require('jszip');
 const tar = require('tar');
 const { developmentGrammarDirectory, javaExecutable } = require('../electron/offline-grammar.cjs');
+const { matchesFile, writeIfChanged } = require('./verified-dependency.cjs');
 const root = path.resolve(__dirname, '..');
 const recipe = require('./local-grammar/dependencies.json');
 const hunspellChecksums = require('./local-grammar/hunspell-checksums.json');
@@ -65,14 +66,7 @@ async function writeInside(directory, name, data) {
   const target = path.resolve(directory, name);
   if (!target.startsWith(path.resolve(directory) + path.sep)) throw new Error('Unsafe dependency archive path.');
   await fs.mkdir(path.dirname(target), { recursive: true });
-  const previous = await fs.readFile(target).catch(error => error.code === 'ENOENT' ? null : Promise.reject(error));
-  if (previous && previous.equals(data)) return;
-  await fs.writeFile(target, data);
-}
-async function copyIfChanged(source, target) {
-  const data = await fs.readFile(source);
-  const previous = await fs.readFile(target).catch(error => error.code === 'ENOENT' ? null : Promise.reject(error));
-  if (!previous || !previous.equals(data)) await fs.writeFile(target, data);
+  await writeIfChanged(target, data);
 }
 async function verifyHunspellMembers(directory, files) {
   if (!files || typeof files !== 'object' || Array.isArray(files) || Object.keys(files).length < 1) throw new Error('Invalid dictionary checksum manifest.');
@@ -89,10 +83,15 @@ async function verifyHunspellArchive(file) {
   // Gitiles can repack an archive differently on each request. Pin the hash of
   // every extracted file, not the gzip stream's incidental metadata.
   const scratch = await fs.mkdtemp(path.join(base, 'hunspell-extract-'));
-  await tar.x({ file, cwd: scratch, strict: true, maxEntrySize: 32 * 1024 * 1024, maxDecompressionRatio: 20,
-    filter: (name, entry) => Object.hasOwn(files, name) && entry.type === 'File' });
-  await verifyHunspellMembers(scratch, files);
-  return scratch;
+  try {
+    await tar.x({ file, cwd: scratch, strict: true, maxEntrySize: 32 * 1024 * 1024, maxDecompressionRatio: 20,
+      filter: (name, entry) => Object.hasOwn(files, name) && entry.type === 'File' });
+    await verifyHunspellMembers(scratch, files);
+    return scratch;
+  } catch (error) {
+    await fs.rm(scratch, { recursive: true, force: true });
+    throw error;
+  }
 }
 async function prepareDictionaries(payload) {
   const spec = recipe.hunspell, destination = path.join(payload, 'dictionaries');
@@ -116,10 +115,18 @@ async function prepareDictionaries(payload) {
   }
   if (!scratch) {
     const candidate = path.join(cache, `${spec.file}.download-${crypto.randomUUID()}`);
-    await fs.writeFile(candidate, await download(spec.url));
-    scratch = await verifyHunspellArchive(candidate);
-    await fs.copyFile(candidate, archive);
+    try {
+      await fs.writeFile(candidate, await download(spec.url));
+      scratch = await verifyHunspellArchive(candidate);
+      await fs.rename(candidate, archive);
+    } finally { await fs.rm(candidate, { force: true }); }
   }
+  try {
+    await installDictionaries(scratch, destination, sourceZip, payload, spec, notices, sourceNames);
+    await writeIfChanged(marker, manifestHash);
+  } finally { await fs.rm(scratch, { recursive: true, force: true }); }
+}
+async function installDictionaries(scratch, destination, sourceZip, payload, spec, notices, sourceNames) {
   await fs.mkdir(destination, { recursive: true });
   for (const name of spec.binaries) await fs.copyFile(path.join(scratch, name), path.join(destination, name));
   const zip = new JSZip(), date = new Date('1980-01-01T00:00:00Z');
@@ -129,8 +136,7 @@ async function prepareDictionaries(payload) {
     zip.file(name, data, { date });
     if (notices.includes(name) || name.startsWith('README_')) await writeInside(path.join(payload, 'notices', 'hunspell'), name, data);
   }
-  await fs.writeFile(sourceZip, await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE', compressionOptions: { level: 6 } }));
-  await fs.writeFile(marker, manifestHash);
+  await writeIfChanged(sourceZip, await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE', compressionOptions: { level: 6 } }));
 }
 async function prepareRuntime(spec, payload, platform) {
   const runtime = path.join(payload, 'runtime');
@@ -167,32 +173,40 @@ async function prepare({ platform = process.platform, arch = process.arch } = {}
   await fs.mkdir(payload, { recursive: true });
   const jars = recipe.artifacts.map(item => ({ ...item, url: mavenUrl(item) }));
   await pool([...jars, ...recipe.sources], 6, async item => {
-    const bytes = await cached(item);
-    const directory = jars.includes(item) ? 'lib' : 'sources';
-    let installed = bytes;
+    validateFile(item.file);
+    const isJar = jars.includes(item);
+    const directory = path.join(payload, isJar ? 'lib' : 'sources');
+    const target = path.join(directory, item.file);
     if (item.excludeResources) {
       if (item.file !== 'language-en-6.8.jar' || item.excludeResources.length !== 1 || item.excludeResources[0] !== 'org/languagetool/resource/en/spelling_correction_model.bin') throw new Error('Invalid language resource exclusion.');
-      const modified = await JSZip.loadAsync(bytes);
-      if (!modified.file(item.excludeResources[0])) throw new Error('The excluded language resource was not found.');
-      modified.remove(item.excludeResources[0]);
-      installed = await modified.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE', compressionOptions: { level: 6 } });
-      if (hash(installed) !== item.derivedSha256) throw new Error('Checksum mismatch for the repacked language rules.');
     }
-    await writeInside(path.join(payload, directory), item.file, installed);
-    if (directory === 'lib') {
-      const zip = await JSZip.loadAsync(bytes);
+    let installed;
+    if (!await matchesFile(target, item.excludeResources ? item.derivedSha256 : item.sha256)) {
+      installed = await cached(item);
+      if (item.excludeResources) {
+        const modified = await JSZip.loadAsync(installed);
+        if (!modified.file(item.excludeResources[0])) throw new Error('The excluded language resource was not found.');
+        modified.remove(item.excludeResources[0]);
+        installed = await modified.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE', compressionOptions: { level: 6 } });
+        if (hash(installed) !== item.derivedSha256) throw new Error('Checksum mismatch for the repacked language rules.');
+      }
+      await writeInside(directory, item.file, installed);
+    }
+    if (isJar) {
+      const zip = await JSZip.loadAsync(installed || await fs.readFile(target));
       const names = Object.keys(zip.files).filter(name => /^(?:META-INF\/)?(?:LICENSE|NOTICE|COPYING)(?:[.-]|$)/i.test(name) && !zip.files[name].dir);
       for (const name of names) await writeInside(path.join(payload, 'notices', 'jars', item.artifact), path.basename(name), await zip.file(name).async('nodebuffer'));
     }
   });
   await prepareRuntime(spec, payload, platform);
   await prepareDictionaries(payload);
-  await fs.cp(path.join(__dirname, 'local-grammar', 'notices'), path.join(payload, 'notices'), { recursive: true });
-  await copyIfChanged(path.join(__dirname, 'local-grammar', 'WraiterGrammar.jar'), path.join(payload, 'WraiterGrammar.jar'));
-  await copyIfChanged(path.join(__dirname, 'local-grammar', 'WraiterGrammar.java'), path.join(payload, 'WraiterGrammar.java'));
-  await copyIfChanged(path.join(__dirname, 'local-grammar', 'RuleChunker.java'), path.join(payload, 'RuleChunker.java'));
-  await copyIfChanged(path.join(__dirname, 'local-grammar', 'dependencies.json'), path.join(payload, 'dependencies.json'));
-  await copyIfChanged(path.join(__dirname, 'local-grammar', 'hunspell-checksums.json'), path.join(payload, 'hunspell-checksums.json'));
+  const resources = path.join(__dirname, 'local-grammar');
+  for (const name of await fs.readdir(path.join(resources, 'notices'))) {
+    await writeInside(path.join(payload, 'notices'), name, await fs.readFile(path.join(resources, 'notices', name)));
+  }
+  for (const name of ['WraiterGrammar.jar', 'WraiterGrammar.java', 'RuleChunker.java', 'dependencies.json', 'hunspell-checksums.json']) {
+    await writeInside(payload, name, await fs.readFile(path.join(resources, name)));
+  }
   console.log(`Prepared local spelling and grammar resources in ${payload}.`);
 }
 

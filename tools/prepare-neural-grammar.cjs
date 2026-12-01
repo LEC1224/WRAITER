@@ -2,7 +2,8 @@
 // Build-time only: installed applications never fetch these weights.
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const crypto = require('node:crypto');
+const { createReadStream } = require('node:fs');
+const { matchesFile, writeVerified, writeIfChanged } = require('./verified-dependency.cjs');
 const root = path.resolve(__dirname, '..');
 const revision = '2232e0ef109dd12e11e2c74b565b7318e36379e4';
 const source = 'https://huggingface.co/deepquillapp/gector-grammar';
@@ -13,13 +14,6 @@ const files = [
   ['verb-form-vocab.txt', '5906804ec8a1acd8cbfc2918522bf429ce5edded8bbc46ffc2be861d280d3abf', 4390076],
   ['README.md', 'd5833dc1ec88d4655c3a0cd6dd8f6439767d0a6e4908faa1a31d27d0cb767f4a', 2683],
 ];
-const hash = data => crypto.createHash('sha256').update(data).digest('hex');
-async function checked(file, checksum, size) {
-  const info = await fs.stat(file).catch(error => { if (error.code === 'ENOENT') return null; throw error; });
-  if (!info || info.size !== size) return null;
-  const data = await fs.readFile(file);
-  return hash(data) === checksum ? data : null;
-}
 async function prepare() {
   const cache = path.join(root, 'build', 'neural-grammar-cache');
   const output = path.join(root, 'build', 'neural-grammar');
@@ -27,22 +21,20 @@ async function prepare() {
   await fs.mkdir(output, { recursive: true });
   for (const [name, checksum, size] of files) {
     const destination = path.join(output, name === 'README.md' ? 'MODEL-CARD.md' : name);
-    if (await checked(destination, checksum, size)) continue;
-    let data = await checked(path.join(cache, name), checksum, size);
-    if (!data) {
+    if (await matchesFile(destination, checksum, size)) continue;
+    const cached = path.join(cache, name);
+    if (!await matchesFile(cached, checksum, size)) {
       console.log('Fetching pinned neural grammar dependency ' + name);
       const response = await fetch(source + '/resolve/' + revision + '/' + name, { signal: AbortSignal.timeout(300000) });
       if (!response.ok) throw new Error('Neural grammar download failed (' + response.status + '): ' + name);
-      data = Buffer.from(await response.arrayBuffer());
-      if (data.length !== size || hash(data) !== checksum) throw new Error('Neural grammar checksum mismatch: ' + name);
-      await fs.writeFile(path.join(cache, name), data);
+      await writeVerified(response.body, cached, checksum, size);
     }
-    await fs.writeFile(destination, data);
+    await writeVerified(createReadStream(cached), destination, checksum, size);
   }
   for (const name of ['Apache-2.0.txt', 'RoBERTa-MIT.txt', 'NEURAL-NOTICE.txt']) {
-    await fs.copyFile(path.join(root, 'tools', 'grammar-model', 'licenses', name), path.join(output, name));
+    await writeIfChanged(path.join(output, name), await fs.readFile(path.join(root, 'tools', 'grammar-model', 'licenses', name)));
   }
-  await fs.writeFile(path.join(output, 'manifest.json'), JSON.stringify({
+  await writeIfChanged(path.join(output, 'manifest.json'), JSON.stringify({
     model: 'deepquillapp/gector-grammar', source, revision, license: 'Apache-2.0',
     files: files.map(([name, sha256, bytes]) => ({ name: name === 'README.md' ? 'MODEL-CARD.md' : name, sha256, bytes }))
   }, null, 2) + '\n');
