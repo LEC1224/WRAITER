@@ -1,6 +1,7 @@
 const fs = require('node:fs/promises');
 const { createReadStream, createWriteStream } = require('node:fs');
 const { randomUUID } = require('node:crypto');
+const { execFileSync } = require('node:child_process');
 const path = require('node:path');
 const { Readable } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
@@ -60,17 +61,19 @@ async function main() {
   lock.packages[''].version = version;
   const output = path.join(root, 'tmp');
   await fs.mkdir(output, { recursive: true });
-  const web = path.join(root, 'dist-web');
-  try { await verifyBrowserBuild(web); }
-  catch (error) { throw new Error('Run npm run build:web before packaging. ' + error.message); }
   const staging = await fs.mkdtemp(path.join(output, 'cloud-release-' + version + '-'));
+  const web = path.join(staging, 'browser-build');
   const archive = path.join(output, 'WRAITER-Cloud-' + version + '.zip');
   const partial = archive + '.' + randomUUID() + '.partial';
   try {
+    const vite = path.join(path.dirname(require.resolve('vite/package.json')), 'bin', 'vite.js');
+    execFileSync(process.execPath, [vite, 'build', '--config', 'vite.web.config.js', '--outDir', web], { cwd: root, stdio: 'inherit' });
     await fs.mkdir(path.join(staging, 'cloud'));
     for (const name of runtimeFiles) await fs.copyFile(path.join(cloud, name), path.join(staging, 'cloud', name));
     await copyPublicTree(path.join(cloud, 'ops'), path.join(staging, 'cloud', 'ops'));
     await copyPublicTree(web, path.join(staging, 'dist-web'));
+    await verifyBrowserBuild(path.join(staging, 'dist-web'));
+    await fs.rm(web, { recursive: true, force: true });
     for (const name of ['LICENSE', 'THIRD-PARTY-NOTICES.md']) await fs.copyFile(path.join(root, name), path.join(staging, name));
     await fs.writeFile(path.join(staging, 'package.json'), JSON.stringify(manifest, null, 2) + '\n');
     await fs.writeFile(path.join(staging, 'package-lock.json'), JSON.stringify(lock, null, 2) + '\n');
