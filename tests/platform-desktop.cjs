@@ -17,7 +17,8 @@ async function main() {
   const env = { ...process.env, WRAITER_USER_DATA: profile };
   delete env.ELECTRON_RUN_AS_NODE;
   const args = [...(executablePath ? [] : [root]), file];
-  const launch = () => _electron.launch({ executablePath, args, env, timeout: 90000 });
+  const chromiumSandbox = process.platform === 'linux' && process.getuid() !== 0;
+  const launch = () => _electron.launch({ executablePath, args, env, chromiumSandbox, timeout: 90000 });
   let application;
   try {
     application = await launch();
@@ -29,6 +30,7 @@ async function main() {
     const runtime = await application.evaluate(({ app }) => ({ os: process.platform, arch: process.arch, version: app.getVersion(), packaged: app.isPackaged }));
     assert.equal(runtime.version, require('../package.json').version);
     if (executablePath) assert.equal(runtime.packaged, true);
+    if (chromiumSandbox) assert.equal(await application.evaluate(({ app }) => app.commandLine.hasSwitch('no-sandbox')), false);
     const boot = await page.evaluate(() => window.wraiter.boot());
     assert.equal(boot.prefs.hotkeys.save, runtime.os === 'darwin' ? 'Meta+S' : 'Ctrl+S');
     assert.equal(await page.evaluate(() => window.wraiter.os), runtime.os);
