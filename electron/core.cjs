@@ -1,6 +1,7 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const { samePath } = require('./file-path.cjs');
 const { setTimeout: delay } = require('node:timers/promises');
 const { validatedProjectJSON, validateProject, validateRequest, buildPrompt, cleanResult, contextBefore, MAX_DOCUMENT_BYTES, DEFAULT_SUGGESTION_COUNTS, getSuggestionCounts, getSuggestionLimit } = require('./document-core.cjs');
 
@@ -89,7 +90,6 @@ async function writeSnapshot(file, data, previous = null, backup = false) {
   if (!unchanged) await atomicWrite(file, data, backup);
   return { path: file, hash: fingerprint };
 }
-const samePath = (a, b) => Boolean(a && b && (process.platform === 'win32' ? path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase() : path.resolve(a) === path.resolve(b)));
 function safeFilename(title) { return String(title || 'Untitled').replace(/[<>:"/\\|?*\x00-\x1f]/g, '').replace(/[ .]+$/, '').slice(0, 100) || 'Untitled'; }
 // Call store operations through one queue. The project identifier rejects delayed renderer saves after a document switch.
 class DocumentStore {

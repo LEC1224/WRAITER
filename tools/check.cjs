@@ -22,8 +22,8 @@ const suites = {
     desktop: ['history-recovery-ui', 'branch-merge-ui', 'journal-burst-ui'] },
   web: { description: 'Hosted editor, account access, encryption and mobile', units: /^(cloud|alternate-origin|suggestions|web-)/,
     browser: ['web-development', 'web-save-order-ui'], web: ['web-account-access-ui', 'web-cloud-ui', 'cloud-mobile-ui', 'web-grammar-ui'] },
-  platform: { description: 'Desktop launch, associations, fonts and bundled engines', units: /^(file-open|desktop-backend|verified-dependency|windows-release|store-package)/,
-    desktop: ['platform-desktop'] }
+  platform: { description: 'Desktop launch, associations, fonts and bundled engines', units: /^(file-open|desktop-backend|linux-launcher|verified-dependency|windows-release|store-package)/,
+    desktop: ['platform-desktop', 'file-open-ui'] }
 };
 
 function plan(selected, unitOnly = false) {

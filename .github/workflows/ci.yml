@@ -43,3 +43,4 @@ jobs:
           npm run package -- --target=deb --output=release/ci-linux
           sudo apt-get install -y ./release/ci-linux/*.deb
           WRAITER_EXECUTABLE=/opt/WRAITER/wraiter xvfb-run -a npm run test:platform
+          WRAITER_TEST_DESKTOP_FILE=/usr/share/applications/wraiter.desktop WRAITER_EXECUTABLE=/opt/WRAITER/wraiter xvfb-run -a node tests/file-open-ui.cjs

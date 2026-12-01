@@ -33,3 +33,17 @@ test('multiple requests retain their order and duplicate paths are coalesced', (
   assert.deepEqual(documentArguments(['WRAITER.exe', ...expected, 'First.wraiter'], directory), expected);
   if (process.platform === 'win32') assert.deepEqual(documentArguments(['WRAITER.exe', expected[0], expected[0].toUpperCase()], directory), [expected[0]]);
 });
+
+test('Unicode filenames are coalesced only when they identify the same file on this volume', async t => {
+  const fs = require('node:fs/promises');
+  const { samePath } = require('../electron/file-path.cjs');
+  const directory = await fs.mkdtemp(path.join(require('node:os').tmpdir(), 'wraiter-paths-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const first = path.join(directory, 'Änne.wraiter'), second = path.join(directory, 'A\u0308nne.wraiter');
+  await fs.writeFile(first, 'first');
+  let distinct = true;
+  try { await fs.writeFile(second, 'second', { flag: 'wx' }); }
+  catch (error) { if (error.code !== 'EEXIST') throw error; distinct = false; }
+  assert.equal(samePath(first, second), !distinct);
+  assert.deepEqual(documentArguments(['wraiter', first, second], directory), distinct ? [first, second] : [first]);
+});

@@ -2,7 +2,7 @@ const { _electron } = require('playwright');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { spawn } = require('node:child_process');
+const { execFileSync, spawn } = require('node:child_process');
 const root = path.resolve(__dirname, '..'), output = path.join(root, 'test-output');
 const project = (id, title, text) => ({ format: 'wraiter', version: 1, id, title, language: 'en-US', chapters: [{ id: id + '-chapter', title: 'Opening', content: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] } }] });
 const waitFor = async (fn, label) => { const until = Date.now() + 30000; while (Date.now() < until) { if (await fn()) return; await new Promise(resolve => setTimeout(resolve, 100)); } throw new Error(label); };
@@ -25,12 +25,13 @@ const waitFor = async (fn, label) => { const until = Date.now() + 30000; while (
     page = await application.firstWindow(); page.on('pageerror', error => errors.push(error.message));
     await page.getByRole('textbox', { name: 'Manuscript editor', exact: true }).waitFor({ timeout: 30000 });
   };
-  const shellOpen = targets => new Promise((resolve, reject) => {
-    const child = spawn(executable, [...prefix, ...targets], { cwd: documents, env, windowsHide: true, stdio: 'ignore' });
-    const timeout = setTimeout(() => { child.kill(); reject(new Error('The second instance did not exit.')); }, 30000);
+  const launchFiles = (program, args) => new Promise((resolve, reject) => {
+    const child = spawn(program, args, { cwd: documents, env, windowsHide: true, stdio: 'ignore' });
+    const timeout = setTimeout(() => { child.kill(); reject(new Error(path.basename(program) + ' did not finish opening the files.')); }, 30000);
     child.once('error', error => { clearTimeout(timeout); reject(error); });
-    child.once('exit', code => { clearTimeout(timeout); code === 0 ? resolve() : reject(new Error('Second instance exited with ' + code)); });
+    child.once('exit', code => { clearTimeout(timeout); code === 0 ? resolve() : reject(new Error(path.basename(program) + ' exited with ' + code)); });
   });
+  const shellOpen = targets => launchFiles(executable, [...prefix, ...targets]);
   const boot = () => page.evaluate(() => window.wraiter.boot());
   const editor = () => page.getByRole('textbox', { name: 'Manuscript editor', exact: true });
   const active = target => waitFor(async () => (await boot()).path === target && !await page.locator('.workspace').evaluate(element => element.inert), 'Did not open ' + target);
@@ -71,6 +72,22 @@ const waitFor = async (fn, label) => { const until = Date.now() + 30000; while (
     assert.equal((await boot()).workspace.tabs.length, 5);
     await assert.rejects(page.evaluate(target => window.wraiter.openExternalFile(target), files[0]), /no longer waiting to be opened/);
     checks.push('Missing and malformed files show an error without replacing the current project or blocking later requests.');
+
+    if (process.platform === 'darwin' && process.env.WRAITER_EXECUTABLE) {
+      const bundle = path.resolve(executable, '../../..');
+      assert.equal(path.extname(bundle), '.app');
+      await launchFiles('/usr/bin/open', ['-a', bundle, files[0]]);
+      await active(files[0]);
+      assert.equal((await boot()).workspace.tabs.length, 5);
+      assert.match(await editor().innerText(), /Immediate unsaved edit/);
+      checks.push('macOS Launch Services reopened the existing Unicode manuscript tab with its saved edits.');
+    } else if (process.platform === 'linux' && process.env.WRAITER_TEST_DESKTOP_FILE) {
+      const desktopFile = await fs.realpath(process.env.WRAITER_TEST_DESKTOP_FILE);
+      assert.equal(execFileSync('xdg-mime', ['query', 'filetype', files[0]], { encoding: 'utf8', timeout: 10000 }).trim(), 'application/x-wraiter');
+      await launchFiles('gio', ['launch', desktopFile, files[0]]);
+      await active(files[0]);
+      checks.push('The installed MIME definition recognized a Unicode filename and GIO opened it through the desktop entry.');
+    }
 
     await close();
     await fs.writeFile(path.join(userData, 'settings.json'), JSON.stringify({ setupComplete: false, tutorialComplete: true, enabled: false, startup: 'new' }));

@@ -1,5 +1,6 @@
 const path = require('node:path');
 const { fileURLToPath } = require('node:url');
+const { samePath } = require('./file-path.cjs');
 
 // Electron's development launcher adds the application directory after the exe.
 // Explorer supplies ordinary argv entries, with quoting already removed.
@@ -15,7 +16,9 @@ function documentArguments(argv, workingDirectory, defaultApp = false) {
     if (path.extname(target).toLowerCase() !== '.wraiter') continue;
     const absolute = path.resolve(workingDirectory, target);
     const key = process.platform === 'win32' ? absolute.toLowerCase() : absolute;
-    if (!seen.has(key)) { seen.add(key); files.push(absolute); }
+    if (seen.has(key) || (process.platform === 'darwin' && files.some(file => samePath(file, absolute)))) continue;
+    seen.add(key);
+    files.push(absolute);
   }
   return files;
 }
