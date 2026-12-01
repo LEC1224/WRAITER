@@ -2,6 +2,12 @@
 
 Useful contributions include testing the installer, explaining a confusing screen, improving accessibility, fixing bugs, writing documentation and adding carefully scoped features.
 
+## Editor and platform integration
+
+The desktop and browser editors share `src/App.jsx`, `src/Editor.jsx` and the writing tools under `src/`. Electron supplies the desktop APIs through `electron/main.cjs` and `electron/preload.cjs`. The browser implements the same interface in `src/web/adapter.js`. Check the other implementation when changing a shared command.
+
+For a manual desktop reproduction, set `WRAITER_USER_DATA` to an empty directory. To run a desktop UI check against a packaged app, set `WRAITER_EXECUTABLE` to its executable. Browser checks use synthetic local accounts. Set `WRAITER_TEST_ENGINE` to `chromium`, `firefox` or `webkit`.
+
 ## Start with the writer's experience
 
 - Use plain language and explain what an action will do before asking the writer to act.
