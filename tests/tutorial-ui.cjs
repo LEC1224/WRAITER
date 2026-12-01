@@ -42,7 +42,7 @@ const isDocumentAgentRequest = body => body.messages?.some(message => message.ro
   const env = { ...process.env, WRAITER_USER_DATA: userData }; delete env.ELECTRON_RUN_AS_NODE;
   let app, page; const errors = [];
   const launch = async () => { app = await electron.launch({ ...(process.env.WRAITER_EXECUTABLE ? { executablePath: process.env.WRAITER_EXECUTABLE, args: [] } : { args: [root] }), env, timeout: 60000 }); page = await app.firstWindow(); page.on('pageerror', e => errors.push(e.message)); await page.getByRole('textbox', { name: 'Manuscript editor', exact: true }).waitFor(); };
-  const close = async () => { await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('command', 'close-request')); await app.waitForEvent('close', { timeout: 15000 }).catch(() => {}); await app.close().catch(() => {}); };
+  const close = async () => { await app.close(); app = null; };
   const command = value => app.evaluate(({ BrowserWindow }, value) => BrowserWindow.getAllWindows()[0].webContents.send('command', value), value);
   const editor = () => page.getByRole('textbox', { name: 'Manuscript editor', exact: true });
   const step = value => page.locator(`.walkthrough[data-step="${value}"]`).waitFor({ timeout: 20000 });
@@ -69,7 +69,7 @@ const isDocumentAgentRequest = body => body.messages?.some(message => message.ro
     nextFailure = true; await editor().press('Tab'); await page.getByRole('alert').filter({ hasText: 'Temporary test outage' }).waitFor(); await step('complete');
     await editor().press('Tab'); await step('preview');
     await page.screenshot({ path: path.join(output, 'walkthrough-preview.png') });
-    await editor().press('ArrowRight'); await editor().press('Control+ArrowRight');
+    await editor().press('ArrowRight'); await editor().press(process.platform === 'darwin' ? 'Alt+ArrowRight' : 'Control+ArrowRight');
     assert.notEqual(await editor().innerText(), opening);
     await editor().press('Escape'); assert.equal(await page.locator('.ghost-text').count(), 0);
     await editor().press('Tab'); await page.locator('.ghost-text').waitFor(); await editor().press('Tab'); await step('practice');
@@ -80,11 +80,11 @@ const isDocumentAgentRequest = body => body.messages?.some(message => message.ro
     await editor().press('Tab'); await page.getByRole('listbox', { name: 'Rephrasing alternatives' }).waitFor();
     await editor().press('ArrowDown'); await editor().press('Enter');
     assert.match(await editor().innerText(), /There was once a program called Wraiter/);
-    await next('Explore undo'); await step('undo'); await editor().press('Control+z');
+    await next('Explore undo'); await step('undo'); await editor().press('ControlOrMeta+z');
     await page.waitForFunction(() => document.querySelector('.manuscript')?.textContent.includes('a software called'));
-    await editor().press('Control+Shift+z'); await next('Try correction'); await step('correct');
+    await editor().press('ControlOrMeta+Shift+z'); await next('Try correction'); await step('correct');
     await page.waitForFunction(() => window.getSelection()?.toString().includes('wasnt'));
-    await editor().press('Control+Alt+g'); await page.locator('.ghost-text').waitFor(); await editor().press('Tab');
+    await editor().press('ControlOrMeta+Alt+g'); await page.locator('.ghost-text').waitFor(); await editor().press('Tab');
     await next('Give AI some direction'); await step('voice');
     await next('Notes & voice'); await page.getByRole('textbox', { name: 'Writing voice instructions' }).fill('Keep the tone playful and the sentences clear.');
     await next('Explore references'); await step('references'); await page.locator('[data-tour="references"]').click();
@@ -122,6 +122,6 @@ const isDocumentAgentRequest = body => body.messages?.some(message => message.ro
     assert.ok(requests.every(body => !JSON.stringify(body).includes('My original manuscript') && !JSON.stringify(body).includes('Private practice note')));
     assert.deepEqual(errors, []);
     console.log('PASS: nonmodal walkthrough, real editor/HTTP AI path, failure/retry/cancel, partial acceptance, rephrasing, undo/redo, correction, context controls, resume, navigation, export and original-document isolation.');
-  } finally { if (app) await close().catch(() => app.close()); await new Promise(resolve => { server.closeAllConnections(); server.close(resolve); }); }
+  } finally { if (app) await close(); await new Promise(resolve => { server.closeAllConnections(); server.close(resolve); }); }
   async function tourPause() { await next('Pause'); await page.getByRole('button', { name: 'Resume walkthrough' }).waitFor(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

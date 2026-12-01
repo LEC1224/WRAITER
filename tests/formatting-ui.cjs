@@ -22,7 +22,7 @@ const words = node => all(node).filter(node => node.type === 'text').map(node =>
     para('Keep bold around the middle.', [{ type: 'bold' }, { type: 'highlight', attrs: { color: '#fff29b' } }])
   ] } }] };
   await fs.writeFile(file, JSON.stringify(fixture));
-  await fs.writeFile(path.join(userData, 'settings.json'), JSON.stringify({ setupComplete: true, tutorialComplete: true, enabled: false, startup: 'restore', theme: 'dark', spellcheck: false }));
+  await fs.writeFile(path.join(userData, 'settings.json'), JSON.stringify({ setupComplete: true, tutorialComplete: true, enabled: false, startup: 'restore', theme: 'dark', spellcheck: false, hotkeys: { insertLink: 'F6' } }));
   const env = { ...process.env, WRAITER_USER_DATA: userData }; delete env.ELECTRON_RUN_AS_NODE;
   const launchOptions = process.env.WRAITER_EXECUTABLE ? { executablePath: process.env.WRAITER_EXECUTABLE, args: [file], env } : { args: [root, file], env };
   let application, page, editor;
@@ -70,9 +70,14 @@ const words = node => all(node).filter(node => node.type === 'text').map(node =>
   });
   try {
     await launch();
+    const bold = page.getByRole('button', { name: 'Bold', exact: true });
+    assert.equal(await bold.getAttribute('aria-keyshortcuts'), process.platform === 'darwin' ? 'Meta+B' : 'Control+B');
+    assert.match(await bold.getAttribute('title'), process.platform === 'darwin' ? /⌘.*B/ : /Ctrl.*B/);
+    assert.equal(await page.getByRole('button', { name: 'Insert or edit link', exact: true }).getAttribute('aria-keyshortcuts'), 'F6');
     await select('Erase these styles.'); await page.getByRole('button', { name: 'Clear formatting', exact: true }).click();
     assert.equal(await passage('Erase these styles.').evaluate(element => element.tagName), 'P');
     assert.equal(await passage('Erase these styles.').locator('strong, em, u, s, a, span, mark').count(), 0);
+    await waitFor(async () => await bold.getAttribute('aria-pressed') === 'false', 'cleared bold toggle');
     assert.equal(await passage('Leave this styled passage alone.').locator('em mark, mark em').count(), 1);
     await waitFor(async () => (await saved()).chapters[0].content.content[0].type === 'paragraph', 'clear formatting saved');
     const cleared = (await saved()).chapters[0].content.content[0];

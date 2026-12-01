@@ -7,7 +7,7 @@ import { findTextMatches } from './search.js';
 
 const errorText = error => String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 const targets = {
-  welcome: '.chapter-list', chapter: '.add-chapter', opening: '.manuscript', complete: '.manuscript', preview: '.ghost-text, .ghost-controls', practice: '.manuscript', rephrase: '.revision-source, .rephrase-options, .manuscript', undo: '[aria-label="Undo (Ctrl Z)"], [aria-label="Redo (Ctrl Shift Z)"]', correct: '.manuscript',
+  welcome: '.chapter-list', chapter: '.add-chapter', opening: '.manuscript', complete: '.manuscript', preview: '.ghost-text, .ghost-controls', practice: '.manuscript', rephrase: '.revision-source, .rephrase-options, .manuscript', undo: '[aria-label="Undo"], [aria-label="Redo"]', correct: '.manuscript',
   voice: '[data-tour="notes"], .voice', references: '[data-tour="references"], .reference-card', chat: '[aria-label="Toggle writing assistant"], .chat-composer', history: '[data-tour="history"], .history-tabs', find: '.sidebar-search, .search-bar', pages: '[data-tour="page-view"]', focus: '[aria-label="Focus view"]', save: '.save-indicator', export: '[data-tour="export"]', finish: '.project-tabs-bar'
 };
 
