@@ -5,10 +5,18 @@ const encoder = new TextEncoder();
 const crcTable = Uint32Array.from({ length: 256 }, (_, n) => { let value = n; for (let bit = 0; bit < 8; bit++) value = value & 1 ? 0xedb88320 ^ (value >>> 1) : value >>> 1; return value >>> 0; });
 function header(length, fields) { const data = new Uint8Array(length), view = new DataView(data.buffer); for (const [offset, value, size = 4] of fields) size === 2 ? view.setUint16(offset, value, true) : view.setUint32(offset, value, true); return data; }
 function safeTitle(title) {
-  let value = String(title || 'Untitled manuscript').normalize('NFC').replace(/[<>:"/\\|?*\x00-\x1f\x7f]/g, '').replace(/[ .]+$/g, '').trim().slice(0, 110);
+  let value = String(title || 'Untitled manuscript').normalize('NFC').replace(/[<>:"/\\|?*\x00-\x1f\x7f]/g, '').trim();
   if (!value) value = 'Untitled manuscript';
   if (/^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(value)) value = '_' + value;
-  return value;
+  // Reserve room in a 255-byte filename for " (32760)" and ".wraiter".
+  let stem = '', bytes = 0;
+  for (const character of value) {
+    const code = character.codePointAt(0), width = code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
+    if (stem.length + character.length > 110 || bytes + width > 239) break;
+    stem += code >= 0xd800 && code <= 0xdfff ? '\uFFFD' : character;
+    bytes += width;
+  }
+  return stem.replace(/[ .]+$/g, '') || 'Untitled manuscript';
 }
 const stopped = signal => signal?.throwIfAborted();
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
@@ -19,7 +27,7 @@ export async function writeLibraryArchive({ documents, userId, key, onProgress =
   if (!key || !userId) throw new Error('Unlock your document library before downloading it.');
   if (!Array.isArray(documents) || !documents.length) throw new Error('Your library has no documents to download.');
   if (documents.length > 32760) throw new Error('This library has too many documents for a single ZIP archive.');
-  const directory = [], names = new Set(), manifest = []; let bytes = 0, completed = 0, currentTitle = '';
+  const directory = [], names = new Set(), nextSuffix = new Map(), manifest = []; let bytes = 0, completed = 0, currentTitle = '';
   const emit = async chunk => { stopped(signal); await write(chunk); bytes += chunk.byteLength; if (bytes > 0xffffffff) throw new Error('This library exceeds the supported ZIP size.'); };
   const progress = () => onProgress({ completed, total: documents.length, currentTitle, bytes });
   async function add(name, content) {
@@ -47,9 +55,14 @@ export async function writeLibraryArchive({ documents, userId, key, onProgress =
     const detail = await loadDocument(item.id); stopped(signal);
     if (!detail?.sealed) throw new Error('Finish encrypting your library before downloading it.');
     const { project, journal } = await openDocument(key, userId, item.id, detail.sealed);
-    let base = safeTitle(project.title), stem = base, number = 1;
-    while (names.has(stem.toLocaleLowerCase('en-US'))) stem = `${base} (${++number})`;
-    names.add(stem.toLocaleLowerCase('en-US'));
+    const base = safeTitle(project.title), baseKey = base.toLocaleLowerCase('en-US');
+    let stem = base, nameKey = baseKey, number = nextSuffix.get(baseKey) || 2;
+    while (names.has(nameKey)) {
+      stem = `${base} (${number++})`;
+      nameKey = stem.toLocaleLowerCase('en-US');
+    }
+    nextSuffix.set(baseKey, number);
+    names.add(nameKey);
     const documentPath = `documents/${stem}.wraiter`, historyPath = `history/${stem}.json`, portable = { ...project }; delete portable.historySequence;
     await add(documentPath, JSON.stringify(portable, null, 2));
     await add(historyPath, JSON.stringify({ projectId: project.id, historySequence: project.historySequence ?? null, journal }, null, 2));

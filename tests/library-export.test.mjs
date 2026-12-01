@@ -96,6 +96,19 @@ test('library ZIP extracts with verified CRCs and round-trips complete native do
   assert.ok(progress.every((event, index) => !index || event.bytes >= progress[index - 1].bytes));
 });
 
+test('portable names fit Linux filesystem components and match the ZIP manifest across Unicode boundaries', async () => {
+  const titles = ['a'.repeat(109) + '🚀', '書'.repeat(110), '書'.repeat(109) + '語', 'Draft\ud800 title', 'Draft\ufffd title'];
+  const { zip } = await archive(await fixture(titles));
+  const manifest = JSON.parse(await zip.file('manifest.json').async('string'));
+  for (const [index, item] of manifest.documents.entries()) {
+    assert.ok(zip.file(item.document), 'The manifest names an exact manuscript entry');
+    assert.ok(zip.file(item.history), 'The manifest names an exact history entry');
+    assert.ok(Buffer.byteLength(item.document.split('/').at(-1)) <= 255);
+    assert.equal(JSON.parse(await zip.file(item.document).async('string')).title, titles[index]);
+  }
+  assert.equal(new Set(manifest.documents.map(item => item.document)).size, titles.length);
+});
+
 test('filenames normalize Unicode, resolve case collisions and stay inside their folders on Windows', async t => {
   t.mock.method(globalThis, 'CompressionStream', function () { throw new Error('Raw deflate unsupported'); });
   const titles = ['Ångström', 'A\u030Angström', 'ångström', 'CON', 'con.txt', 'NUL  ', 'LPT1', '../../escape\\..\\out:side?*', '.', 'Name.   ', 'Draft (2)', 'draft', 'DRAFT'];
