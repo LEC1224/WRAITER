@@ -9,7 +9,12 @@ export async function request(path, { method = 'GET', body, signal, expectedUser
   if (!response.ok) { const error = new Error(typeof value.error === 'string' ? value.error : value.error?.message || value.message || `Request failed (${response.status}).`); error.status = response.status; error.details = value; error.code = value.code; if (response.status === 409 && value.code === 'ACCOUNT_CHANGED' && expectedUser === requestUser && expectedSession === requestSession) window.dispatchEvent(new CustomEvent('wraiter-account-changed', { detail: error.message })); if (response.status === 401 && expectedUser === requestUser && expectedSession === requestSession && (!path.startsWith('/api/auth/') || /\/auth\/(me|logout)$/.test(path))) window.dispatchEvent(new CustomEvent('wraiter-session-expired', { detail: 'Your sign-in expired. Sign in again.' })); throw error; }
   return value;
 }
-export const formatBytes = bytes => bytes >= 1e9 ? `${(bytes / 1e9).toFixed(2)} GB` : bytes >= 1e6 ? `${(bytes / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.ceil(bytes / 1e3))} KB`;
+export function formatBytes(bytes) {
+  if (bytes >= 1e9) return `${Number((bytes / 1e9).toFixed(2))} GB`;
+  if (bytes >= 1e6) return `${Number((bytes / 1e6).toFixed(1))} MB`;
+  if (bytes >= 1e3) return `${Math.ceil(bytes / 1e3)} KB`;
+  return `${bytes} B`;
+}
 export function download(data, name, type = 'application/json') {
   const url = URL.createObjectURL(new Blob([data], { type })), anchor = document.createElement('a');
   anchor.href = url; anchor.download = name; anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 30000);
