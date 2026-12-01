@@ -1,14 +1,14 @@
 // Font popup geometry and keyboard focus in a headless synthetic browser.
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { chromium } = require('playwright');
+const { launchBrowser } = require('./browser-launch.cjs');
 const frames = page => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 (async () => {
   const { createServer } = await import('vite');
   const server = await createServer({ root: path.resolve(__dirname, '..'), server: { host: '127.0.0.1', port: 0 }, logLevel: 'error' });
   let browser;
   try {
-    await server.listen(); browser = await chromium.launch({ channel: process.env.WRAITER_TEST_BROWSER || 'msedge', headless: true });
+    await server.listen(); browser = await launchBrowser();
     const page = await browser.newPage({ viewport: { width: 960, height: 650 } }), errors = [], passed = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/tests/font-picker.html`);

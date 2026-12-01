@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const { chromium } = require('playwright');
+const { launchBrowser } = require('./browser-launch.cjs');
 
 const origins = process.argv.slice(2);
 
@@ -37,7 +37,7 @@ async function main() {
   if (origins.length !== 2 || new Set(origins).size !== 2 || origins.some(origin => new URL(origin).origin !== origin)) {
     throw new Error('Pass two distinct site origins, for example https://write.example.org https://books.example.net.');
   }
-  const browser = await chromium.launch({ channel: process.env.WRAITER_TEST_BROWSER || 'msedge' });
+  const browser = await launchBrowser();
   try {
     for (const origin of origins) await checkAccountLinks(browser, origin);
   } finally {

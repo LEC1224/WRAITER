@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const { chromium } = require('playwright');
+const { launchBrowserProfile } = require('./browser-launch.cjs');
 const { createApplication } = require('../cloud/server.cjs');
 const { hashPassword } = require('../cloud/auth.cjs');
 
@@ -13,14 +13,12 @@ const { hashPassword } = require('../cloud/auth.cjs');
   const port = Number(process.env.WRAITER_WEB_TEST_PORT || 3043), origin = 'http://127.0.0.1:' + port;
   const server = createApplication({ env: { WRAITER_DATA_DIR: data, WRAITER_ORIGIN: origin, WRAITER_SECURE_COOKIES: '0',
     WRAITER_STATIC_DIR: process.env.WRAITER_WEB_TEST_DIST }, sendMail: async () => { throw new Error('Unexpected mail'); } });
-  let browser, releaseDownload;
+  let context, releaseDownload;
   try {
     const user = server.store.createUser('grammar@example.test', await hashPassword('syntheticpassword2026'));
     server.store.verify(user.id);
     await new Promise(resolve => server.server.listen(port, '127.0.0.1', resolve));
-    const channel = process.env.WRAITER_TEST_BROWSER || (process.platform === 'win32' ? 'msedge' : undefined);
-    browser = await chromium.launch({ channel, headless: true });
-    const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    context = await launchBrowserProfile(path.join(data, 'browser'), { viewport: { width: 390, height: 844 } });
     const page = await context.newPage();
     page.setDefaultTimeout(20000);
     const downloads = [], pageErrors = [];
@@ -81,7 +79,18 @@ const { hashPassword } = require('../cloud/auth.cjs');
     const count = downloads.length;
     mode = 'blocked';
     await page.goto(origin + '/?document=' + encodeURIComponent(projectId));
-    await page.getByRole('textbox', { name: 'Manuscript editor' }).waitFor();
+    const manuscript = page.getByRole('textbox', { name: 'Manuscript editor' });
+    const password = page.locator('input[name=password]');
+    await manuscript.or(password).first().waitFor();
+    // WebKit can decline IndexedDB storage for a non-extractable CryptoKey.
+    // The existing sign-in flow must retain both the document link and pack.
+    if (await password.isVisible()) {
+      assert.equal(await page.locator('input[name=email]').inputValue(), user.email);
+      await password.fill('syntheticpassword2026');
+      await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    }
+    await manuscript.waitFor();
+    assert.equal(await page.evaluate(() => window.wraiter.currentProject().id), projectId);
     verify(await check());
     await context.setOffline(true);
     verify(await check());
@@ -96,7 +105,7 @@ const { hashPassword } = require('../cloud/auth.cjs');
     console.log('PASS optional English grammar download, cancellation, integrity failure, verified resume, offline inference, account reload and cache removal');
   } finally {
     releaseDownload?.();
-    await browser?.close();
+    await context?.close();
     if (server.server.listening) await new Promise(resolve => server.server.close(resolve));
     await fs.rm(data, { recursive: true, force: true });
   }

@@ -1,12 +1,12 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { chromium } = require('playwright');
+const { launchBrowser } = require('./browser-launch.cjs');
 
 (async () => {
   const origin = process.env.WRAITER_SMOKE_ORIGIN || 'https://wraiter.lecani.se';
   const output = path.resolve(__dirname, '../test-output/web-cloud/production'); fs.mkdirSync(output, { recursive: true });
-  const browser = await chromium.launch({ channel: process.env.WRAITER_TEST_BROWSER || 'msedge', headless: true });
+  const browser = await launchBrowser();
   const context = await browser.newContext({ viewport: { width: 1440, height: 960 } });
   const page = await context.newPage(), errors = [], mutations = [], checks = [], responses = [];
   page.on('pageerror', error => errors.push(error.message));

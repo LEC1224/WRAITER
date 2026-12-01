@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const { chromium } = require('playwright');
+const { launchBrowser } = require('./browser-launch.cjs');
 const root = path.resolve(process.env.WRAITER_TEST_ROOT || path.join(__dirname, '..'));
 const { createApplication } = require(path.join(root, 'cloud/server.cjs'));
 const { hashPassword } = require(path.join(root, 'cloud/auth.cjs'));
@@ -15,7 +15,7 @@ const { hashPassword } = require(path.join(root, 'cloud/auth.cjs'));
   await new Promise(resolve => app.server.listen(3047, '127.0.0.1', resolve));
   let browser;
   try {
-    browser = await chromium.launch({ channel: process.env.WRAITER_TEST_BROWSER || 'msedge', headless: true });
+    browser = await launchBrowser();
     const page = await browser.newPage({ viewport: { width: 1200, height: 900 } });
     const errors = []; page.on('pageerror', error => errors.push(error.message));
     await page.goto(origin);

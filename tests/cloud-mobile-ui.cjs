@@ -1,7 +1,7 @@
 // Synthetic account, cloud documents and provider responses only. No paid AI.
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const { chromium } = require('playwright');
+const { launchBrowser } = require('./browser-launch.cjs');
 const http = require('node:http');
 const fs = require('node:fs/promises');
 const { defaults } = require('../electron/preferences.cjs');
@@ -26,7 +26,7 @@ const { defaults } = require('../electron/preferences.cjs');
   const settingsWrites = [];
   try {
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-    browser = await chromium.launch({ channel: process.env.WRAITER_TEST_BROWSER || 'msedge', headless: true, timeout: 20000 });
+    browser = await launchBrowser({ timeout: 20000 });
     const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
     page.setDefaultTimeout(15000); const failures = []; page.on('pageerror', error => { failures.push(error.message); console.log('page error:', error.message); });
     await page.route('**/api/**', async route => {

@@ -1,5 +1,5 @@
 // Synthetic samples through the production exporters; no personal manuscripts.
-const { chromium } = require('playwright');
+const { launchBrowser } = require('./browser-launch.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
@@ -13,7 +13,7 @@ const { spawnSync } = require('node:child_process');
   server.middlewares.use('/__highlight-export', (_req, res) => { res.setHeader('Content-Type', 'text/html'); res.end('<!doctype html><meta charset="utf-8"><body>Highlight export tests</body>'); });
   let browser;
   try {
-    await server.listen(); browser = await chromium.launch({ channel: process.env.WRAITER_TEST_BROWSER || 'msedge', headless: true });
+    await server.listen(); browser = await launchBrowser();
     const page = await browser.newPage(), errors = []; page.on('pageerror', error => errors.push(error.message));
     await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/__highlight-export`);
     const result = await page.evaluate(async () => (await import('/tests/highlight-export.fixture.js')).highlightExportFixtures());

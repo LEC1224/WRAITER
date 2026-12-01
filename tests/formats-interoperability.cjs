@@ -4,7 +4,7 @@ const fs = require('node:fs/promises');
 const { spawnSync } = require('node:child_process');
 const { pathToFileURL } = require('node:url');
 const assert = require('node:assert/strict');
-const { chromium } = require('playwright');
+const { launchBrowser } = require('./browser-launch.cjs');
 
 (async () => {
   const office = process.env.WRAITER_TEST_LIBREOFFICE || 'C:\\Program Files\\LibreOffice\\program\\soffice.com';
@@ -17,7 +17,7 @@ const { chromium } = require('playwright');
   let browser;
   try {
     await server.listen();
-    browser = await chromium.launch({ channel: process.env.WRAITER_TEST_BROWSER || 'msedge', headless: true });
+    browser = await launchBrowser();
     const page = await browser.newPage();
     await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/__office-tests`);
     const files = await page.evaluate(async () => {

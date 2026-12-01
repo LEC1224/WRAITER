@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const JSZip = require('jszip');
-const { chromium } = require('playwright');
+const { launchBrowser } = require('./browser-launch.cjs');
 const { createApplication } = require('../cloud/server.cjs');
 
 (async () => {
@@ -14,7 +14,7 @@ const { createApplication } = require('../cloud/server.cjs');
   const messages = [], origin = 'http://127.0.0.1:' + port, headers = { 'X-Wraiter-Request': '1', Origin: origin };
   const app = createApplication({ env: { WRAITER_DATA_DIR: data, WRAITER_ORIGIN: origin, WRAITER_SECURE_COOKIES: '0', WRAITER_STATIC_DIR: process.env.WRAITER_WEB_TEST_DIST }, sendMail: async (email, kind, link) => messages.push({ email, kind, link }) });
   await new Promise(resolve => app.server.listen(port, '127.0.0.1', resolve));
-  const browser = await chromium.launch({ channel: process.env.WRAITER_TEST_BROWSER || 'msedge', headless: true });
+  const browser = await launchBrowser();
   const context = await browser.newContext({ viewport: { width: 1440, height: 960 }, acceptDownloads: true });
   await context.addInitScript(() => Object.defineProperty(window, 'showSaveFilePicker', { value: undefined, configurable: true }));
   const page = await context.newPage(), errors = [], writes = [];

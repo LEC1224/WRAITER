@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { chromium } = require('playwright');
+const { launchBrowser } = require('./browser-launch.cjs');
 const { createApplication } = require('../cloud/server.cjs');
 const { hashPassword } = require('../cloud/auth.cjs');
 
@@ -13,7 +13,7 @@ const { hashPassword } = require('../cloud/auth.cjs');
   const origin = 'http://127.0.0.1:3039', messages = [];
   const app = createApplication({ env: { WRAITER_DATA_DIR: data, WRAITER_ORIGIN: origin, WRAITER_SECURE_COOKIES: '0' }, sendMail: async (email,kind,link) => messages.push({email,kind,link}) });
   await new Promise(resolve => app.server.listen(3039, '127.0.0.1', resolve));
-  const browser = await chromium.launch({ channel: process.env.WRAITER_TEST_BROWSER || 'msedge', headless: true });
+  const browser = await launchBrowser();
   const context = await browser.newContext({viewport:{width:1440,height:960}}), page = await context.newPage();
   const output = path.join(__dirname, '../test-output/web-account'); fs.mkdirSync(output,{recursive:true});
   const errors=[]; page.on('pageerror',e=>errors.push(e.message));

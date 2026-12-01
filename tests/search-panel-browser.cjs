@@ -1,14 +1,14 @@
 // Find result paging in a headless browser, using synthetic UI state only.
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { chromium } = require('playwright');
+const { launchBrowser } = require('./browser-launch.cjs');
 const waitFor = async (fn, label) => { const deadline = Date.now() + 10000; while (Date.now() < deadline) { if (await fn()) return; await new Promise(resolve => setTimeout(resolve, 25)); } throw new Error(label); };
 (async () => {
   const { createServer } = await import('vite');
   const server = await createServer({ root: path.resolve(__dirname, '..'), server: { host: '127.0.0.1', port: 0 }, logLevel: 'error' });
   let browser;
   try {
-    await server.listen(); browser = await chromium.launch({ channel: process.env.WRAITER_TEST_BROWSER || 'msedge', headless: true });
+    await server.listen(); browser = await launchBrowser();
     const page = await browser.newPage(), errors = [], passed = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/tests/search-panel.html`);

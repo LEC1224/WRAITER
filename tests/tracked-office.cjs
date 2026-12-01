@@ -5,7 +5,7 @@ const os = require('node:os');
 const { pathToFileURL } = require('node:url');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
-const { chromium } = require('playwright');
+const { launchBrowser } = require('./browser-launch.cjs');
 const JSZip = require('jszip');
 const execute = promisify(execFile);
 const root = path.resolve(__dirname, '..');
@@ -13,7 +13,7 @@ const root = path.resolve(__dirname, '..');
   const { createServer } = await import('vite'), server = await createServer({ root, server: { host: '127.0.0.1', port: 0 }, logLevel: 'error' });
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'wraiter-tracked-office-')); let browser;
   try {
-    await server.listen(); browser = await chromium.launch({ channel: process.env.WRAITER_TEST_BROWSER || 'msedge', headless: true });
+    await server.listen(); browser = await launchBrowser();
     const page = await browser.newPage(); await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/`);
     const data = await page.evaluate(async () => {
       const { exportPayload } = await import('/src/io.js'), { newProject } = await import('/src/document.js'), { extensions } = await import('/src/Editor.jsx');

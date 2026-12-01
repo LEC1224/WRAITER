@@ -1,6 +1,6 @@
 // Synthetic fixtures only. Uses an isolated headless browser, with no AI calls.
 const path = require('node:path');
-const { chromium } = require('playwright');
+const { launchBrowser } = require('./browser-launch.cjs');
 const { validateProject } = require('../electron/core.cjs');
 
 (async () => {
@@ -15,7 +15,7 @@ const { validateProject } = require('../electron/core.cjs');
   let browser;
   try {
     await server.listen();
-    browser = await chromium.launch({ channel: process.env.WRAITER_TEST_BROWSER || 'msedge', headless: true });
+    browser = await launchBrowser();
     const page = await browser.newPage();
     await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/__io-tests`);
     const result = await page.evaluate(async () => (await import('/tests/io-browser.fixture.js')).runIOTests());
