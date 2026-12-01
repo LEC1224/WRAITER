@@ -6,15 +6,15 @@ const { pathToFileURL } = require('node:url');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const { launchBrowser } = require('./browser-launch.cjs');
+const { findLibreOffice, serveOfficeFixture } = require('./office-reader.cjs');
 const JSZip = require('jszip');
 const execute = promisify(execFile);
-const root = path.resolve(__dirname, '..');
 (async () => {
-  const { createServer } = await import('vite'), server = await createServer({ root, server: { host: '127.0.0.1', port: 0 }, logLevel: 'error' });
+  const executable = findLibreOffice(), server = await serveOfficeFixture();
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'wraiter-tracked-office-')); let browser;
   try {
-    await server.listen(); browser = await launchBrowser();
-    const page = await browser.newPage(); await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/`);
+    browser = await launchBrowser();
+    const page = await browser.newPage(); await page.goto(server.url);
     const data = await page.evaluate(async () => {
       const { exportPayload } = await import('/src/io.js'), { newProject } = await import('/src/document.js'), { extensions } = await import('/src/Editor.jsx');
       const input = newProject(), date = new Date().toISOString(); input.chapters[0].content = { type: 'doc', content: [{ type: 'paragraph', content: [
@@ -26,7 +26,6 @@ const root = path.resolve(__dirname, '..');
       return Array.from((await exportPayload(input, 'odt', extensions, { nativeSave: true })).data);
     });
     const file = path.join(temp, 'tracked.odt'); await fs.writeFile(file, Buffer.from(data));
-    const executable = process.env.WRAITER_LIBREOFFICE || 'C:\\Program Files\\LibreOffice\\program\\soffice.exe';
     await execute(executable, [`-env:UserInstallation=${pathToFileURL(path.join(temp, 'profile')).href}`, '--headless', '--convert-to', 'docx', '--outdir', temp, file], { timeout: 60000 });
     const zip = await JSZip.loadAsync(await fs.readFile(path.join(temp, 'tracked.docx'))), xml = await zip.file('word/document.xml').async('string');
     if (!/<w:ins\b/.test(xml) || !/<w:del\b/.test(xml) || !xml.includes('old') || !xml.includes('new')) throw new Error('LibreOffice did not retain both tracked changes in its Word conversion.');
