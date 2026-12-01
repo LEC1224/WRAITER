@@ -41,7 +41,16 @@ const { hashPassword } = require('../cloud/auth.cjs');
     await tab.getByRole('button',{name:'Refresh library',exact:true}).click();await tab.getByRole('button',{name:'Sign in',exact:true}).waitFor();await page.reload();await library(page);await tab.close();
     await p2.reload();await p2.getByRole('button',{name:'Sign in',exact:true}).waitFor();await second.close();
     await page.locator('.web-header-actions > button').last().click();await page.getByRole('button',{name:'Sign out',exact:true}).click();await page.getByRole('button',{name:'Sign in',exact:true}).waitFor();assert.equal((await cached()).length,0);
-    await signIn(page,password);await page.getByRole('alert').waitFor();await signIn(page,changed);await library(page);await page.evaluate(async()=>new Promise(resolve=>{const req=indexedDB.open('wraiter-session-keys',1);req.onsuccess=()=>{const tx=req.result.transaction('keys','readwrite');tx.objectStore('keys').clear();tx.oncomplete=resolve;};}));await page.reload();await page.getByRole('button',{name:'Sign in',exact:true}).waitFor();assert.equal(await page.locator('input[name=email]').inputValue(),email);await signIn(page,changed);await library(page);
+    await signIn(page,password);await page.getByRole('alert').waitFor();await signIn(page,changed);await library(page);await page.evaluate(async()=>new Promise(resolve=>{const req=indexedDB.open('wraiter-session-keys',1);req.onsuccess=()=>{const tx=req.result.transaction('keys','readwrite');tx.objectStore('keys').clear();tx.oncomplete=resolve;};}));const sessionBeforeUnlock = await (await context.request.get(origin + '/api/auth/me')).json(), unlockRequests = [];
+    const watch = req => { if (new URL(req.url()).pathname === '/api/auth/login') unlockRequests.push(req.method()); };
+    page.on('request', watch); await page.reload();
+    const unlock = page.getByRole('button', { name: 'Unlock documents', exact: true });
+    await unlock.waitFor(); assert.ok((await page.locator('.web-vault-card').innerText()).includes(email));
+    await page.locator('input[name=password]').fill('incorrect local password'); await unlock.click(); await page.getByRole('alert').waitFor();
+    await page.locator('input[name=password]').fill(changed); await unlock.click(); await library(page);
+    const sessionAfterUnlock = await (await context.request.get(origin + '/api/auth/me')).json();
+    assert.deepEqual(unlockRequests, []); assert.equal(sessionAfterUnlock.sessionCacheTag, sessionBeforeUnlock.sessionCacheTag);
+    page.off('request', watch);
     // Reset on a new browser has no trusted key: previous account password is required, never a replacement vault.
     const remote=await browser.newContext(), remotePage=await remote.newPage();await resetForm(remotePage,await forgot(remote),reset);await signIn(remotePage,reset);await remotePage.getByRole('heading',{name:'Recover document access',exact:true}).waitFor();assert.deepEqual(app.store.document(user.id,project.id).sealed,sealed);
     await remotePage.locator('input[name=document-recovery-secret]').fill(changed);await remotePage.getByRole('button',{name:'Recover and open documents'}).click();await library(remotePage);await preserved(reset);

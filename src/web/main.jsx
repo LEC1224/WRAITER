@@ -7,7 +7,7 @@ import { newProject } from '../document.js';
 import { sealDocument, createAccountVault, unlockAccountVault, unlockVault, bindVaultToAccount } from '../cloud-vault.js';
 import { rememberSessionKey, recalledSessionKey, forgetSessionKey, forgetAllSessionKeys } from './session-key.js';
 import PasswordChange from './PasswordChange.jsx';
-import VaultGate from './VaultGate.jsx';
+import VaultGate, { SessionUnlock } from './VaultGate.jsx';
 import SuggestionDialog from '../SuggestionDialog.jsx';
 import SuggestionModal from './SuggestionModal.jsx';
 import SuggestionAdmin from './SuggestionAdmin.jsx';
@@ -105,7 +105,7 @@ function Root() {
     const state = await request('/api/vault', { expectedUser: data.user.id, expectedSession: data.sessionCacheTag }); if (epoch !== sessionEpoch.current) return;
     const cached = await recalledSessionKey(data, state).catch(() => null); if (epoch !== sessionEpoch.current) return;
     if (cached) { await openAccountDocuments(data, state, cached, epoch); return; }
-    if (!password) { setGate({ kind: 'signin', userId: data.user.id, epoch }); return; }
+    if (!password) { setGate({ kind: state.vault?.version === 2 ? 'unlock' : 'signin', userId: data.user.id, epoch }); return; }
     loginPassword.current = password;
     let key, next = state;
     if (trustedCandidate?.userId === data.user.id && trustedCandidate.revision === state.revision && JSON.stringify(trustedCandidate.vault) === JSON.stringify(state.vault)) {
@@ -123,6 +123,17 @@ function Root() {
       }
     }
     await openAccountDocuments(data, next, key, epoch);
+  }
+  async function unlockSession(password) {
+    const pending = gate, account = currentAccount.current;
+    if (pending?.kind !== 'unlock' || account?.user.id !== pending.userId || pending.epoch !== sessionEpoch.current) return;
+    const expected = { expectedUser: account.user.id, expectedSession: account.sessionCacheTag };
+    const data = await request('/api/auth/me', expected);
+    const state = await request('/api/vault', expected);
+    if (sessionEpoch.current !== pending.epoch) return;
+    if (state.vault?.version !== 2) { setGate({ ...pending, kind: 'signin' }); return; }
+    const key = await unlockAccountVault(account.user.id, state.vault, password);
+    await openAccountDocuments(data, state, key, pending.epoch);
   }
   async function recoveredDocuments(key, state, refreshed) {
     const pending = gate, data = refreshed || currentAccount.current;
@@ -182,6 +193,7 @@ function Root() {
   if (checking) return <div className="web-loading"><Brand/><LoaderCircle className="spin"/><p>Loading account…</p></div>;
   if (!account) return <Auth onSignedIn={loginWithPassword} sessionMessage={sessionMessage}/>;
   if (adminPage) return <SuggestionAdmin onSignOut={logout}/>;
+  if (!unlocked && gate?.kind === 'unlock') return <SessionUnlock user={account.user} onUnlock={unlockSession} onSignIn={() => setGate({ ...gate, kind: 'signin' })} onSignOut={logout}/>;
   if (!unlocked && gate?.kind === 'signin') return <Auth onSignedIn={loginWithPassword} initialEmail={account.user.email} sessionMessage={error || 'Sign in to open your documents on this browser.'}/>;
   if (!unlocked && gate?.kind === 'recover') return <VaultGate user={account.user} vaultState={gate.state} sessionTag={account.sessionCacheTag} kind={gate.kind} accountPassword={loginPassword.current} onRecovered={recoveredDocuments} onSignOut={logout}/>;
   if (!unlocked) return <div className="web-loading"><Brand/><LoaderCircle className="spin"/><p>Opening documents…</p></div>;

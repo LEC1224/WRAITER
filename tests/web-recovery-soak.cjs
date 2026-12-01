@@ -61,7 +61,11 @@ async function recoveryRecord(page, key) {
       await page.goto(origin + '/?document=' + encodeURIComponent(id));
       const passwordBox = page.locator('input[name=password]');
       await editor().or(passwordBox).first().waitFor();
-      if (await passwordBox.isVisible()) await signIn();
+      if (await passwordBox.isVisible()) {
+        const unlock = page.getByRole('button', { name: 'Unlock documents', exact: true });
+        if (await unlock.isVisible()) { await passwordBox.fill(password); await unlock.click(); }
+        else await signIn();
+      }
       await editor().waitFor();
     };
     const confirmed = async (id, text) => {

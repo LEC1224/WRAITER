@@ -83,11 +83,11 @@ const { hashPassword } = require('../cloud/auth.cjs');
     const password = page.locator('input[name=password]');
     await manuscript.or(password).first().waitFor();
     // WebKit can decline IndexedDB storage for a non-extractable CryptoKey.
-    // The existing sign-in flow must retain both the document link and pack.
+    // A validated session must retain both the document link and pack.
     if (await password.isVisible()) {
-      assert.equal(await page.locator('input[name=email]').inputValue(), user.email);
+      assert.ok((await page.locator('.web-vault-card').innerText()).includes(user.email));
       await password.fill('syntheticpassword2026');
-      await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+      await page.getByRole('button', { name: 'Unlock documents', exact: true }).click();
     }
     await manuscript.waitFor();
     assert.equal(await page.evaluate(() => window.wraiter.currentProject().id), projectId);

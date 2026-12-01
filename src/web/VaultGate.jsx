@@ -4,6 +4,29 @@ import { unlockVault, unlockAccountVault, bindVaultToAccount } from '../cloud-va
 import { request } from './api.js';
 import appIcon from '../../assets/icon.svg';
 
+export function SessionUnlock({ user, onUnlock, onSignIn, onSignOut }) {
+  const [password, setPassword] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState('');
+  async function submit(event) {
+    event.preventDefault(); setBusy(true); setError('');
+    try { await onUnlock(password); }
+    catch (err) { setError(err.message); }
+    finally { setPassword(''); setBusy(false); }
+  }
+  return <main className="web-vault-screen"><section className="web-vault-card">
+    <div className="web-brand compact"><img className="web-brand-mark" src={appIcon} alt=""/><span>WRAITER<small>Document access</small></span></div>
+    <form onSubmit={submit}>
+    <h1>Unlock documents</h1>
+    <p>You are signed in as {user.email}. Enter your account password to open your documents on this device.</p>
+    <label>Account password<input name="password" type="password" autoComplete="current-password" required value={password} onChange={event => setPassword(event.target.value)}/></label>
+    {error && <div className="web-message error" role="alert">{error}</div>}
+    <button className="web-submit" disabled={busy}>{busy && <LoaderCircle className="spin" size={16}/>}Unlock documents</button>
+    <button className="web-text-button" type="button" disabled={busy} onClick={onSignIn}>Sign in again or recover access</button>
+    <button className="web-text-button" type="button" disabled={busy} onClick={async () => {
+      setBusy(true); try { await onSignOut(); } catch (err) { setError(err.message); } finally { setBusy(false); }
+    }}>Sign out</button>
+  </form></section></main>;
+}
+
 function LockedAccountControls({ disabled, userId, sessionTag }) {
   const [password, setPassword] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState('');
   async function remove(event) {
