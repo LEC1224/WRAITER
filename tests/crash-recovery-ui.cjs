@@ -42,9 +42,13 @@ async function waitFor(fn, label) {
       assert.ok((await editor.innerText()).endsWith(marker));
       assert.deepEqual(await fs.readFile(target), original, 'source has not been saved before the crash');
       assert.deepEqual((await recover()).chapters, snapshot.chapters, 'recovery still predates the journal-only edit');
-      const crashedProcess = app.process();
-      await app.evaluate(({ app }) => app.exit(91)).catch(() => {});
-      await waitFor(() => crashedProcess.exitCode !== null, 'forced app exit'); assert.equal(crashedProcess.exitCode, 91);
+      const mainProcess = await app.evaluate(({ app }) => ({ pid: process.pid, profile: app.getPath('userData') }));
+      assert.equal(await fs.realpath(mainProcess.profile), await fs.realpath(userData));
+      process.kill(mainProcess.pid, 'SIGKILL');
+      await waitFor(() => {
+        try { process.kill(mainProcess.pid, 0); return false; }
+        catch (error) { if (error.code === 'ESRCH') return true; throw error; }
+      }, 'isolated Electron main process terminated');
       await app.close().catch(() => {}); app = null;
       assert.deepEqual(await fs.readFile(target), original, 'exit bypassed normal close/save');
       await launch(); assert.equal(await editor.innerText(), before + marker);
