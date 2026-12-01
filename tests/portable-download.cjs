@@ -28,7 +28,11 @@ async function launchPortable(executable, profile, file, exercise) {
     const endpoint = await waitFor(async () => {
       if (launchError) throw launchError;
       if (child.exitCode !== null) throw new Error('Portable launcher exited with ' + child.exitCode);
-      const info = await fs.readFile(portFile, 'utf8').catch(error => { if (error.code !== 'ENOENT') throw error; return ''; });
+      const info = await fs.readFile(portFile, 'utf8').catch(error => {
+        // Chromium can still hold an exclusive write handle when the file first appears.
+        if (error.code === 'ENOENT' || error.code === 'EBUSY') return '';
+        throw error;
+      });
       const [port, route] = info.trim().split(/\r?\n/);
       if (/^\d+$/.test(port) && /^\/devtools\/browser\/[a-f0-9-]+$/i.test(route)) return 'ws://127.0.0.1:' + port + route;
     }, 'The portable executable did not start its isolated editor', 120000);
