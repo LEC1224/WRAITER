@@ -1,0 +1,112 @@
+name: Test release downloads
+run-name: Test downloads for ${{ inputs.tag }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to install and test
+        required: true
+        type: string
+      manifest_sha256:
+        description: SHA-256 of the completed release checksum manifest
+        required: true
+        type: string
+
+jobs:
+  downloads:
+    name: ${{ matrix.label }}
+    permissions:
+      contents: write # Read a release while it is still a draft.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { label: Windows x64, runner: windows-2025, assets: 'Setup.exe Windows.exe' }
+          - { label: macOS Apple Silicon, runner: macos-15, assets: macOS-arm64.dmg }
+          - { label: macOS Intel, runner: macos-15-intel, assets: macOS-x64.dmg }
+          - { label: Linux x64, runner: ubuntu-22.04, assets: 'Linux-amd64.deb Linux-x86_64.AppImage' }
+          - { label: Linux ARM64, runner: ubuntu-22.04-arm, assets: 'Linux-arm64.deb Linux-arm64.AppImage' }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    env:
+      ONNXRUNTIME_NODE_INSTALL: skip
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Fetch and verify this platform's exact release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          EXPECTED_MANIFEST: ${{ inputs.manifest_sha256 }}
+          ASSET_SUFFIXES: ${{ matrix.assets }}
+        shell: pwsh
+        run: |
+          $version = (Get-Content -Raw -LiteralPath package.json | ConvertFrom-Json).version
+          if ($env:RELEASE_TAG -cne "v$version" -or $env:EXPECTED_MANIFEST -notmatch '^[a-fA-F0-9]{64}$') { throw 'Select the matching tag and an exact manifest SHA-256.' }
+          $dir = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'wraiter-downloads')
+          $manifest = "WRAITER-$version-SHA256SUMS.txt"
+          gh release download $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --pattern $manifest --dir $dir.FullName
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ((Get-FileHash -LiteralPath (Join-Path $dir.FullName $manifest)).Hash -ne $env:EXPECTED_MANIFEST) { throw 'Release checksum manifest differs.' }
+          $arguments = @('./tools/release-checksums.cjs', $dir.FullName, '--verify')
+          foreach ($suffix in $env:ASSET_SUFFIXES.Split(' ')) {
+            $name = "WRAITER-$version-$suffix"
+            gh release download $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --pattern $name --dir $dir.FullName
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $arguments += @('--asset', $name)
+          }
+          node @arguments
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "DOWNLOADS=$($dir.FullName)" >> $env:GITHUB_ENV
+      - run: npm ci --ignore-scripts --no-audit --fund=false
+      - name: Install, open manuscripts, uninstall and open the portable application
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem -LiteralPath $env:DOWNLOADS -Filter '*-Setup.exe'
+          $portable = Get-ChildItem -LiteralPath $env:DOWNLOADS -Filter '*-Windows.exe'
+          $install = Join-Path $env:RUNNER_TEMP 'installed-wraiter'
+          $installProcess = Start-Process -FilePath $installer.FullName -ArgumentList @('/S','/currentuser',"/D=$install") -PassThru -Wait -WindowStyle Hidden
+          if ($installProcess.ExitCode) { throw "Installer returned $($installProcess.ExitCode)." }
+          $env:WRAITER_EXECUTABLE = Join-Path $install 'WRAITER.exe'
+          node tests/platform-desktop.cjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node tests/file-open-ui.cjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $uninstaller = Get-ChildItem -LiteralPath $install -Filter 'Uninstall*.exe'
+          $uninstallProcess = Start-Process -FilePath $uninstaller.FullName -ArgumentList @('/S','/currentuser',"_?=$install") -PassThru -Wait -WindowStyle Hidden
+          if ($uninstallProcess.ExitCode -or (Test-Path -LiteralPath $env:WRAITER_EXECUTABLE)) { throw 'Uninstall did not remove the editor.' }
+          node tests/portable-download.cjs $portable.FullName
+      - name: Verify and launch the mounted Mac application
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mount="$RUNNER_TEMP/wraiter-mounted"
+          mkdir "$mount"
+          hdiutil verify "$DOWNLOADS"/*.dmg
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$DOWNLOADS"/*.dmg
+          trap 'hdiutil detach "$mount"' EXIT
+          codesign --verify --deep --strict "$mount/WRAITER.app"
+          export WRAITER_EXECUTABLE="$mount/WRAITER.app/Contents/MacOS/WRAITER"
+          node tests/platform-desktop.cjs
+          node tests/file-open-ui.cjs
+      - name: Exercise the AppImage and installed Debian package
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y xvfb xauth xdg-utils desktop-file-utils "$DOWNLOADS"/*.deb
+          appimage=("$DOWNLOADS"/*.AppImage)
+          chmod +x "${appimage[0]}"
+          APPIMAGE_EXTRACT_AND_RUN=1 WRAITER_EXECUTABLE="${appimage[0]}" xvfb-run -a node tests/platform-desktop.cjs
+          export WRAITER_EXECUTABLE=/opt/WRAITER/wraiter
+          xvfb-run -a node tests/platform-desktop.cjs
+          WRAITER_TEST_DESKTOP_FILE=/usr/share/applications/wraiter.desktop xvfb-run -a node tests/file-open-ui.cjs

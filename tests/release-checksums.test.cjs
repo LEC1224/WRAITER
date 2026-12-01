@@ -30,4 +30,12 @@ test('release checksums cover every download and preserve the manifest when an i
   await fs.unlink(changed);
   await assert.rejects(releaseChecksums(directory), { code: 'ENOENT' });
   assert.equal(await fs.readFile(result.manifest, 'utf8'), original);
+  const one = names[1];
+  assert.deepEqual((await releaseChecksums(directory, true, [one, one])).assets, [result.assets[1]]);
+  await assert.rejects(releaseChecksums(directory, true, ['../other.exe']), /exact filename/);
+  await assert.rejects(releaseChecksums(directory, false, [one]), /with --verify/);
+  await fs.writeFile(result.manifest, original.replace(names[0], '../other.exe'));
+  await assert.rejects(releaseChecksums(directory, true, [one]), /Invalid SHA-256/);
+  await fs.writeFile(result.manifest, original.split('\n').slice(1).join('\n'));
+  await assert.rejects(releaseChecksums(directory, true, [one]), /Incomplete/);
 });

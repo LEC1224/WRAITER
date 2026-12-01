@@ -142,3 +142,14 @@ npm run release:checksums -- ./release/downloads --verify
 ```
 
 The first command streams each file and writes a standard SHA-256 manifest. The second reads the files again and compares the complete manifest. Add `--json` for the filenames, exact byte counts and digests used when checking release uploads.
+
+To verify a single download, put it next to the complete manifest and add `--asset <exact-filename>` to `--verify`. Repeat the option for additional downloads.
+
+The **Test release downloads** workflow installs the files attached to a draft or published release. The Windows job tests NSIS installation, opening and saving a manuscript, uninstallation and the portable executable. Native Mac runners open both disk images. Ubuntu x64 and ARM64 exercise the AppImage and the installed Debian package.
+
+```powershell
+$version = (Get-Content -Raw package.json | ConvertFrom-Json).version
+$manifest = "./release/downloads/WRAITER-$version-SHA256SUMS.txt"
+$sha = (Get-FileHash -LiteralPath $manifest -Algorithm SHA256).Hash
+gh workflow run release-downloads.yml --ref "v$version" -f tag="v$version" -f manifest_sha256=$sha
+```
