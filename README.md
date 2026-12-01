@@ -8,20 +8,19 @@ You do not need to know how to code. A guided setup helps you connect **Codex** 
 
 ## Download WRAITER
 
-**[Download the Windows installer](https://github.com/LEC1224/WRAITER/releases/download/v0.20.2/WRAITER-0.20.2-Setup.exe)** · [All downloads and release notes](https://github.com/LEC1224/WRAITER/releases/latest)
+WRAITER 0.22.0 runs on Windows, macOS and Linux. Choose the download for your computer.
 
-Version **0.20.2** is the current public preview for **Windows 10/11 on a 64-bit Intel or AMD computer**. macOS, Linux and Windows on ARM are not yet supported release targets.
-
-This release adds tracked text review, footnotes and endnotes, named styles, page setup, templates, bookmarks and more writing tools. Optional AI grammar hints explain and apply corrections from the right-click menu. Export settings are remembered between exports and app restarts, with **Reset to defaults** in the popup. See the [complete 0.20.2 changelist](docs/releases/v0.20.2.md) for everything added since the previous public release, 0.17.0.
-
-| Choose a download | Who it is for |
+| System | Download |
 | --- | --- |
-| **[Installer — recommended](https://github.com/LEC1224/WRAITER/releases/download/v0.20.2/WRAITER-0.20.2-Setup.exe)** | Guides you through installation, lets you choose a folder, and adds shortcuts. |
-| [Portable app](https://github.com/LEC1224/WRAITER/releases/download/v0.20.2/WRAITER-0.20.2-Windows.exe) | Runs without installing WRAITER. Settings and recovery files still stay in your Windows user profile. |
+| Windows 10/11, Intel or AMD 64-bit | [Installer](https://github.com/LEC1224/WRAITER/releases/download/v0.22.0/WRAITER-0.22.0-Setup.exe) · [Portable executable](https://github.com/LEC1224/WRAITER/releases/download/v0.22.0/WRAITER-0.22.0-Windows.exe) |
+| macOS 13 or later, Apple Silicon | [Mac disk image](https://github.com/LEC1224/WRAITER/releases/download/v0.22.0/WRAITER-0.22.0-macOS-arm64.dmg) |
+| macOS 13 or later, Intel | [Mac disk image](https://github.com/LEC1224/WRAITER/releases/download/v0.22.0/WRAITER-0.22.0-macOS-x64.dmg) |
+| Linux, Intel or AMD 64-bit | [Debian/Ubuntu package](https://github.com/LEC1224/WRAITER/releases/download/v0.22.0/WRAITER-0.22.0-Linux-amd64.deb) · [AppImage](https://github.com/LEC1224/WRAITER/releases/download/v0.22.0/WRAITER-0.22.0-Linux-x86_64.AppImage) |
+| Linux, ARM64 | [Debian/Ubuntu package](https://github.com/LEC1224/WRAITER/releases/download/v0.22.0/WRAITER-0.22.0-Linux-arm64.deb) · [AppImage](https://github.com/LEC1224/WRAITER/releases/download/v0.22.0/WRAITER-0.22.0-Linux-arm64.AppImage) |
 
-Download one of these `.exe` files. GitHub's **Source code** downloads are for developers; they are not the installer.
+On a Mac, open the disk image and drag WRAITER into Applications. The Mac builds use ad-hoc signatures and have no Apple notarization. Windows direct downloads are unsigned. The release includes SHA-256 checksums. On Ubuntu 24.04, use the Debian package if the system restricts the Chromium sandbox required by the AppImage. [Release notes and checksums](https://github.com/LEC1224/WRAITER/releases/tag/v0.22.0)
 
-The preview is **not digitally signed**, so Windows may display an unknown-publisher or reputation warning. Some Windows security configurations may block it completely; see [installation troubleshooting](docs/TROUBLESHOOTING.md#windows-cannot-access-the-specified-device-path-or-file). Release files are published only under [LEC1224/WRAITER](https://github.com/LEC1224/WRAITER/releases); checksums are included for people who want to verify their download.
+You can also write in a browser. Use the same hostname when returning to your account. [WRAITER on nounderscores](https://wraiter.nounderscores.com) · [WRAITER on lecani](https://wraiter.lecani.se)
 
 WRAITER is free under the MIT license. An eligible Codex or Claude Code account is separate, and AI requests use that provider's allowance or billing. Internet access is needed to connect those services. You can also write with AI turned off, or use a local AI model through the advanced settings.
 
@@ -196,7 +195,7 @@ Set `WRAITER_EXECUTABLE` to the unpacked executable to test a packaged desktop b
 
 **Live tests are opt-in:** `npm run test:tutorial:live` sends two requests through your saved Codex account and uses its allowance. It is not part of CI. See the contributor guide for local-model, PDF and office-format test prerequisites.
 
-The [validation report](TEST-REPORT.md) records checks and remaining limitations. The [complete 0.20.2 changelist](docs/releases/v0.20.2.md) covers the current version; [0.17.0 release notes](docs/releases/v0.17.0.md) cover the previous public release. CI runs unit tests and the frontend build on Windows; it does not sign executables or validate paid-provider accounts. The release also includes an unsigned MSIX for Partner Center upload; see the [Store packaging guide](docs/MICROSOFT-STORE.md) for its separate installation and signing requirements.
+The 0.22.0 release notes describe the platform checks, recovery tests and measured performance changes. CI builds the frontend and runs automated checks on Windows, macOS and Linux. The Store MSIX has its own installation and signing process. [0.22.0 release notes](docs/releases/v0.22.0.md) · [Microsoft Store packaging](docs/MICROSOFT-STORE.md) · [Earlier validation report](TEST-REPORT.md)
 
 ## License and acknowledgements
 

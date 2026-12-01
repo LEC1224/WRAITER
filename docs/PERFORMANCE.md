@@ -12,6 +12,25 @@ The outline benchmark defaults to 500 chapters and accepts up to 2,000. It measu
 
 Useful behavior checks include `npm run test:large`, `npm run test:large-search`, `npm run test:long-numbering`, `node tests/large-replace-ui.cjs`, `node tests/paragraph-numbering-structures-ui.cjs`, and `node tests/bundled-thesaurus-ui.cjs`. They cover saved content, search and replacement, numbering, comments, selection, undo, redo and offline dictionary loading. `npm test` runs the unit suite.
 
+## Measurements for 0.22.0
+
+The figures below compare the same synthetic inputs on the same machine before and after each change. Times are medians. Compressed JavaScript measures bytes transferred on a cold sign-in. It excludes the editor, which loads after login.
+
+| Workload | Before | After |
+| --- | ---: | ---: |
+| Replace 12,000 matches in 6,000 rich-text paragraphs | 701 ms | 20 ms |
+| Agent reads from an unchanged 6,000-paragraph, 24-chapter manuscript | 43.56 ms | 0.08 ms |
+| Agent searches the same revision | 18.52 ms | 0.18 ms |
+| List 49 encrypted documents totaling 64 MiB | 110.45 ms | 0.62 ms |
+| Save one 1.33 MiB encrypted document with the new library index | 4.15 ms | 8.48 ms |
+| Validate a 16.4-million-character manuscript against its UTF-8 byte limit | 41.49 ms | 14.13 ms |
+| Build a ZIP of the same encrypted multilingual library | 847 ms | 646 ms |
+| Switch branches in a browser history of 20 revisions and 1,800 paragraphs | 19.20 ms | 0.08 ms |
+| Save and render the next checkpoint in the same history | 26.41 ms | 6.94 ms |
+| Initial browser sign-in JavaScript, gzip | 315 kB | 88 kB |
+
+The library index trades additional writes for faster reads. An ordinary browser save now encrypts its draft once, and reuses that ciphertext for local recovery and upload. Repeated agent reads share the same index until the manuscript revision changes. The 175-minute native editing runs on Windows, Ubuntu and macOS completed 1,347 edit, save and reopen cycles across 55 application launches.
+
 ## Investigation on 10 November 2026
 
 The following are representative local measurements, not guarantees. Search, replacement, word count, history and grammar figures isolate the named work; they do not describe the latency of every interaction.

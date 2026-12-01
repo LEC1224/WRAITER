@@ -22,7 +22,7 @@ When you connect AI, WRAITER uses live generative AI to offer continuations, alt
 
 Choose Codex, Claude Code, API connections or local models. Give the assistant your writing-voice instructions and enabled references. Cloud requests send the relevant writing to your chosen provider. Private notes and passage comments are excluded from AI prompts, and assistant chats are excluded from manuscript exports.
 
-The application stores manuscripts, preferences, conversations and recovery history on your computer. Save important drafts as named files and keep your own backups. Help → Privacy and AI data explains processing, and Help → Report an AI concern provides a way to contact the publisher about inappropriate output.
+The application stores manuscripts, preferences, conversations and recovery history on your computer. Using the optional Cloud library also stores an encrypted cloud copy. Save important drafts as named files and keep your own backups. Help → Privacy and AI data explains processing, and Help → Report an AI concern provides a way to contact the publisher about inappropriate output.
 
 WRAITER is free to download for this initial release. AI subscriptions and credits are separate. Basic text revisions, plain-text footnotes/endnotes and page headers are supported; complex Word/LibreOffice formatting, fields and advanced page layouts may be simplified or omitted. Review the compatibility notice and keep your originals. This package supports Windows desktop on x64 Intel/AMD computers.
 
@@ -69,11 +69,11 @@ Use [images/AppTile300.png](images/AppTile300.png) as the optional 300 × 300 ap
 
 ## What's new
 
-Version 0.20.2 adds tracked text review, footnotes/endnotes, named styles, page setup, templates, bookmarks and local writing tools. Optional AI grammar hints offer hover explanations and right-click corrections. Export choices are remembered across exports and restarts, with Reset to defaults in the popup. Includes continuation/context improvements, local diagnostics with retention controls and an installer launch fix. Full changelist: https://github.com/LEC1224/WRAITER/releases/tag/v0.20.2
+Version 0.22.0 adds searchable Settings and a keyboard command drawer. Search for a preference, jump directly to it, and keep a draft of your settings until you apply or discard it. Manuscript-wide replacement is faster in long documents. Offline grammar includes English and Swedish rules and an English neural model. [Full release notes](https://github.com/LEC1224/WRAITER/releases/tag/v0.22.0)
 
 ## Notes for certification — private reviewer field
 
-WRAITER is an Electron desktop writing app, application version 0.20.2, MSIX version 1.20.2.0. The UI language is English. It has no WRAITER account, publisher server, subscription or in-app purchase. Ordinary writing, named saves, recovery, editing history, import and export are available without login. No sample personal manuscripts or credentials are included.
+WRAITER is an English-language Electron desktop writing app, version 0.22.0, MSIX version 1.22.0.0. Ordinary writing, named saves, recovery, editing history, import, export and offline grammar work without an account. The optional WRAITER Cloud library requires a separate account and stores encrypted manuscript copies. The desktop editor can be reviewed offline using synthetic text. There are no in-app purchases.
 
 Basic test:
 
@@ -82,6 +82,7 @@ Basic test:
 3. Open ordinary sample DOCX/ODT files and use File → Export for PDF or EPUB. Change export settings, close/reopen the popup and confirm they are remembered. Reset to defaults restores the starting choices. Advanced office features may be simplified; the import compatibility notice explains this.
 4. Open a `.wraiter` file through Windows. The manifest declares the association, but the user's default-app choice is respected.
 5. Open Help → Privacy and AI data and Help → Report an AI concern. Reporting opens the user's email app or an unsent public issue form, without including the manuscript.
+6. Open Settings, search for “word goal” and follow the result. Change the value, press Escape, choose to keep editing and apply it. Open the command drawer with Ctrl+Shift+P and find a writing command.
 
 Optional AI testing without a cloud login: open Settings → Local models, obtain the official Ollama engine if needed, download a small supported model such as `llama3.2:1b`, and assign it to Autocomplete in AI connections. Enable AI, put the cursor after a short synthetic sentence and choose Suggest/Tab. Accept/dismiss the preview and use Undo. Engine/model downloads require internet access, disk space and suitable hardware; they enhance the disclosed writing assistance and do not install a publisher service. Cloud helpers are optional alternatives, installed using their official external guides. Account eligibility and usage limits belong to the selected provider.
 
@@ -101,7 +102,7 @@ Keep this capability in the manifest: it is required for the packaged full-trust
 
 - The privacy URL is published and verified publicly accessible. Enter it and the actual support/contact fields above.
 - Use Base price **Free**, check all market overrides and leave paid price schedules unset. Confirm accurate age ratings, live-AI disclosure and account verification. Payout/tax setup is deferred until paid sales.
-- Version 0.17.0 is live. Submission 2 is a draft for 0.20.2/1.20.2.0, with reviewer notes saved but the new package not yet uploaded. These prepared fields do not automatically change the live Store description.
+- Review the current Partner Center draft and select the new 0.22.0 / 1.22.0.0 package. The 4 November status recorded 0.17.0 live and a draft for 0.20.2.
 - Check that reviewer steps match the current UI and that a genuine AI route is testable on a clean PC. Provide approved test access if requested.
 - Choose Private audience for initial Store installation testing; review [../MICROSOFT-STORE.md](../MICROSOFT-STORE.md) before submitting or switching to public sales.
-- Source and these listing assets accompany the GitHub 0.20.2 release. Publishing on GitHub does not submit the Store update.
+- Source and listing assets accompany the GitHub 0.22.0 release. Partner Center handles submission separately.
