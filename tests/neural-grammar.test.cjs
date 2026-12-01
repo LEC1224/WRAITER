@@ -77,6 +77,21 @@ test('neural worker errors reject all requests and stale replies cannot affect a
   checker.stop();
 });
 
+test('a cold neural worker gets its startup allowance and a warm worker uses the passage deadline', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { workers, FakeWorker } = workerFactory();
+  const checker = new NeuralGrammar(directory, { WorkerClass: FakeWorker, startupTimeout: 120000, timeout: 30000 });
+  const request = { language: 'en-US', texts: ['Text.'] };
+  const cold = checker.check(request);
+  t.mock.timers.tick(45000);
+  workers[0].reply(0, [[]]);
+  assert.deepEqual(await cold, [[]]);
+  const warm = assert.rejects(checker.check(request), /stopped/);
+  t.mock.timers.tick(30001);
+  await warm;
+  await checker.stop();
+});
+
 test('neural timeouts, malformed replies and queue limits fail without hanging callers', async () => {
   for (const kind of ['timeout', 'shape', 'capacity', 'stop']) {
     const { workers, FakeWorker } = workerFactory();

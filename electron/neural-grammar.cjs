@@ -6,8 +6,8 @@ const { validateOfflineGrammarRequest } = require('./offline-grammar.cjs');
 // CPU and memory across all editors. Only the parent supplies text; the model
 // and tokenizer are read from the installed resources without any fetch.
 class NeuralGrammar {
-  constructor(directory, { WorkerClass = Worker, timeout = 30000, idleTimeout = 120000, shutdownTimeout = 10000 } = {}) {
-    Object.assign(this, { directory, WorkerClass, timeout, idleTimeout, shutdownTimeout });
+  constructor(directory, { WorkerClass = Worker, timeout = 30000, startupTimeout = timeout, idleTimeout = 120000, shutdownTimeout = 10000 } = {}) {
+    Object.assign(this, { directory, WorkerClass, timeout, startupTimeout, idleTimeout, shutdownTimeout });
     this.nextId = 0; this.pending = new Map(); this.worker = null; this.workers = new Map(); this.closed = false;
   }
   start() {
@@ -16,7 +16,7 @@ class NeuralGrammar {
     const worker = new this.WorkerClass(path.join(__dirname, 'neural-grammar-worker.cjs'), { workerData: { directory: this.directory } });
     this.worker = worker;
     let resolveExit;
-    const record = { exited: new Promise(resolve => { resolveExit = resolve; }) };
+    const record = { ready: false, exited: new Promise(resolve => { resolveExit = resolve; }) };
     this.workers.set(worker, record);
     worker.on('message', response => {
       if (this.worker !== worker) return;
@@ -25,7 +25,10 @@ class NeuralGrammar {
       this.pending.delete(response.id); clearTimeout(pending.timer);
       if (response.error || !Array.isArray(response.results) || response.results.length !== pending.count)
         pending.reject(new Error('The neural grammar model could not check this passage.'));
-      else pending.resolve(response.results);
+      else {
+        record.ready = true;
+        pending.resolve(response.results);
+      }
       if (!this.pending.size) {
         this.idleTimer = setTimeout(() => this.stop(), this.idleTimeout);
         this.idleTimer.unref?.();
@@ -73,7 +76,8 @@ class NeuralGrammar {
     try { worker = this.start(); } catch (error) { return Promise.reject(error); }
     const id = ++this.nextId;
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => this.fail(worker), this.timeout);
+      const deadline = this.workers.get(worker).ready ? this.timeout : this.startupTimeout;
+      const timer = setTimeout(() => this.fail(worker), deadline);
       timer.unref?.();
       this.pending.set(id, { resolve, reject, timer, count: texts.length });
       try { worker.postMessage({ id, texts }); } catch { this.fail(worker); }

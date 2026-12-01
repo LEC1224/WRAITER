@@ -55,7 +55,9 @@ const { credentialChanges } = require('../src/connection-settings.js');
 
 const pendingExternalFiles = documentArguments(process.argv, process.cwd(), process.defaultApp);
 const offlineGrammar = new OfflineGrammar(app.isPackaged ? path.join(process.resourcesPath, 'offline-grammar') : developmentGrammarDirectory());
-const neuralGrammar = new NeuralGrammar(app.isPackaged ? path.join(process.resourcesPath, 'neural-grammar') : path.join(__dirname, '../build/neural-grammar'));
+// Intel macOS compiles the bundled WebAssembly engine on first use in each worker.
+const neuralOptions = process.platform === 'darwin' && process.arch === 'x64' ? { startupTimeout: 120000 } : {};
+const neuralGrammar = new NeuralGrammar(app.isPackaged ? path.join(process.resourcesPath, 'neural-grammar') : path.join(__dirname, '../build/neural-grammar'), neuralOptions);
 let lastNeuralError = 0;
 // Seed the Chromium dictionary cache before the default session is created.
 // Bundled files supplement, but never replace, an existing user cache.
