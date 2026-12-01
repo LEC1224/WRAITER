@@ -12,6 +12,7 @@
     "test:cloud": "node --test cloud/cloud.test.cjs tests/cloud-client.test.cjs",
     "test:web-cloud": "node tests/web-cloud-ui.cjs",
     "test:web-grammar": "node tests/web-grammar-ui.cjs",
+    "test:web-recovery-soak": "node tests/web-recovery-soak.cjs",
     "test:cloud-mobile": "node tests/cloud-mobile-ui.cjs",
     "package:cloud": "node tools/package-cloud.cjs",
     "verify:cloud": "node tests/cloud-package.cjs",
