@@ -582,7 +582,7 @@ app.whenReady().then(async () => {
     prefs = next;
     if (cleanupChanged) await diagnostics.configure(prefs);
     if (!prefs.enabled || !prefs.aiGrammar) await cancelRequests(active => active.kind === 'inline-grammar');
-    if (['hotkeys', 'spellcheck', 'showRowNumbers', 'showPageNumbers', 'showParagraphNumbers'].some(key => key in update)) updateMenu();
+    if (['hotkeys', 'spellcheck', 'enabled', 'continuous', 'showRowNumbers', 'showPageNumbers', 'showParagraphNumbers'].some(key => key in update)) updateMenu();
     if ('language' in update) setDocumentLanguage(store.project?.language || prefs.language);
     return publicPrefs();
   }));

@@ -29,10 +29,13 @@ function spellLanguage(language, available) {
   const base = language.split('-')[0];
   return available.find(value => value.toLowerCase() === base) || null;
 }
+const { insertGroups } = require('../src/document-commands.js');
+const { settingsSections } = require('../src/settings-catalog.js');
+
 function menuTemplate(send, close, shortcuts = {}, recent = [], prefs = {}, reviewState = {}, platform = process.platform) {
   const mac = platform === 'darwin';
   // Native document commands own their accelerators. Editor/AI shortcuts stay in the renderer.
-  const nativeKeys = { new: 'new', open: 'open', save: 'save', 'save-copy': 'saveCopy', find: 'find', replace: 'replace', 'find-next': 'findNext', 'find-previous': 'findPrevious', 'go-paragraph': 'goParagraph', 'edit-link': 'insertLink', 'zoom-in': 'zoomIn', 'zoom-out': 'zoomOut', 'zoom-reset': 'zoomReset', focus: 'focus', snapshot: 'snapshot', 'settings-general': 'preferences', 'close-tab': 'closeTab', 'next-tab': 'nextTab', 'previous-tab': 'previousTab' };
+  const nativeKeys = { 'writing-menu': 'commands', new: 'new', open: 'open', save: 'save', 'save-copy': 'saveCopy', find: 'find', replace: 'replace', 'find-next': 'findNext', 'find-previous': 'findPrevious', 'go-paragraph': 'goParagraph', 'edit-link': 'insertLink', 'zoom-in': 'zoomIn', 'zoom-out': 'zoomOut', 'zoom-reset': 'zoomReset', focus: 'focus', snapshot: 'snapshot', 'settings-general': 'preferences', 'close-tab': 'closeTab', 'next-tab': 'nextTab', 'previous-tab': 'previousTab' };
   const item = (label, command) => ({ label, accelerator: nativeKeys[command] ? shortcuts[nativeKeys[command]]?.replace(/\bMeta\b/g, mac ? 'Command' : 'Super') || undefined : undefined, registerAccelerator: true, click: () => send(command) });
   const documentTool = (label, command) => ({ ...item(label, command), enabled: !reviewState.blocked });
   const separator = { type: 'separator' };
@@ -52,19 +55,49 @@ function menuTemplate(send, close, shortcuts = {}, recent = [], prefs = {}, revi
     ...(recent.length ? recent.map(target => ({ label: target.replace(/&/g, '&&'), click: () => send(`open-recent:${target}`) })) : [{ label: 'No recent projects', enabled: false }]),
     separator, item('Browse recent projects…', 'recent'), { ...item('Clear recent list', 'clear-recents'), enabled: recent.length > 0 }
   ] };
+  const insertMenu = [];
+  for (const group of insertGroups) {
+    if (insertMenu.length) insertMenu.push(separator);
+    const entries = group.items.map(([label, command]) => documentTool(label, command));
+    if (group.label) insertMenu.push({ label: group.label, submenu: entries });
+    else insertMenu.push(...entries);
+  }
+  const settingsMenu = [];
+  let previousGroup;
+  for (const { id, label, group } of settingsSections) {
+    if (previousGroup && previousGroup !== group) settingsMenu.push(separator);
+    const entry = item(label + '…', 'settings-' + id);
+    if (mac && id === 'general') entry.accelerator = undefined;
+    settingsMenu.push(entry);
+    previousGroup = group;
+  }
+  const assistanceMenu = { label: 'Writing assistance', submenu: [
+    item('Suggest / rephrase selection', 'complete'), item('Rephrase selected text', 'rewrite'),
+    item('Accept suggestion', 'accept'), item('Dismiss suggestion', 'dismiss'), separator,
+    { ...item('Enable AI', 'toggle-ai'), type: 'checkbox', checked: !!prefs.enabled },
+    { ...item('Automatic suggestions', 'toggle-continuous'), type: 'checkbox', checked: !!prefs.continuous }
+  ] };
   const menu = [
     ...(mac ? [{ label: 'WRAITER', submenu: [item('About WRAITER', 'about'), separator,
       item('Settings…', 'settings-general'), separator, { role: 'services' }, separator,
       { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, separator, { role: 'quit' }] }] : []),
     { label: '&File', submenu: [item('&New manuscript', 'new'), item('&Open…', 'open'), recentMenu, separator, item('&Save', 'save'), item('Save &as…', 'save-copy'), item('Refresh from disk', 'refresh-file'), item('Locate file…', 'locate-file'), item('&Export…', 'export'), item('Page setup…', 'page-setup'), { label: '&Print preview…', accelerator: 'CommandOrControl+P', click: () => send('print') }, separator, item('Close project tab', 'close-tab'), item(mac ? 'Show in Finder' : platform === 'win32' ? 'Show in File Explorer' : 'Show in file manager', 'reveal'), ...(mac ? [] : [separator, { label: 'E&xit', click: close }])] },
-    { label: '&Edit', submenu: [item('&Undo', 'undo'), item('&Redo', 'redo'), separator, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, item('Select &all', 'select-all'), separator, item('Copy formatting', 'copy-format'), item('Paste formatting', 'paste-format'), separator, item('Insert page break', 'page-break'), separator, item('&Find…', 'find'), item('&Replace…', 'replace'), item('Find next', 'find-next'), item('Find previous', 'find-previous'), item('&Go to paragraph…', 'go-paragraph'), item('Insert / edit link…', 'edit-link'), item('Add comment…', 'add-comment'), separator, item('Suggest / rephrase selection', 'complete'), item('Rephrase selected text', 'rewrite'), item('Accept suggestion', 'accept'), item('Dismiss suggestion', 'dismiss'), separator, item('Enable / disable AI', 'toggle-ai'), item('Automatic suggestions', 'toggle-continuous')] },
+    { label: '&Edit', submenu: [
+      item('&Undo', 'undo'), item('&Redo', 'redo'), separator,
+      { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, item('Select &all', 'select-all'), separator,
+      item('Copy formatting', 'copy-format'), item('Paste formatting', 'paste-format'), separator,
+      item('&Find…', 'find'), item('&Replace…', 'replace'), item('Find next', 'find-next'),
+      item('Find previous', 'find-previous'), item('&Go to paragraph…', 'go-paragraph')
+    ] },
+    { label: '&Insert', submenu: insertMenu },
     { label: '&View', submenu: [item('Focus mode', 'focus', 'F11'), item('Chapter outline', 'toggle-outline'), item('Writing assistant', 'toggle-assistant'), item('Comments', 'comments'), item('Continuous / divided pages', 'page-view'), numberingMenu, separator, item('Next project tab', 'next-tab'), item('Previous project tab', 'previous-tab'), separator, item('Revision history', 'history'), item('Create version checkpoint', 'snapshot'), separator, item('Actual document size', 'zoom-reset'), item('Zoom document in', 'zoom-in'), item('Zoom document out', 'zoom-out'), separator, { role: 'togglefullscreen', accelerator: '' }] },
-    { label: '&Tools', submenu: [spellingMenu,
+    { label: '&Tools', submenu: [spellingMenu, assistanceMenu,
       { label: 'Track changes', submenu: [{ label: 'Record text edits', type: 'checkbox', checked: !!reviewState.tracking, enabled: !reviewState.blocked, click: () => send('toggle-tracking') }, documentTool('Review recorded edits…', 'review-changes')] },
-      { label: 'Footnotes and endnotes', submenu: [documentTool('Insert footnote…', 'insert-footnote'), documentTool('Insert endnote…', 'insert-endnote'), separator, documentTool('Manage document notes…', 'document-notes')] },
-      documentTool('Paragraph layout…', 'paragraph-layout'), documentTool('Insert tab character', 'insert-tab'), separator, item('&Thesaurus…', 'thesaurus'), item('&Word count and statistics…', 'statistics')] },
-    { label: '&Settings', submenu: [{ ...item('General and startup…', 'settings-general'), ...(mac && { accelerator: undefined }) }, item('Appearance and typography…', 'settings-appearance'), item('AI connections and task models…', 'settings-connections'), item('Local models…', 'settings-local'), item('Writing assistance…', 'settings-ai'), item('Language and translation…', 'settings-language'), item('Keyboard shortcuts…', 'settings-hotkeys')] },
-    { label: '&Help', submenu: [item('Set up AI…', 'setup'), item('Writing tutorial…', 'tutorial'), item('Privacy and AI data…', 'privacy'), item('Report an AI concern…', 'report-ai'), ...(mac ? [] : [item('About WRAITER', 'about')])] }
+      documentTool('Paragraph layout…', 'paragraph-layout'), separator,
+      item('&Thesaurus…', 'thesaurus'), item('&Word count and statistics…', 'statistics')
+    ] },
+    { label: '&Settings', submenu: settingsMenu },
+    { label: '&Help', submenu: [item('Find a command…', 'writing-menu'), separator, item('Set up AI…', 'setup'), item('Writing tutorial…', 'tutorial'), item('Privacy and AI data…', 'privacy'), item('Report an AI concern…', 'report-ai'), ...(mac ? [] : [item('About WRAITER', 'about')])] }
   ];
   if (mac) {
     // Ampersands mark menu mnemonics on Windows and Linux. Preserve a literal

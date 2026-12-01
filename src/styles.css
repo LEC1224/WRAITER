@@ -54,10 +54,6 @@
 .web-writing-navigation { display:flex; align-items:center; gap:6px; flex:0 0 auto; padding:5px 9px; border-bottom:1px solid var(--line); background:var(--panel); }
 .mobile-nav-only { display:none !important; }
 .web-writing-navigation .secondary-button { min-height:30px; }
-.web-writing-menu { display:grid; gap:10px; }
-.web-writing-menu details { border:1px solid var(--line); border-radius:5px; padding:10px; }
-.web-writing-menu summary { font-weight:600; cursor:pointer; padding:3px 0; }
-.web-writing-menu details > div { display:flex; flex-wrap:wrap; gap:7px; margin-top:10px; }
 .mobile-writing-bar { display:none; }
 .cloud-login { display:grid; gap:14px; }
 .cloud-login > label { display:grid; gap:5px; }
@@ -112,8 +108,6 @@
   .web-app .task-profile-row.header { display:none; }
   .web-app .form-grid { grid-template-columns:1fr; }
   .web-app .modal input,.web-app .modal select,.web-app .modal textarea { font-size:16px; }
-  .web-app .web-writing-menu details > div { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
-  .web-app .web-writing-menu button { padding:8px; min-height:42px; justify-content:flex-start; text-align:left; font-size:12px; }
   .web-app .search-panel { max-height:40dvh; overflow:auto; }
   .web-app .ghost-controls { flex-wrap:wrap; padding:7px; }
   .web-app .ghost-controls > span { width:100%; }

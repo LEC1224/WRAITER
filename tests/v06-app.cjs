@@ -20,6 +20,9 @@ const paragraph = text => ({ type: 'paragraph', content: [{ type: 'text', text }
       const answer = prompt.includes('Remove double spaces throughout this manuscript.') ? records.length ? { message: 'Removed repeated spaces from the Beta project.', done: true, tools: [] } : { message: 'Normalizing spaces.', done: false, tools: [{ name: 'normalize_spaces', arguments: { scope: 'all' } }] } : { message: 'A private answer for the Beta project.', done: true, tools: [] };
       return setTimeout(() => response.end(JSON.stringify({ response: JSON.stringify(answer) })), agentDelay);
     }
+    if (prompt.startsWith('You label a version checkpoint')) {
+      return response.end(JSON.stringify({ response: JSON.stringify({ title: 'Edited the opening', summary: 'Updated the synthetic manuscript.' }) }));
+    }
     completions++; const timer = setTimeout(() => response.end(JSON.stringify({ response: 'FOREIGN_COMPLETION_DO_NOT_INSERT' })), 5000);
     response.on('close', () => { clearTimeout(timer); if (!response.writableEnded) cancelled++; });
   }); await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -80,10 +83,10 @@ const paragraph = text => ({ type: 'paragraph', content: [{ type: 'text', text }
     checks.push('Assistant chat finishes and saves its reply in the originating project while another tab is active; inline completion still cancels on tab switch before it can affect another document.');
 
     await page.getByRole('button', { name: 'New project tab', exact: true }).click(); await activeTitle('Untitled manuscript'); await rename('Delta draft'); await append('Preserve this on clean startup.');
-    await menu('Settings', 'General and startup…'); await page.getByRole('combobox', { name: 'When WRAITER starts', exact: true }).selectOption('new'); await page.screenshot({ path: path.join(output, 'v06-startup-settings.png') }); await page.getByRole('button', { name: 'Save settings', exact: true }).click(); await page.getByRole('dialog', { name: 'Settings', exact: true }).waitFor({ state: 'hidden' });
+    await menu('Settings', 'General…'); await page.getByRole('combobox', { name: 'When WRAITER starts', exact: true }).selectOption('new'); await page.screenshot({ path: path.join(output, 'v06-startup-settings.png') }); await page.getByRole('button', { name: 'Save settings', exact: true }).click(); await page.getByRole('dialog', { name: 'Settings', exact: true }).waitFor({ state: 'hidden' });
     await app.close(); await launch(); await activeTitle('Untitled manuscript'); assert.equal(await tabs().getByRole('tab').count(), 1); assert.equal((await editor.innerText()).trim(), ''); assert.equal((await boot()).path, null);
     const deltaFile = (await page.evaluate(() => window.wraiter.getRecents())).find(target => target.includes('Delta draft')); assert.ok(deltaFile); assert.match(await fs.readFile(deltaFile, 'utf8'), /Preserve this on clean startup/);
-    await menu('Settings', 'General and startup…'); await page.getByRole('combobox', { name: 'When WRAITER starts', exact: true }).selectOption('restore'); await page.getByRole('button', { name: 'Cancel', exact: true }).click(); assert.equal((await boot()).prefs.startup, 'new');
+    await menu('Settings', 'General…'); await page.getByRole('combobox', { name: 'When WRAITER starts', exact: true }).selectOption('restore'); await page.getByRole('button', { name: 'Cancel', exact: true }).click(); assert.equal((await boot()).prefs.startup, 'new');
     checks.push('Clean startup opens one blank project while preserving drafts in recents; cancelling settings leaves the saved startup choice unchanged.');
 
     const before = (await boot()).workspace.activeId; await recent(missing); await waitFor(async () => /ENOENT|no such file/i.test(await page.locator('.toast').innerText()), 'Missing recent warning'); assert.equal((await boot()).workspace.activeId, before); assert.equal(await tabs().getByRole('tab').count(), 1);

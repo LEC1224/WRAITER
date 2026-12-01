@@ -81,7 +81,7 @@ function mergeSettings(previous, update) {
   const hotkeys = { ...DEFAULT_HOTKEYS, ...(previous.hotkeys || {}), ...(allowed.hotkeys || {}) };
   // An added default must not take over an author's existing Ctrl+Enter action.
   if (!Object.hasOwn(allowed.hotkeys || {}, 'pageBreak') && hotkeys.pageBreak === DEFAULT_HOTKEYS.pageBreak && Object.entries(hotkeys).some(([key, value]) => key !== 'pageBreak' && value === hotkeys.pageBreak)) hotkeys.pageBreak = '';
-  for (const command of ['closeTab', 'nextTab', 'previousTab', 'goParagraph']) if (!Object.hasOwn(allowed.hotkeys || {}, command) && hotkeys[command] === DEFAULT_HOTKEYS[command] && Object.entries(hotkeys).some(([key, value]) => key !== command && value === hotkeys[command])) hotkeys[command] = '';
+  for (const command of ['closeTab', 'nextTab', 'previousTab', 'goParagraph', 'commands']) if (!Object.hasOwn(allowed.hotkeys || {}, command) && hotkeys[command] === DEFAULT_HOTKEYS[command] && Object.entries(hotkeys).some(([key, value]) => key !== command && value === hotkeys[command])) hotkeys[command] = '';
   return { ...previous, ...allowed, taskProfiles, hotkeys };
 }
 module.exports = { defaults, DEFAULT_HOTKEYS, TASKS, PROVIDERS, validateSettings, resolveTask, keySlot, mergeSettings };

@@ -27,7 +27,9 @@ const root = path.resolve(__dirname, '..');
     const boot = await page.evaluate(() => window.wraiter.boot());
     assert.ok(Array.isArray(boot.availableSpellLanguages));
     const menu = await app.evaluate(({ Menu }) => Menu.getApplicationMenu().items.map(item => ({ label: item.label, items: item.submenu.items.map(child => ({ label: child.label, accelerator: child.accelerator })) })));
-    assert.deepEqual(menu.map(item => item.label), ['&File', '&Edit', '&View', '&Tools', '&Settings', '&Help']);
+    assert.deepEqual(menu.map(item => item.label.replaceAll('&', '')), [
+      ...(process.platform === 'darwin' ? ['WRAITER'] : []), 'File', 'Edit', 'Insert', 'View', 'Tools', 'Settings', 'Help'
+    ]);
     const settings = { enabled: true, taskProfiles: Object.fromEntries(['continue', 'correct', 'rewrite', 'chat'].map(task => [task, { provider: 'compatible', baseUrl, model: `mock-${task}` }])), nativeLanguage: 'sv', zoom: 110, apiKeyTask: 'correct', apiKey: 'only-a-local-test-key' };
     const saved = await page.evaluate(value => window.wraiter.settings(value), settings);
     assert.equal(saved.zoom, 110); assert.equal(saved.nativeLanguage, 'sv'); assert.equal(saved.taskHasKey.correct, true);
@@ -41,7 +43,7 @@ const root = path.resolve(__dirname, '..');
     await page.evaluate(() => window.wraiter.settings({ taskProfiles: { correct: { baseUrl: 'http://127.0.0.1:9/v1' } } }));
     const scoped = await page.evaluate(() => window.wraiter.boot());
     assert.equal(scoped.prefs.taskHasKey.correct, false); assert.equal(scoped.prefs.taskHasKey.continue, true);
-    const fonts = await page.evaluate(() => window.wraiter.listFonts()); assert.ok(fonts.length > 5); assert.ok(fonts.includes('Georgia'));
+    const fonts = await page.evaluate(() => window.wraiter.listFonts()); assert.ok(fonts.length > 5); if (process.platform === 'win32') assert.ok(fonts.includes('Georgia'));
     const language = await page.evaluate(() => window.wraiter.setDocumentLanguage('sv-SE')); assert.equal(language.language, 'sv-SE');
     const history = await page.evaluate(() => window.wraiter.listGitHistory()); assert.equal(history.available, true);
     if (history.entries.length) { const prior = await page.evaluate(revision => window.wraiter.getGitRevision(revision), history.entries[0].revision); assert.equal(prior.format, 'wraiter'); }

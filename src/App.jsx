@@ -24,7 +24,7 @@ import Settings from './Settings.jsx';
 import CloudLibrary from './CloudLibrary.jsx';
 import SuggestionDialog from './SuggestionDialog.jsx';
 import MobileWritingBar from './MobileWritingBar.jsx';
-import WebWritingMenu from './WebWritingMenu.jsx';
+import WritingMenu from './WritingMenu.jsx';
 import { useLoggedSurface, reportError, reportTabSwitch } from './diagnostics.js';
 import { SetupWizard } from './Onboarding.jsx';
 import Privacy, { ReportAI } from './Privacy.jsx';
@@ -171,7 +171,7 @@ export default function App() {
   // document. Restoring a tab must not close or replace the chosen sidebar.
   const { panel, setPanel, leftOpen, setLeftOpen, focus, setFocus, historyTab, setHistoryTab,
     panes, setPanes, panesRef, paneSnapshots, paneEditors, restoreLayout, capturePaneViews } = useWorkspaceLayout(api, booted);
-  const [modal, setModal] = useState(null), [menu, setMenu] = useState(false), [toast, setToast] = useState(''), [epoch, setEpoch] = useState(0);
+  const [modal, setModal] = useState(null), [toast, setToast] = useState(''), [epoch, setEpoch] = useState(0);
   const [mobileTools, setMobileTools] = useState(false);
   const desktopPanels = useRef({ leftOpen: true, panel: null }), currentPanels = useRef({ leftOpen, panel });
   currentPanels.current = { leftOpen, panel };
@@ -464,10 +464,6 @@ export default function App() {
     return zoomWork.current;
   }
   function stepDocumentZoom(direction) { return setDocumentZoom(nextZoom(zoomWanted.current ?? prefsRef.current.zoom, direction)); }
-  function toggleDocumentMenu() {
-    setMenu(previous => !previous);
-    api.getRecents().then(setRecents).catch(error => notify(errorText(error)));
-  }
   const dismiss = useCallback(() => {
     clearTimeout(continuousTimer.current);
     if (requestRef.current) {
@@ -814,7 +810,6 @@ export default function App() {
     }
   }
   async function openDocument(recent, external = false) {
-    setMenu(false);
     let outcome = null;
     await projectTransition(async () => {
       try {
@@ -892,7 +887,6 @@ export default function App() {
   }
   function reloadDocument(locate = false) {
     if (!path || !api.reloadProject) return;
-    setMenu(false);
     return projectTransition(async () => {
       const previousId = workspaceRef.current.activeId, captured = projectRef.current;
       let result = await api.reloadProject(captured, historyRef.current?.events.slice(persistedHistory.current.get(captured.id) || 0) || [], { locate });
@@ -1464,7 +1458,19 @@ export default function App() {
     if (numberingKey) { updatePrefs({ [numberingKey]: !prefsRef.current[numberingKey] }); return; }
     if (command === 'toggle-spellcheck') { updatePrefs({ spellcheck: !prefsRef.current.spellcheck }); return; }
     const current = editorRef.current;
+    function showPanel(name) {
+      setFocus(false);
+      if (isWeb && window.matchMedia('(max-width: 760px)').matches) setLeftOpen(false);
+      setPanel(name);
+    }
     const actions = {
+      'writing-menu': () => setModal({ type: 'web-menu' }),
+      library: () => api.openLibrary?.(), 'formatting-toolbar': () => { setFocus(false); setMobileTools(value => !value); },
+      'add-chapter': addChapter, 'insert-image': () => insertPickedImage(current, () => api.image()),
+      'insert-table': () => setModal({ type: 'table' }), 'rename-manuscript': () => setModal({ type: 'rename' }),
+      templates: () => setModal({ type: 'templates' }), 'named-styles': () => setModal({ type: 'named-styles' }),
+      'case-menu': () => setModal({ type: 'change-case' }),
+      'references-panel': () => showPanel('references'), 'notes-panel': () => showPanel('notes'),
       'toggle-tracking': toggleTracking, 'review-changes': () => showReview(),
       'insert-footnote': () => showNote('footnote'), 'insert-endnote': () => showNote('endnote'),
       'document-notes': () => setModal({ type: 'document-notes' }), 'paragraph-layout': showParagraphLayout,
@@ -1493,7 +1499,7 @@ export default function App() {
       if (event.defaultPrevented || document.querySelector('[role="dialog"]')) return;
       const pressed = shortcutFromEvent(event), keys = { ...DEFAULT_HOTKEYS, ...prefsRef.current.hotkeys };
       if (!pressed) return;
-      const documentKeys = { find: 'find', replace: 'replace', findNext: 'find-next', findPrevious: 'find-previous', goParagraph: 'go-paragraph', insertLink: 'edit-link', zoomIn: 'zoom-in', zoomOut: 'zoom-out', zoomReset: 'zoom-reset' };
+      const documentKeys = { commands: 'writing-menu', find: 'find', replace: 'replace', findNext: 'find-next', findPrevious: 'find-previous', goParagraph: 'go-paragraph', insertLink: 'edit-link', zoomIn: 'zoom-in', zoomOut: 'zoom-out', zoomReset: 'zoom-reset' };
       const action = Object.keys(documentKeys).find(key => keys[key] && keys[key] === pressed);
       if (action) { event.preventDefault(); actionRef.current.command(documentKeys[action]); return; }
       if (pressed === keys.toggleAI) { event.preventDefault(); actionRef.current.command('toggle-ai'); }
@@ -1897,16 +1903,11 @@ export default function App() {
     {modal?.type === 'go-paragraph' && <Modal title="Go to paragraph" subtitle={chapter?.title || 'Current chapter'} onClose={() => setModal(null)}><GoToParagraph doc={editor?.state.doc} position={editor?.state.selection.head} onGo={goToParagraph} onCancel={() => setModal(null)} /></Modal>}
     {isWeb && <MobileWritingBar editor={editor} hidden={!!modal} ghost={ghost} busy={!!busy} onSuggest={() => handleCommand('complete')} onAccept={acceptGhost} onDismiss={rejectSuggestion} onUndo={() => travelHistory('undo')} onRedo={() => travelHistory('redo')} canUndo={undoInfo.canUndo} canRedo={undoInfo.canRedo} fontSize={parseFloat(editor?.getAttributes('textStyle').fontSize || docStyle.fontSize)} onFontSize={size => editorCommand(chain => chain.setFontSize(size + 'pt'))} />}
     {modal?.type === 'cloud-library' && <CloudLibrary Modal={Modal} project={project} onClose={() => setModal(null)} onUpload={async asNew => { await saveLocal(); return api.cloudUpload(projectRef.current, asNew); }} onOpen={async id => { let opened = false; await projectTransition(async () => { const result = await api.cloudOpen(id); await installWorkspace(result); opened = true; setModal(null); }); if (!opened) throw new Error('The cloud document could not be opened. Your current draft is preserved.'); }} />}
-    {modal?.type === 'web-menu' && <WebWritingMenu Modal={Modal} onClose={() => setModal(null)} onCommand={command => {
-      if (command === 'library') api.openLibrary?.();
-      else if (command === 'formatting-toolbar') { setFocus(false); setMobileTools(value => !value); }
-      else if (command === 'add-chapter') addChapter();
-      else if (command === 'insert-image') insertPickedImage(editorRef.current, () => api.image());
-      else if (command === 'case-menu') { setMobileTools(true); setFocus(false); notify('Use the case menu in the formatting toolbar.'); }
-      else if (command.startsWith('modal:')) setModal({ type: command.slice(6) });
-      else if (command.startsWith('panel:')) { setFocus(false); setLeftOpen(false); setPanel(command.slice(6)); }
-      else handleCommand(command);
-    }} />}
+    {modal?.type === 'web-menu' && <WritingMenu Modal={Modal} web={isWeb} hotkeys={prefs.hotkeys} onClose={() => setModal(null)} onCommand={handleCommand} />}
+    {modal?.type === 'change-case' && <Modal title="Change case" onClose={() => setModal(null)}>
+      {editor?.state.selection.empty ? <p>Select the text to change, then open Change case.</p> :
+        <CaseMenu editor={editor} onApplied={() => setModal(null)} onError={notify} />}
+    </Modal>}
     {modal?.type === 'settings' && <Settings Modal={Modal} initialTab={modal.tab} initialTask={modal.task} prefs={prefs} updatePrefs={updatePrefs} onClose={() => setModal(modal.fromMap ? { type: 'version-tree' } : null)} notify={notify} />}
     {modal?.type === 'templates' && <TemplatesDialog Modal={Modal} project={project} onCreate={createFromTemplate} onClose={() => setModal(null)} />}
     {modal?.type === 'rename' && <Modal title="Document title" onClose={() => setModal(null)}><form onSubmit={e => { e.preventDefault(); setModal(null); }}><label className="field-label">TITLE</label><input className="field-input" aria-label="Manuscript title" value={project.title} onChange={e => updateProject({ title: e.target.value })} /><div className="modal-footer"><button className="primary-button">Done</button></div></form></Modal>}

@@ -34,15 +34,16 @@ test('task model profiles, credentials, and hotkeys persist independently', () =
   assert.equal(key, keySlot({ ...resolveTask(second, 'correct'), baseUrl: ' https://one.example/v1/ ' }));
   assert.throws(() => resolveTask(second, 'unknown'), /Unknown/);
 });
-test('native Tools groups recording, note and paragraph actions with current recording state', () => {
+test('native Insert and Tools route inserts and preserve current recording state', () => {
   const sent = [], menu = menuTemplate(command => sent.push(command), () => {}, {}, [], {}, { tracking: true, blocked: false }, 'win32');
   const tools = menu.find(item => item.label === '&Tools').submenu;
   const tracking = tools.find(item => item.label === 'Track changes').submenu;
   assert.equal(tracking[0].type, 'checkbox'); assert.equal(tracking[0].checked, true);
   tracking[0].click(); tracking[1].click();
-  const notes = tools.find(item => item.label === 'Footnotes and endnotes').submenu;
-  notes[0].click(); notes[1].click(); notes[3].click();
-  tools.find(item => item.label === 'Paragraph layout…').click(); tools.find(item => item.label === 'Insert tab character').click();
+  const insert = menu.find(item => item.label === '&Insert').submenu;
+  const notes = insert.find(item => item.label === 'Footnotes and endnotes').submenu;
+  for (const note of notes) note.click();
+  tools.find(item => item.label === 'Paragraph layout…').click(); insert.find(item => item.label === 'Tab character').click();
   assert.deepEqual(sent, ['toggle-tracking', 'review-changes', 'insert-footnote', 'insert-endnote', 'document-notes', 'paragraph-layout', 'insert-tab']);
 });
 test('settings reject malformed task profiles, languages, and out-of-range AI knobs', () => {
@@ -81,12 +82,15 @@ test('suggestion settings accept only whole targets from one through eight', () 
 });
 test('native menu owns document hotkeys and leaves editor AI shortcuts to renderer', () => {
   const sent = []; let closed = false;
-  const menu = menuTemplate(command => sent.push(command), () => { closed = true; }, { ...DEFAULT_HOTKEYS, save: 'Ctrl+Alt+W' }, [], {}, {}, 'win32');
-  assert.deepEqual(menu.map(item => item.label), ['&File', '&Edit', '&View', '&Tools', '&Settings', '&Help']);
+  const menu = menuTemplate(command => sent.push(command), () => { closed = true; }, { ...require('../src/keyboard-defaults.js').defaultHotkeys(false), save: 'Ctrl+Alt+W' }, [], {}, {}, 'win32');
+  assert.deepEqual(menu.map(item => item.label), ['&File', '&Edit', '&Insert', '&View', '&Tools', '&Settings', '&Help']);
   const items = menu.flatMap(item => item.submenu);
   const save = items.find(item => item.label === '&Save');
   assert.equal(save.accelerator, 'Ctrl+Alt+W'); save.click(); assert.deepEqual(sent, ['save']);
-  assert.equal(items.find(item => item.label === 'Suggest / rephrase selection').accelerator, undefined);
+  const ai = items.find(item => item.label === 'Writing assistance').submenu;
+  assert.equal(ai.find(item => item.label === 'Suggest / rephrase selection').accelerator, undefined);
+  const drawer = items.find(item => item.label === 'Find a command…');
+  assert.equal(drawer.accelerator, 'Ctrl+Shift+P');
   const tools = menu.find(item => item.label === '&Tools').submenu;
   const grammar = tools.find(item => item.label === 'Spelling and grammar').submenu;
   grammar.find(item => item.label === '&Proofread…').click(); assert.deepEqual(sent, ['save', 'proofread']);

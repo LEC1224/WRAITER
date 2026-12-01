@@ -43,7 +43,13 @@ async function main() {
     assert.ok(services.fonts.length > 0 && services.senses.length > 0);
     assert.ok(services.english.some(hint => hint.rule.startsWith('neural:') && hint.replacement === 'has'), 'bundled neural inference');
     assert.ok(services.swedish.some(hint => hint.replacement === 'en mörk kväll'), 'bundled Java and Swedish rules');
-    await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('command', 'settings-general'));
+    await application.evaluate(({ Menu }) => {
+      const help = Menu.getApplicationMenu().items.find(item => item.label.replace('&', '') === 'Help');
+      help.submenu.items.find(item => item.label === 'Find a command…').click();
+    });
+    const commands = page.getByRole('searchbox', { name: 'Find a command' });
+    await commands.fill('settings general');
+    await commands.press('Enter');
     await page.getByRole('tab', { name: 'General', exact: true }).waitFor();
     await page.getByRole('button', { name: 'Cancel', exact: true }).click();
     await editor.click();
