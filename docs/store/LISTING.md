@@ -64,6 +64,8 @@ All screenshots show the actual packaged Store runtime with synthetic sample pro
 | [images/02-notes-and-voice.png](images/02-notes-and-voice.png) | Keep private notes separate from the writing-voice instructions you share with your selected AI. |
 | [images/03-optional-ai.png](images/03-optional-ai.png) | Connect your own AI account and review what information is shared before enabling assistance. |
 | [images/04-privacy.png](images/04-privacy.png) | Read the privacy policy inside WRAITER and contact the publisher about AI-content concerns. |
+| [images/05-commands.png](images/05-commands.png) | Find a writing command or jump to a Settings section from the manuscript. |
+| [images/06-settings.png](images/06-settings.png) | Search preferences or browse settings for your workspace, writing tools and AI connections. |
 
 Use [images/AppTile300.png](images/AppTile300.png) as the optional 300 × 300 app tile. The package also contains correctly sized WRAITER logos. [Microsoft image requirements](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msix/screenshots-and-images).
 

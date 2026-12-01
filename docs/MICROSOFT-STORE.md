@@ -10,7 +10,7 @@ Prepared 1 December 2026 for WRAITER **0.22.0**, Store package **1.22.0.0**. The
 | Package validation and SHA-256 | `release/store/v0.22.0/STORE-PACKAGE-RESULTS.json` |
 | SDK packaging/validation log | `release/store/v0.22.0/MAKEAPPX.log` |
 | Listing text and reviewer instructions | [store/LISTING.md](store/LISTING.md) |
-| Four real app screenshots and 300 × 300 tile | [store/images/](store/images/) |
+| Six app screenshots and 300 × 300 tile | [Store images](store/images/) |
 | Privacy policy, also accessible inside the app | [PRIVACY.md](PRIVACY.md) |
 | Exact public package identifiers | [../build/store-identity.json](../build/store-identity.json) |
 
