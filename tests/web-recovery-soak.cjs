@@ -8,6 +8,7 @@ const { createApplication } = require('../cloud/server.cjs');
 const { hashPassword } = require('../cloud/auth.cjs');
 const { setTimeout: delay } = require('node:timers/promises');
 const { ServerResponse } = require('node:http');
+const { createHash } = require('node:crypto');
 
 const minutes = Number(process.argv.find(arg => arg.startsWith('--minutes='))?.slice(10) || 1);
 const slowSaves = process.argv.includes('--slow-save');
@@ -21,18 +22,36 @@ async function until(read, description) {
   while (Date.now() < end) { const result = await read(); if (result) return result; await delay(120); }
   throw new Error('Timed out waiting for ' + description);
 }
-async function recoveryRecord(page, key) {
-  return page.evaluate(key => new Promise((resolve, reject) => {
-    const opening = indexedDB.open('wraiter-cloud-recovery', 1);
-    opening.onerror = () => reject(opening.error);
-    opening.onsuccess = () => {
-      const db = opening.result, tx = db.transaction('documents');
-      const read = tx.objectStore('documents').get(key);
-      read.onsuccess = () => resolve(read.result);
-      read.onerror = () => reject(read.error);
-      tx.oncomplete = () => db.close();
-    };
-  }), key);
+async function recoveryProof(page, userId, id, rawKey) {
+  return page.evaluate(async ({ userId, id, rawKey }) => {
+    const record = await new Promise((resolve, reject) => {
+      const opening = indexedDB.open('wraiter-cloud-recovery', 1);
+      opening.onerror = () => reject(opening.error);
+      opening.onsuccess = () => {
+        const db = opening.result, tx = db.transaction('documents');
+        const read = tx.objectStore('documents').get(userId + ':' + id);
+        read.onsuccess = () => resolve(read.result);
+        read.onerror = () => reject(read.error);
+        tx.oncomplete = () => db.close();
+      };
+    });
+    if (!record?.sealed) return null;
+    // Verify the exact bytes in IndexedDB. Only the digest and a short synthetic
+    // paragraph cross the automation protocol, even for multi-megabyte drafts.
+    const aes = await crypto.subtle.importKey('raw', new Uint8Array(rawKey), 'AES-GCM', false, ['decrypt']);
+    const bytes = text => Uint8Array.fromBase64 ? Uint8Array.fromBase64(text) : Uint8Array.from(atob(text), c => c.charCodeAt(0));
+    const decrypt = (box, purpose) => crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes(box.iv),
+      additionalData: new TextEncoder().encode(JSON.stringify(['WRAITER-CLOUD', record.sealed.version, purpose, userId, id])) }, aes, bytes(box.ciphertext));
+    const decoder = new TextDecoder('utf-8', { fatal: true });
+    const meta = JSON.parse(decoder.decode(await decrypt(record.sealed.metadata, 'document-metadata')));
+    const raw = await decrypt(record.sealed.payload, 'document-payload');
+    const { project, journal } = JSON.parse(decoder.decode(raw));
+    if (meta.title !== project.title || !Array.isArray(journal)) throw new Error('Invalid authenticated recovery content.');
+    const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', raw)), b => b.toString(16).padStart(2, '0')).join('');
+    const textOf = node => node?.text || (node?.content || []).map(textOf).join('');
+    return { text: textOf(project.chapters[0].content), digest, pending: record.pending, revision: record.revision,
+      plaintextPresent: 'project' in record || 'journal' in record };
+  }, { userId, id, rawKey });
 }
 
 (async () => {
@@ -42,7 +61,7 @@ async function recoveryRecord(page, key) {
   const password = 'synthetic-recovery-2026';
   const app = createApplication({ env: { WRAITER_DATA_DIR: data, WRAITER_ORIGIN: origin, WRAITER_SECURE_COOKIES: '0',
     WRAITER_STATIC_DIR: process.env.WRAITER_WEB_TEST_DIST }, sendMail: async () => { throw new Error('Unexpected email'); } });
-  let context, page, key, cycle = 0, closedTabs = 0, offlineEdits = 0, stalledRequests = 0;
+  let context, page, key, rawKey, cycle = 0, closedTabs = 0, offlineEdits = 0, stalledRequests = 0;
   // Hold a real request on loopback. Browser debugging protocols can truncate
   // large intercepted bodies before the test ever sees the encrypted envelope.
   const [handleRequest] = app.server.listeners('request');
@@ -87,12 +106,10 @@ async function recoveryRecord(page, key) {
       const cloud = await openDocument(key, user.id, id, row.sealed);
       if (manuscriptText(cloud.project) !== text) return false;
       if (largeDocuments) assert.equal(cloud.project.notes, privateNotes, 'all private notes survived the save');
-      const local = await recoveryRecord(page, user.id + ':' + id);
-      if (!local?.sealed || local.pending || local.revision !== row.revision) return false;
-      assert.equal(local.project, undefined);
-      assert.equal(local.journal, undefined);
-      const recovery = await openDocument(key, user.id, id, local.sealed);
-      assert.deepEqual(recovery, cloud);
+      const local = await recoveryProof(page, user.id, id, rawKey);
+      if (!local || local.pending || local.revision !== row.revision) return false;
+      assert.equal(local.plaintextPresent, false);
+      assert.equal(local.digest, createHash('sha256').update(JSON.stringify(cloud)).digest('hex'), 'browser and server contain the same project and journal');
       return true;
     };
     const replaceText = async text => { await editor().click(); await editor().press('ControlOrMeta+a'); await page.keyboard.insertText(text); };
@@ -107,9 +124,8 @@ async function recoveryRecord(page, key) {
         await replaceText(latest);
         if (stalledRequests % 2) await page.evaluate(() => window.wraiter.emitCommand('save'));
         await until(async () => {
-          const record = await recoveryRecord(page, user.id + ':' + document.id);
-          if (!record?.pending) return false;
-          return manuscriptText((await openDocument(key, user.id, document.id, record.sealed)).project) === latest;
+          const record = await recoveryProof(page, user.id, document.id, rawKey);
+          return record?.pending && record.text === latest;
         }, 'the second edit to reach local storage while the first upload is stalled');
         assert.equal(manuscriptText((await openDocument(key, user.id, document.id, row().sealed)).project), document.text);
         const commit = stalledRequests % 2 === 1;
@@ -136,6 +152,7 @@ async function recoveryRecord(page, key) {
     await page.getByRole('heading', { name: 'Document library' }).waitFor();
     const vault = await (await context.request.get(origin + '/api/vault')).json();
     key = await unlockAccountVault(user.id, vault.vault, password);
+    rawKey = Array.from(new Uint8Array(await crypto.subtle.exportKey('raw', key)));
     if (largeDocuments) {
       const { newProject } = await import('../src/document.js');
       for (let i = 0; i < 3; i++) {
@@ -168,9 +185,8 @@ async function recoveryRecord(page, key) {
       if (offline) {
         offlineEdits++;
         await until(async () => {
-          const record = await recoveryRecord(page, user.id + ':' + document.id);
-          if (!record?.pending) return false;
-          return manuscriptText((await openDocument(key, user.id, document.id, record.sealed)).project) === expected;
+          const record = await recoveryProof(page, user.id, document.id, rawKey);
+          return record?.pending && record.text === expected;
         }, 'encrypted offline recovery');
         const row = app.store.document(user.id, document.id);
         assert.equal(manuscriptText((await openDocument(key, user.id, document.id, row.sealed)).project), document.text);
@@ -188,6 +204,6 @@ async function recoveryRecord(page, key) {
   } finally {
     await context?.close();
     await new Promise(resolve => app.server.close(resolve));
-    await fs.rm(data, { recursive: true, force: true });
+    await fs.rm(data, { recursive: true, force: true, maxRetries: 6, retryDelay: 200 });
   }
 })().catch(error => { console.error(error); process.exitCode = 1; });
