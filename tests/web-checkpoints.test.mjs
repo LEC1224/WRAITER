@@ -35,3 +35,22 @@ test('creating a safety checkpoint keeps the requested restore target at the sna
   assert.equal(draft.snapshots.length, 20);
   assert.equal(browserHistory(checkoutCheckpoint(draft, target)).headRevision, target);
 });
+
+test('switching branches reuses excerpts and pruning or editing either parent recomputes them', () => {
+  let project = newProject();
+  for (const [index, title] of ['At the gate', 'By the river', 'Under the bridge'].entries()) {
+    const chapter = { ...project.chapters[0], content: { type: 'doc', content: [paragraph(title)] } };
+    project = saveCheckpoint({ ...project, chapters: [chapter] }, 'Version ' + index);
+  }
+  const original = browserHistory(project);
+  const switched = checkoutCheckpoint(project, project.snapshots[0].id);
+  assert.strictEqual(browserHistory(switched).entries[0].passage, original.entries[0].passage);
+  const [base, parent, child] = project.snapshots;
+  const revisedParent = { ...parent, chapters: [{ ...parent.chapters[0], content: { type: 'doc', content: [paragraph('Other text')] } }] };
+  for (const snapshots of [[child], [base, revisedParent, child], [base, parent, { ...child, title: 'Renamed' }]]) {
+    const changed = { ...project, snapshots };
+    const entry = browserHistory(changed).entries[0];
+    assert.notStrictEqual(entry.passage, original.entries[0].passage);
+    assert.deepEqual(browserHistory(changed), browserHistory(structuredClone(changed)));
+  }
+});
