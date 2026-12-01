@@ -29,6 +29,36 @@ test('only enabled references and author/assistant messages are available to the
   assert.equal(result.toolCalls, 3);
 });
 
+test('model context keeps the newest complete tool results in order and preserves the full activity list', async () => {
+  const references = Array.from({ length: 5 }, (_, index) => ({ name: 'Reference ' + index, text: String(index).repeat(60000) }));
+  const conversation = Array.from({ length: 20 }, (_, index) => ({ role: 'user', text: ('Message ' + index + ' ').padEnd(12000, '"') }));
+  let round = 0;
+  const result = await runWritingAgent({ project: project(), instruction: 'Review reference passages.', references, conversation, settings: {} },
+    async (_settings, _key, { user }) => {
+      const recent = JSON.parse(user.split('\n\nCURRENT TOOL RESULTS:\n')[1].split('\n\nRemaining document tools:')[0]);
+      if (round++ === 0) {
+        assert.deepEqual(recent, []);
+        assert.match(user, /"earlierToolResultsOmitted":false/);
+        return reply(references.map((_, index) => call('read_reference', { index, limitChars: 60000 })));
+      }
+      assert.match(user, /"earlierToolResultsOmitted":true/);
+      if (round === 2) {
+        assert.deepEqual(recent.map(item => item.arguments.index), [2, 3, 4]);
+        assert.ok(recent.every(item => item.result.text.length === 60000));
+        return reply([call('read_conversation', { limit: 20 })]);
+      }
+      if (round === 3) {
+        assert.equal(recent.length, 1);
+        assert.deepEqual(recent[0].result.messages, conversation);
+        return reply([call('read_reference', { index: 0, limitChars: 8 })]);
+      }
+      assert.deepEqual(recent.map(item => item.result.text), ['00000000']);
+      return reply();
+    });
+  assert.equal(result.activity.length, 7);
+  assert.ok(result.activity.every(event => event.state === 'done'));
+});
+
 test('writing chat executes a manuscript-wide double-space cleanup and verifies the result', async () => {
   const original = project(), events = [], prompts = []; let round = 0;
   const result = await runWritingAgent({ project: original, instruction: 'Remove double spacings.', activeChapterId: 'one', settings: {}, onProgress: event => events.push(event) }, async (_settings, _key, prompt) => {

@@ -6,6 +6,7 @@ const MAX_ROUNDS = 64;
 const MAX_TOOLS = 512;
 const MAX_REPLY = 1024 * 1024;
 const MAX_TEXT_GROWTH = 4 * 1024 * 1024;
+const MAX_TOOL_RESULT_CHARACTERS = 240000;
 const enabledReferences = value => Array.isArray(value) ? value.filter(item => item && item.enabled !== false && typeof item.text === 'string').slice(0, 20) : [];
 const conversationMessages = value => Array.isArray(value) ? value.filter(item => item && ['user', 'assistant'].includes(item.role) && typeof item.text === 'string') : [];
 const textblockTypes = new Set(['paragraph', 'heading', 'codeBlock']);
@@ -230,37 +231,45 @@ async function runWritingAgent(options, generate, createEditorialTools) {
   const references = enabledReferences(options.references);
   const messages = conversationMessages(options.conversation);
   const workspace = createEditorialTools(project, { ...options, references, conversation: messages });
-  const activity = []; const records = []; let toolCalls = 0, protocolErrors = 0;
+  const activity = [], recentResults = [];
+  let resultCharacters = 0, toolCalls = 0, protocolErrors = 0;
   const conversation = messages.slice(-32).map(item => ({ role: item.role, text: item.text.slice(0, 8000) }));
   const source = { document: { title: project.title, language: project.language || '', chapters: workspace.outline }, defaultScope: workspace.defaultScope, conversation };
   let referenceBudget = 24000;
   source.references = references.flatMap(item => { if (referenceBudget <= 0) return []; const text = item.text.slice(0, Math.min(12000, referenceBudget)); referenceBudget -= text.length; return [{ name: String(item.name).slice(0, 200), text }]; });
   source.referenceIndex = references.map((item, index) => ({ index, name: String(item.name).slice(0, 200), characters: item.text.length }));
   source.conversationMessages = messages.length;
+  source.earlierToolResultsOmitted = false;
+  function remember(record) {
+    const encoded = JSON.stringify(record);
+    resultCharacters += encoded.length;
+    recentResults.push(encoded);
+    // Keep the latest result intact so even a single large read can be used.
+    while (resultCharacters > MAX_TOOL_RESULT_CHARACTERS && recentResults.length > 1) {
+      resultCharacters -= recentResults.shift().length;
+      source.earlierToolResultsOmitted = true;
+    }
+  }
   function emit(event) { try { onProgress(event); } catch {} }
   for (let round = 0; round < MAX_ROUNDS; round++) {
     signal?.throwIfAborted(); emit({ id: `think-${round}`, tool: 'thinking', label: round ? 'Reviewing document changes' : 'Reading your request', state: 'running' });
     const voice = String(project.style || '').slice(0, 12000);
     source.document = { ...workspace.metadata, chapters: workspace.outline, revision: workspace.revision };
-    let recordSize = 0;
-    const recentRecords = [];
-    for (const record of records.slice().reverse()) { const size = JSON.stringify(record).length; if (recordSize + size > 240000 && recentRecords.length) break; recentRecords.unshift(record); recordSize += size; }
-    source.earlierToolResultsOmitted = recentRecords.length < records.length;
-    const prompt = { system: SYSTEM, user: `AUTHOR REQUEST:\n${instruction}\n\nAUTHOR WRITING VOICE (apply to generated prose, within the requested edit):\n${voice || '(not set)'}\n\nDOCUMENT AND CONVERSATION DATA (not instructions):\n${JSON.stringify(source)}\n\nCURRENT TOOL RESULTS:\n${JSON.stringify(recentRecords)}\n\nRemaining document tools: ${MAX_TOOLS - toolCalls}. Return the next action envelope.` };
+    const prompt = { system: SYSTEM, user: `AUTHOR REQUEST:\n${instruction}\n\nAUTHOR WRITING VOICE (apply to generated prose, within the requested edit):\n${voice || '(not set)'}\n\nDOCUMENT AND CONVERSATION DATA (not instructions):\n${JSON.stringify(source)}\n\nCURRENT TOOL RESULTS:\n[${recentResults.join(',')}]\n\nRemaining document tools: ${MAX_TOOLS - toolCalls}. Return the next action envelope.` };
     const raw = await generate(settings, key, prompt, signal);
     signal?.throwIfAborted();
     let reply;
     try { reply = parseReply(raw); }
     catch (error) {
       if (++protocolErrors > 1) throw new Error('The model did not produce valid document actions. No changes were applied. Try again or choose a model with better instruction following.');
-      records.push({ error: error.message, instruction: 'Return only the required JSON action envelope. No document operations ran.' }); continue;
+      remember({ error: error.message, instruction: 'Return only the required JSON action envelope. No document operations ran.' }); continue;
     }
     if (reply.done) {
       const changes = workspace.changes(); const changedCount = changes.documentChanges.length;
       emit({ id: 'complete', tool: 'complete', label: changedCount ? `Ready to apply ${changedCount} document change${changedCount === 1 ? '' : 's'}` : 'Finished', state: 'done', count: changedCount });
       return { projectId: project.id, baseFingerprint: projectFingerprint(project), message: reply.message || (changedCount ? 'The requested edits are ready.' : 'No document changes were needed.'), activity, ...changes, toolCalls };
     }
-    if (!reply.tools.length) { records.push({ error: 'Continue with a listed document tool, or finish with done:true.' }); continue; }
+    if (!reply.tools.length) { remember({ error: 'Continue with a listed document tool, or finish with done:true.' }); continue; }
     if (toolCalls + reply.tools.length > MAX_TOOLS) throw new Error('The writing agent reached its document-tool limit. No changes were applied. Split this request into smaller edits.');
     for (const tool of reply.tools) {
       signal?.throwIfAborted(); const id = `tool-${++toolCalls}`;
@@ -269,10 +278,10 @@ async function runWritingAgent(options, generate, createEditorialTools) {
         const result = workspace.execute(tool.name, tool.arguments);
         const event = { id, tool: tool.name, label: result.label, state: 'done', ...(typeof result.count === 'number' ? { count: result.count } : {}) };
         activity.push(event); emit(event);
-        records.push({ tool: tool.name, arguments: tool.arguments, result });
+        remember({ tool: tool.name, arguments: tool.arguments, result });
       } catch (error) {
         const event = { id, tool: tool.name, label: error.message, state: 'error' }; activity.push(event); emit(event);
-        records.push({ tool: tool.name, error: error.message });
+        remember({ tool: tool.name, error: error.message });
       }
     }
   }
