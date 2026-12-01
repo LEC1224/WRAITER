@@ -1,9 +1,9 @@
 import React, { useRef, useState } from 'react';
-const api = window.wraiter;
 const cleanError = error => String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 const tasks = ['continue', 'correct', 'rewrite', 'proofread', 'chat'];
 
 export function SetupWizard({ prefs, updatePrefs, Modal, onClose, onTutorial }) {
+  const api = window.wraiter;
   const [step, setStep] = useState(0), [mode, setMode] = useState(prefs.setupMode || 'simple');
   const [provider, setProvider] = useState(prefs.provider === 'claude' ? 'claude' : 'codex');
   const [executable, setExecutable] = useState(''), [model, setModel] = useState(''), [continuous, setContinuous] = useState(false);

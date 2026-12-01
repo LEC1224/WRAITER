@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { Cloud, Download, Upload, RefreshCw } from 'lucide-react';
 
-const api = window.wraiter;
 const size = bytes => `${((bytes || 0) / 1024 / 1024).toFixed(1)} MB`;
 export default function CloudLibrary({ Modal, onClose, project, onOpen, onUpload }) {
+  const api = window.wraiter;
   const [status, setStatus] = useState(null), [library, setLibrary] = useState(null), [email, setEmail] = useState(''), [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [message, setMessage] = useState('');
   const [oldSecret, setOldSecret] = useState(''), [accountPassword, setAccountPassword] = useState(''), [useRecoveryKey, setUseRecoveryKey] = useState(false);

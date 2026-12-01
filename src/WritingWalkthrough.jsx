@@ -5,7 +5,6 @@ import { DEFAULT_HOTKEYS, formatShortcut } from './hotkeys.js';
 import { AI_STEPS, CORRECTION_SENTENCE, TUTORIAL_OPENING, TUTORIAL_STEPS, newTutorialSession, nextTutorialStep, tutorialEvent } from './tutorial.js';
 import { findTextMatches } from './search.js';
 
-const api = window.wraiter;
 const errorText = error => String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 const targets = {
   welcome: '.chapter-list', chapter: '.add-chapter', opening: '.manuscript', complete: '.manuscript', preview: '.ghost-text, .ghost-controls', practice: '.manuscript', rephrase: '.revision-source, .rephrase-options, .manuscript', undo: '[aria-label="Undo (Ctrl Z)"], [aria-label="Redo (Ctrl Shift Z)"]', correct: '.manuscript',
@@ -13,6 +12,7 @@ const targets = {
 };
 
 export function useWritingWalkthrough(state, host) {
+  const api = window.wraiter;
   const [session, setSession] = useState(null), [error, setError] = useState(''), [starting, setStarting] = useState(false);
   const latest = useRef({ state, host }), sessionRef = useRef(null), prepared = useRef(''), writes = useRef(Promise.resolve()), startingRef = useRef(false);
   latest.current = { state, host };

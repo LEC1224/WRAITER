@@ -87,8 +87,6 @@ import { applyNamedStyle, clearNamedStyles } from './named-styles.js';
 import { applyProofreadingFixes } from './proofreading.js';
 import { MAX_CHATS, MAX_CHAT_MESSAGES, activeChat as getActiveChat, adoptChatMessages, chatTitle, normalizeProjectChats, persistedChat, withActiveChat, withChatMessage, withChatMessages, withNewChat } from './chats.js';
 
-const api = window.wraiter;
-const isWeb = api?.platform === 'web';
 const schema = getSchema(extensions);
 const DEFAULTS = { pageMode: 'continuous', showRowNumbers: false, showPageNumbers: false, showParagraphNumbers: false, theme: 'paper', font: 'Cambria', fontSize: 16, lineHeight: 1.5, measure: 720, zoom: 100, predictionWords: 35, contextWords: 2000, tokenCap: 512, temperature: 0.7, allowReasoning: false, ollamaMode: 'auto', goal: 500, spellcheck: true, language: 'en-US', nativeLanguage: '', provider: 'codex', baseUrl: '', model: '', enabled: false, continuous: false, hotkeys: DEFAULT_HOTKEYS };
 const providerNames = { local: 'Local models', ollama: 'Ollama', openai: 'OpenAI', compatible: 'Compatible API / xAI', anthropic: 'Claude API', codex: 'Codex', claude: 'Claude Code' };
@@ -150,6 +148,8 @@ function Modal({ title, subtitle, children, onClose, wide = false, className = '
 }
 
 export default function App({ ContextMenu }) {
+  const api = window.wraiter;
+  const isWeb = api?.platform === 'web';
   const [workspace, setWorkspace] = useState({ tabs: [], activeId: null }), [switching, setSwitching] = useState(false), [savingNamed, setSavingNamed] = useState(false);
   const [pendingTabCommand, setPendingTabCommand] = useState(null), [openingTab, setOpeningTab] = useState(null);
   const [draggingTab, setDraggingTab] = useState(null);

@@ -10,13 +10,10 @@ import { availableSettingsSections } from './settings-catalog.js';
 import { connectionTasks as TASKS, settingsDraftChanges } from './connection-settings.js';
 import './settings.css';
 
-const api = window.wraiter;
-const isWeb = api?.platform === 'web';
-const sections = availableSettingsSections(isWeb);
 const PROVIDERS = { local: 'Local models (managed)', codex: 'Codex account', claude: 'Claude Code account', ollama: 'Ollama (local)', openai: 'OpenAI API', anthropic: 'Claude API', compatible: 'Compatible API / xAI' };
 const PRESETS = { claude: { baseUrl: '', model: '', claudePath: '' }, local: { baseUrl: '', model: '' }, codex: { baseUrl: '', model: '', codexPath: '' }, ollama: { baseUrl: 'http://localhost:11434', model: '' }, openai: { baseUrl: 'https://api.openai.com/v1', model: '' }, anthropic: { baseUrl: 'https://api.anthropic.com/v1', model: '' }, compatible: { baseUrl: 'https://api.x.ai/v1', model: '' } };
 const errorText = error => { reportError('settings.operation', error); return String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''); };
-const profileFor = (settings, task) => ({ provider: settings.provider || (isWeb ? 'openai' : 'codex'), baseUrl: settings.baseUrl || '', model: settings.model || '', codexPath: settings.codexPath || '', claudePath: settings.claudePath || '', ...(settings.taskProfiles?.[task] || {}) });
+const profileFor = (settings, task) => ({ provider: settings.provider || (settings.distribution === 'web' ? 'openai' : 'codex'), baseUrl: settings.baseUrl || '', model: settings.model || '', codexPath: settings.codexPath || '', claudePath: settings.claudePath || '', ...(settings.taskProfiles?.[task] || {}) });
 const connectionKey = profile => [profile.provider, profile.baseUrl.trim().replace(/\/+$/, ''), profile.provider === 'codex' ? profile.codexPath || '' : '', profile.provider === 'claude' ? profile.claudePath || '' : ''].join('|');
 const modelIds = models => [...new Set((models || []).map(model => typeof model === 'string' ? model : model.id || model.model).filter(Boolean))];
 
@@ -25,6 +22,9 @@ function NumberField({ id, label, value, min, max, step = 1, onChange, help, dis
 }
 
 export default function Settings({ initialTab, initialTask, prefs, updatePrefs, onClose, notify, Modal }) {
+  const api = window.wraiter;
+  const isWeb = api?.platform === 'web';
+  const sections = availableSettingsSections(isWeb);
   const [dictionaryOpen, setDictionaryOpen] = useState(false);
   const [tab, setTab] = useState(sections.some(section => section.id === initialTab) ? initialTab : 'general');
   const [draft, setDraft] = useState(() => ({ logCleanupEnabled: true, logRetentionMonths: 1, logNativeCrashDumps: false, translationSuggestions: 3, correctionSuggestions: 1, rephraseSuggestions: 3, ...prefs, taskProfiles: Object.fromEntries(TASKS.map(([task]) => [task, profileFor(prefs, task)])), hotkeys: { ...DEFAULT_HOTKEYS, ...(prefs.hotkeys || {}) } }));

@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Check, CheckCheck, CircleStop, LoaderCircle, RefreshCw, Settings2, Sparkles } from 'lucide-react';
 import { attachProofreadingFindings, chunkProofreadingPassages, collectProofreadingPassages, PROOFREAD_CATEGORIES, PROOFREAD_SEVERITIES } from './proofreading.js';
 
-const api = window.wraiter;
 const providerNames = { local: 'Local models', ollama: 'Ollama', openai: 'OpenAI', compatible: 'Compatible API / xAI', anthropic: 'Claude API', codex: 'Codex', claude: 'Claude Code' };
 const errorText = error => String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 const profileFor = prefs => ({ provider: prefs.provider || 'codex', baseUrl: prefs.baseUrl || '', model: prefs.model || '', codexPath: prefs.codexPath || '', claudePath: prefs.claudePath || '', ...(prefs.taskProfiles?.proofread || {}) });
@@ -10,6 +9,7 @@ const inlineText = value => String(value || '').replace(/\s*[\r\n]+\s*/g, ' ↵ 
 const shortSeverity = { definite: 'definite', likely: 'likely', optional: 'editorial' };
 
 export default function ProofreadingDialog({ Modal, project, activeChapterId, editor, schema, prefs, updatePrefs, onApply, onClose, onConnectionSettings }) {
+  const api = window.wraiter;
   const hasSelection = Boolean(editor && !editor.isDestroyed && !editor.state.selection.empty);
   const [scope, setScope] = useState(hasSelection ? 'selection' : 'chapter');
   const [findings, setFindings] = useState([]), [running, setRunning] = useState(false), [progress, setProgress] = useState(null), [error, setError] = useState('');
