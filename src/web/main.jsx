@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { BookOpen, Plus, Upload, Download, Trash2, Cloud, Search, Mail, Check, LoaderCircle, Settings2, X, ShieldCheck, FileText, RefreshCw } from 'lucide-react';
-import { request, setRequestUser, setRequestSession, download, filename, formatBytes } from './api.js';
+import { BookOpen, Cloud, Mail, Check, LoaderCircle, X, ShieldCheck } from 'lucide-react';
+import { request, setRequestUser, setRequestSession, download, filename } from './api.js';
 import { discardRecovery } from './recovery.js';
 import { newProject } from '../document.js';
 import { sealDocument, createAccountVault, unlockAccountVault, unlockVault, bindVaultToAccount } from '../cloud-vault.js';
@@ -17,6 +17,8 @@ import appIcon from '../../assets/icon.svg';
 import '../styles.css';
 import './web.css';
 
+const loadLibrary = () => import('./DocumentLibrary.jsx');
+const DocumentLibrary = React.lazy(loadLibrary);
 let SharedApp;
 class EditorBoundary extends React.Component {
   state = { error: null };
@@ -195,7 +197,7 @@ function Root() {
     if (!data) return;
     const [library, { createBrowserAdapter }] = await Promise.all([
       readLibrary(data.user.id, key, data.sessionCacheTag, { migrate: true, onProgress }),
-      import('./adapter.js')
+      import('./adapter.js'), loadLibrary()
     ]);
     if (epoch !== sessionEpoch.current || currentAccount.current?.user.id !== data.user.id) return;
     vaultKey.current = key;
@@ -292,6 +294,12 @@ function Root() {
     await request('/api/auth/logout', { method: 'POST', ...expected, body: {} });
     await endAccountSession(expected.expectedUser, epoch);
   }
+  async function discardDraft(record) {
+    if (!confirm('Discard this browser recovery copy? Download it first if you need its edits.')) return;
+    const removed = await discardRecovery(account.user.id, record);
+    const library = await refresh();
+    if (library && !removed) setNotice('The recovery draft changed in another window. Review the current copy before discarding it.');
+  }
   if (checking) return <div className="web-loading"><Brand/><LoaderCircle className="spin"/><p>Loading account…</p></div>;
   if (!account) return <Auth onSignedIn={loginWithPassword} sessionMessage={sessionMessage}/>;
   if (adminPage) return <SuggestionAdmin onSignOut={logout}/>;
@@ -299,13 +307,24 @@ function Root() {
   if (!unlocked && gate?.kind === 'signin') return <Auth onSignedIn={loginWithPassword} initialEmail={account.user.email} sessionMessage={error || 'Sign in to open your documents on this browser.'}/>;
   if (!unlocked && gate?.kind === 'recover') return <VaultGate user={account.user} vaultState={gate.state} sessionTag={account.sessionCacheTag} kind={gate.kind} accountPassword={loginPassword.current} onRecovered={recoveredDocuments} onSignOut={logout}/>;
   if (!unlocked) return <div className="web-loading"><Brand/><LoaderCircle className="spin"/><p>Opening documents…</p></div>;
-  const docs = (listing?.documents || []).filter(item => item.title.toLocaleLowerCase().includes(query.toLocaleLowerCase())), used = listing?.usedBytes || 0, quota = listing?.quotaBytes || 1e9;
   return <div className={`web-root${editor ? ' editing' : ''}`}><header className="web-cloud-header"><button className="web-brand-button" onClick={() => run('library', openLibrary)}><Brand small/></button><span className="web-beta-label">BETA</span><div className="web-header-actions"><button className="primary-button suggest-button" onClick={() => setSuggesting(true)}>Suggest</button>{editor && <button onClick={() => run('library', openLibrary)} disabled={Boolean(busy)}><BookOpen size={16}/><span>Library</span></button>}<button ref={accountTrigger} onClick={() => setAccountOpen(value => !value)} aria-label={`Account options for ${account.user.email}`} aria-expanded={accountOpen} aria-controls={accountOpen ? "web-account-panel" : undefined}><span className="web-avatar">{account.user.email.slice(0, 1).toUpperCase()}</span><span className="web-account-email">{account.user.email}</span></button></div></header>
     {suggesting && <SuggestionDialog Modal={SuggestionModal} submit={input => request('/api/suggestions', { method:'POST', body:{ ...input, attachments:input.includeDiagnostics ? browserAttachments() : [] } })} onClose={() => setSuggesting(false)} onSent={() => { setSuggesting(false); setSuggested(true); }}/>}
     {suggested && <div className="web-suggestion-status" role="status">Suggestion submitted.</div>}
-    {accountOpen && <AccountPopover key={account.user.id} account={account} used={used} quota={quota} documentKey={vaultKey.current}
+    {accountOpen && <AccountPopover key={account.user.id} account={account} used={listing?.usedBytes || 0} quota={listing?.quotaBytes || 1e9} documentKey={vaultKey.current}
       busy={Boolean(busy)} trigger={accountTrigger} onClose={closeAccount} onPasswordChange={changedPassword}
       onLogout={() => { closeAccount(); run('logout', logout); }} onDelete={password => run('delete-account', () => removeAccount(password))}/>}
-    {error && <div className="web-global-error" role="alert"><span>{error}</span><button onClick={() => setError('')} aria-label="Dismiss error"><X size={18}/></button></div>}{editor ? <div className="web-editor-shell"><EditorBoundary key={editorKey}><SharedApp/></EditorBoundary></div> : <main className="web-library"><div className="web-library-heading"><div><h1>Document library</h1><p>Documents are decrypted on this device.</p></div><button className="web-submit" disabled={Boolean(busy)} onClick={() => run('create', create)}><Plus size={18}/>New document</button></div>{notice && <div className="web-message success" role="status">{notice}</div>}<div className="web-library-tools"><label className="web-search"><Search size={18}/><input type="search" aria-label="Search your documents" placeholder="Find a document…" value={query} onChange={event => setQuery(event.target.value)}/></label><button onClick={() => run('refresh', refresh)} disabled={Boolean(busy)} title="Refresh library"><RefreshCw size={17}/></button><button className="web-outline-button" onClick={() => run('import', importFile)} disabled={Boolean(busy)}><Upload size={16}/>Import document</button><button className="web-outline-button" onClick={downloadLibrary} disabled={Boolean(busy) || !listing?.documents?.length}><Download size={16}/>Download library</button></div><p className="web-export-note">Downloads decrypted documents for WRAITER desktop.</p>{exportProgress && <div className="web-export-progress" role="status"><span>{exportProgress}</span><button className="secondary-button" onClick={() => exportController.current?.abort()}>Cancel</button></div>}<div className="web-library-content"><section className="web-documents"><div className="web-section-heading"><h2>Documents <span>{listing?.documents?.length || 0}</span></h2><span>LAST EDITED</span></div>{busy && <div className="web-working" role="status"><LoaderCircle className="spin" size={17}/>Working…</div>}{docs.length ? <div className="web-doc-grid">{docs.map(item => <article className="web-doc-card" key={item.id}><button className="web-doc-open" onClick={() => run(item.id, () => launch(item.id))} disabled={Boolean(busy) || item.unreadable || item.legacy}><div className="web-document-icon"><FileText size={27}/></div><h3>{item.title}</h3><p>{item.legacy && <span className="web-unreadable">Earlier unencrypted copy. Download or delete it, or retry encryption.<br/></span>}{item.unreadable && <span className="web-unreadable">Download the encrypted record or delete it. Other documents are unaffected.<br/></span>}{new Date(item.updatedAt).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })} · {formatBytes(item.bytes || 0)}</p><span className="web-doc-continue">Continue writing <span>→</span></span></button><div className="web-doc-actions"><button onClick={() => run('rename', () => rename(item))} disabled={Boolean(busy) || item.unreadable || item.legacy}>Rename</button><button onClick={() => run('download', () => saveCopy(item))} title={item.unreadable ? "Download encrypted record" : "Download WRAITER document"} aria-label={item.unreadable ? `Download encrypted ${item.id}` : `Download ${item.title}`} disabled={Boolean(busy)}><Download size={15}/></button><button onClick={() => run('delete', () => remove(item))} title="Delete document" aria-label={`Delete ${item.title}`} disabled={Boolean(busy)}><Trash2 size={15}/></button></div></article>)}</div> : <div className="web-empty"><BookOpen size={40}/><h3>{query ? 'No documents match your search.' : 'No documents'}</h3><p>{query ? 'Try another title.' : 'Create or import a document.'}</p>{!query && <button className="web-outline-button" onClick={() => run('create', create)} disabled={Boolean(busy)}><Plus size={17}/>New document</button>}</div>}{listing?.documents?.some(item => item.legacy) && <section className="web-recovery"><h3>Earlier unencrypted documents</h3><p>These documents remain read-only until encryption succeeds. Download or remove documents if your storage is full. Other documents remain available.</p><button disabled={Boolean(busy)} onClick={() => run('migrate', retryEncryption)}>Retry encryption</button></section>}{recoveries.length > 0 && <section className="web-recovery"><h3>Browser recovery drafts</h3><p>These drafts have edits that were not confirmed by the cloud. Download a copy before reopening or replacing a cloud document.</p>{recoveries.map(record => <div key={JSON.stringify(record.key)}><span>{record.project.title}{record.unreadable && <small>Its stored record is preserved. Download it before discarding.</small>}<small>{new Date(record.savedAt).toLocaleString()}</small></span><button onClick={() => download(JSON.stringify(record.unreadable ? record.raw : record.project, null, 2), record.unreadable ? `${filename(record.project.id)} - stored recovery.json` : `${filename(record.project.title)} - recovery.wraiter`)}><Download size={15}/>Download recovery</button><button onClick={() => { if (confirm('Discard this browser recovery copy? Download it first if you need its edits.')) run('discard', async () => { const removed = await discardRecovery(account.user.id, record); const library = await refresh(); if (library && !removed) setNotice('The recovery draft changed in another window. Review the current copy before discarding it.'); }); }}>Discard</button></div>)}</section>}</section><aside className="web-library-aside"><div className="web-storage-card"><Cloud size={22}/><h3>Cloud storage</h3><p>Encrypted documents, titles and editing history count toward your storage limit.</p><div className="web-quota-track"><span style={{ width: `${Math.min(100, used / quota * 100)}%` }}/></div><div className="web-quota-label"><strong>{formatBytes(used)}</strong><span>of 1 GB</span></div><small>Includes documents, conversations, references and saved checkpoints.</small></div><div className="web-ai-note"><Settings2 size={18}/><div><strong>AI connection</strong><p>Connect your own cloud provider in the editor’s Settings → Connections. Writing works without AI.</p></div></div></aside></div></main>}</div>;
+    {error && <div className="web-global-error" role="alert">
+      <span>{error}</span><button onClick={() => setError('')} aria-label="Dismiss error"><X size={18}/></button>
+    </div>}
+    {editor ? <div className="web-editor-shell"><EditorBoundary key={editorKey}><SharedApp/></EditorBoundary></div>
+      : <React.Suspense fallback={<div className="web-loading" role="status">Opening library…</div>}>
+        <DocumentLibrary listing={listing} recoveries={recoveries} query={query} onQuery={setQuery}
+          busy={Boolean(busy)} notice={notice} exportProgress={exportProgress} onCancelExport={() => exportController.current?.abort()}
+          onCreate={() => run('create', create)} onImport={() => run('import', importFile)} onRefresh={() => run('refresh', refresh)}
+          onExport={downloadLibrary} onOpen={id => run(id, () => launch(id))} onRename={item => run('rename', () => rename(item))}
+          onDownload={item => run('download', () => saveCopy(item))} onRemove={item => run('delete', () => remove(item))}
+          onRetryEncryption={() => run('migrate', retryEncryption)} onDiscard={record => run('discard', () => discardDraft(record))}/>
+      </React.Suspense>}
+  </div>;
 }
 createRoot(document.getElementById('root')).render(<Root/>);
