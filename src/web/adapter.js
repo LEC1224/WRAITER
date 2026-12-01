@@ -10,7 +10,9 @@ import { grammarExceptionStore } from '../../electron/grammar-exceptions.mjs';
 import { updateWordList, validateNewWord } from '../../electron/personal-spelling.mjs';
 import { readCloudDocument } from './vault-client.js';
 
-const TASKS = ['continue', 'correct', 'rewrite', 'proofread', 'chat', 'checkpoint'];
+import { connectionTasks, credentialChanges } from '../connection-settings.js';
+
+const TASKS = connectionTasks.map(([id]) => id);
 const PROVIDERS = new Set(['openai', 'anthropic', 'compatible']);
 const defaults = { provider: 'openai', baseUrl: 'https://api.openai.com/v1', model: '', enabled: false, setupComplete: true, tutorialComplete: true, predictionWords: 35, contextWords: 2000, tokenCap: 512, temperature: 0.7, goal: 500, measure: 720, zoom: 100, spellcheck: true, language: 'en-US', translationSuggestions: 3, correctionSuggestions: 1, rephraseSuggestions: 3, distribution: 'web' };
 const pickFile = (accept, multiple = false) => new Promise(resolve => {
@@ -25,7 +27,7 @@ const cloudProfile = settings => {
 function cleanSettings(value) {
   if (Array.isArray(value)) return value.map(cleanSettings);
   if (!value || typeof value !== 'object') return value;
-  return Object.fromEntries(Object.entries(value).filter(([key]) => !/^(apiKey|keys|clearKey|taskHasKey|hasKey|apiKeyTask|codexPath|claudePath|recent)$/i.test(key)).map(([key, item]) => [key, cleanSettings(item)]));
+  return Object.fromEntries(Object.entries(value).filter(([key]) => !/^(apiKey|keys|clearKey|credentialEdits|taskHasKey|hasKey|apiKeyTask|codexPath|claudePath|recent)$/i.test(key)).map(([key, item]) => [key, cleanSettings(item)]));
 }
 export function createBrowserAdapter({ user, vaultKey, sessionTag = getRequestSession(), settings = {}, onLibrary, onChanged, onError }) {
   if (!vaultKey) throw new Error('Unlock your documents before opening the editor.');
@@ -196,14 +198,28 @@ export function createBrowserAdapter({ user, vaultKey, sessionTag = getRequestSe
     async restartEditHistory(project, initial) { const entry = entries.get(project.id); if (!entry) throw new Error('Open the document first.'); download(JSON.stringify({ project: entry.project, journal: entry.journal }), `${filename(project.title)} - preserved history.wraiter`); entry.journal = [initial]; entry.project = { ...project, historySequence: 1 }; await preserve(entry); return { sequence: 1, preservedPath: 'your downloaded preserved-history file and browser recovery' }; },
     async settings(update = {}) {
       return queueSettings(async () => {
-        const target = update.apiKeyTask || 'continue', selected = { ...prefs, ...prefs.taskProfiles?.[target], ...('provider' in update ? { provider: update.provider, baseUrl: update.baseUrl || '' } : {}) };
-        if (update.clearKey) keys.delete(signature(selected)); if (update.apiKey?.trim()) keys.set(signature(selected), update.apiKey.trim());
-        // The Settings form may predate dictionary edits made from its nested manager.
+        // The nested dictionary manager writes immediately. Keep its latest state.
         const { personalDictionary: _savedWords, ...editable } = update;
-        const next = { ...prefs, ...cleanSettings(editable), setupComplete: true, tutorialComplete: true, distribution: 'web' };
+        const clean = cleanSettings(editable);
+        const next = { ...prefs, ...clean, setupComplete: true, tutorialComplete: true, distribution: 'web' };
+        if (clean.taskProfiles) {
+          next.taskProfiles = { ...prefs.taskProfiles };
+          for (const [task, profile] of Object.entries(clean.taskProfiles)) {
+            next.taskProfiles[task] = { ...next.taskProfiles[task], ...profile };
+          }
+        }
         for (const item of [next, ...Object.values(next.taskProfiles || {})]) cloudProfile({ ...next, ...item });
-        await request('/api/settings', { method: 'PUT', body: cleanSettings(next) });
+        const changes = credentialChanges(update, task => {
+          const selected = !task && ('provider' in update || 'baseUrl' in update)
+            ? next : { ...next, ...next.taskProfiles?.[task || 'continue'] };
+          return signature(cloudProfile(selected));
+        });
+        if (Object.keys(clean).length) await request('/api/settings', { method: 'PUT', body: cleanSettings(next) });
         prefs = next;
+        for (const [slot, key] of changes) {
+          if (key) keys.set(slot, key);
+          else keys.delete(slot);
+        }
         return publicPrefs();
       });
     },

@@ -7,12 +7,12 @@ import LocalModels from './LocalModels.jsx';
 import PersonalDictionary from './PersonalDictionary.jsx';
 import SettingsNavigation from './SettingsNavigation.jsx';
 import { availableSettingsSections } from './settings-catalog.js';
+import { connectionTasks as TASKS, settingsDraftChanges } from './connection-settings.js';
 import './settings.css';
 
 const api = window.wraiter;
 const isWeb = api?.platform === 'web';
 const sections = availableSettingsSections(isWeb);
-const TASKS = [['continue', 'Autocomplete'], ['correct', 'Spell correction'], ['rewrite', 'Rephrase / translate'], ['proofread', 'Proofreading review'], ['chat', 'Project assistant'], ['checkpoint', 'Version summaries']];
 const PROVIDERS = { local: 'Local models (managed)', codex: 'Codex account', claude: 'Claude Code account', ollama: 'Ollama (local)', openai: 'OpenAI API', anthropic: 'Claude API', compatible: 'Compatible API / xAI' };
 const PRESETS = { claude: { baseUrl: '', model: '', claudePath: '' }, local: { baseUrl: '', model: '' }, codex: { baseUrl: '', model: '', codexPath: '' }, ollama: { baseUrl: 'http://localhost:11434', model: '' }, openai: { baseUrl: 'https://api.openai.com/v1', model: '' }, anthropic: { baseUrl: 'https://api.anthropic.com/v1', model: '' }, compatible: { baseUrl: 'https://api.x.ai/v1', model: '' } };
 const errorText = error => { reportError('settings.operation', error); return String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''); };
@@ -28,6 +28,7 @@ export default function Settings({ initialTab, initialTask, prefs, updatePrefs, 
   const [dictionaryOpen, setDictionaryOpen] = useState(false);
   const [tab, setTab] = useState(sections.some(section => section.id === initialTab) ? initialTab : 'general');
   const [draft, setDraft] = useState(() => ({ logCleanupEnabled: true, logRetentionMonths: 1, logNativeCrashDumps: false, translationSuggestions: 3, correctionSuggestions: 1, rephraseSuggestions: 3, ...prefs, taskProfiles: Object.fromEntries(TASKS.map(([task]) => [task, profileFor(prefs, task)])), hotkeys: { ...DEFAULT_HOTKEYS, ...(prefs.hotkeys || {}) } }));
+  const appliedDraft = useRef(draft);
   const [logStatus, setLogStatus] = useState(null);
   useLoggedSurface('settings', tab);
   useEffect(() => {
@@ -82,7 +83,8 @@ export default function Settings({ initialTab, initialTask, prefs, updatePrefs, 
     }
   }
   useEffect(() => {
-    if (tab === 'connections' && !connections[identity] && !pending) {
+    const saved = TASKS.some(([id]) => connectionKey(profileFor(prefs, id)) === identity);
+    if (tab === 'connections' && saved && !connections[identity] && !pending) {
       // Read the existing account/model list; browser sign-in is always an explicit action.
       check('models');
     }
@@ -98,19 +100,20 @@ export default function Settings({ initialTab, initialTask, prefs, updatePrefs, 
     if (!Number.isInteger(draft.logRetentionMonths)) { setSaveError('Log retention must be a whole number of months from 1 to 24.'); return; }
     setSaving(true); setSaveError('');
     try {
-      const continuation = profileFor(draft, 'continue');
-      // Keep the original top-level connection in sync for older display consumers.
-      // Walkthrough progress may advance while Settings is open. Its saved state
-      // is owned by the walkthrough, not this older settings draft.
-      const { tutorialSession, tutorialComplete, setupComplete, setupMode, ...editable } = draft;
-      await updatePrefs({ ...editable, ...continuation });
+      const update = settingsDraftChanges(appliedDraft.current, draft, prefs.taskProfiles);
+      const edits = [];
       for (const [signature, edit] of Object.entries(keyEdits)) {
         if (!edit.apiKey.trim() && !edit.clearKey) continue;
-        const activeTask = TASKS.find(([which]) => connectionKey(profileFor(draft, which)) === signature)?.[0];
-        if (activeTask) await updatePrefs({ apiKeyTask: activeTask, apiKey: edit.apiKey, clearKey: edit.clearKey });
+        const task = TASKS.find(([id]) => connectionKey(profileFor(draft, id)) === signature)?.[0];
+        if (task) edits.push({ task, ...edit });
       }
-      setKeyEdits({});
-      notify('Settings saved.');
+      if (edits.length) update.credentialEdits = edits;
+      if (Object.keys(update).length) {
+        await updatePrefs(update);
+        appliedDraft.current = draft;
+        setKeyEdits(previous => Object.fromEntries(Object.entries(previous).filter(([key, edit]) => keyEdits[key] !== edit)));
+        notify('Settings saved.');
+      }
       if (close) onClose();
     } catch (error) { setSaveError(errorText(error)); }
     finally { if (mounted.current) setSaving(false); }
@@ -135,7 +138,7 @@ export default function Settings({ initialTab, initialTask, prefs, updatePrefs, 
   const sectionName = sections.find(section => section.id === tab)?.label;
   if (dictionaryOpen) return <PersonalDictionary Modal={Modal} language={draft.language} onClose={() => setDictionaryOpen(false)} />;
   return <Modal title="Settings" onClose={saving ? () => {} : onClose} wide className="preferences-dialog">
-    <div className="preferences-body">
+    <div className="preferences-body" inert={saving || undefined} aria-busy={saving}>
       <SettingsNavigation tab={tab} web={isWeb} onNavigate={navigate} />
       <div ref={panel} id="settings-panel" className="settings-content preferences-panel" role="tabpanel" aria-label={sectionName} tabIndex={-1}>
       {tab === 'logging' && <>
@@ -213,7 +216,7 @@ export default function Settings({ initialTab, initialTask, prefs, updatePrefs, 
               <div className="model-picker" onFocus={() => setTask(which)}>
                 <input className="field-input" role="combobox" aria-expanded="false" aria-label={label + ' model'} value={item.model} placeholder={item.provider === 'codex' ? 'Codex default model' : 'Choose or type model'} onChange={event => setProfile(which, { model: event.target.value })} />
                 <select className="field-input model-dropdown" aria-label={'Available models for ' + label} title="Show all available models" value="" onChange={event => { if (event.target.value) setProfile(which, { model: event.target.value }); }}>
-                  <option value="" disabled>{!known ? 'Loading models…' : known.error ? 'Could not load models — use Refresh models' : modelNames.length ? 'Choose a model' : 'No visible models — check Advanced or refresh'}</option>
+                  <option value="" disabled>{!known ? (pending === connectionKey(item) ? 'Loading models…' : 'Refresh models to see choices') : known.error ? 'Could not load models — use Refresh models' : modelNames.length ? 'Choose a model' : 'No visible models — check Advanced or refresh'}</option>
                   {modelNames.map(model => <option key={model} value={model}>{model}</option>)}
                 </select><ChevronDown className="model-dropdown-arrow" size={14} aria-hidden="true" />
               </div>

@@ -1,5 +1,6 @@
 const { hash, DEFAULT_SUGGESTION_COUNTS } = require('./core.cjs');
-const TASKS = ['continue', 'correct', 'rewrite', 'proofread', 'chat', 'checkpoint'];
+const { connectionTasks } = require('../src/connection-settings.js');
+const TASKS = connectionTasks.map(([id]) => id);
 const PROVIDERS = ['ollama', 'openai', 'anthropic', 'compatible', 'codex', 'claude', 'local'];
 const { defaultHotkeys } = require('../src/keyboard-defaults.js');
 const DEFAULT_HOTKEYS = defaultHotkeys(process.platform === 'darwin');

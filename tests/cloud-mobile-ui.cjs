@@ -21,7 +21,8 @@ const { defaults } = require('../electron/preferences.cjs');
       res.setHeader('Content-Type', mime); res.end(await fs.readFile(target));
     } catch { res.writeHead(404); res.end(); }
   });
-  let browser;
+  let browser, rejectSettings = false;
+  const settingsWrites = [];
   try {
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     browser = await chromium.launch({ channel: process.env.WRAITER_TEST_BROWSER || 'msedge', headless: true, timeout: 20000 });
@@ -34,11 +35,17 @@ const { defaults } = require('../electron/preferences.cjs');
       else if (url.pathname === '/api/documents' && method === 'GET') result = { documents: [{ id: 'cloud1', encrypted: true, metadata: saved.sealed.metadata, updatedAt: project.updatedAt, revision: saved.revision, bytes: 500 }], usedBytes: 500, quotaBytes: 1000000000 };
       else if (url.pathname === '/api/documents/cloud1' && method === 'GET') result = saved;
       else if (url.pathname.startsWith('/api/documents') && ['POST', 'PUT'].includes(method)) { const incoming = route.request().postDataJSON(); assert.ok(incoming.sealed && !incoming.project && !incoming.journal); assert.doesNotMatch(JSON.stringify(incoming), /quiet morning|bird began|Mobile cloud/); saved = { ...incoming, revision: saved.revision + 1 }; result = { id: 'cloud1', revision: saved.revision, bytes: 600, updatedAt: new Date().toISOString() }; }
-      else if (url.pathname === '/api/settings') result = { settings: route.request().postDataJSON() };
+      else if (url.pathname === '/api/settings') {
+        const proposed = route.request().postDataJSON();
+        settingsWrites.push(proposed);
+        if (rejectSettings) return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'Synthetic settings failure' }) });
+        result = { settings: proposed };
+      }
       else if (url.pathname.startsWith('/api/ai')) { hostAIRequests.push(url.pathname); return route.fulfill({ status: 410, contentType: 'application/json', body: JSON.stringify({ error: 'Use direct browser inference.' }) }); }
       else result = {};
       await route.fulfill({ contentType: 'application/json', body: JSON.stringify(result) });
     });
+    await page.route('https://api.openai.com/v1/models', route => route.fulfill({ json: { data: [{ id: 'synthetic-cloud' }] } }));
     await page.route('https://api.openai.com/v1/responses', async route => { aiRequests.push({ body: route.request().postDataJSON(), headers: route.request().headers() }); await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ output: [{ content: [{ type: 'output_text', text: 'A bird began to sing.' }] }] }) }); });
     await page.goto(`http://127.0.0.1:${server.address().port}/web.html`, { timeout: 20000, waitUntil: 'domcontentloaded' });
     await page.locator('input[name=password]').fill(password); await page.getByRole('button', { name: 'Sign in', exact: true }).click();
@@ -91,6 +98,14 @@ const { defaults } = require('../electron/preferences.cjs');
     assert.match(await editor.innerHTML(), /<em[^>]*> Italic words\.<\/em>/);
     await toolbar.getByRole('button', { name: 'Italic', exact: true }).click();
     await page.evaluate(() => window.wraiter.settings({ apiKey: 'synthetic-test-key', apiKeyTask: 'continue' }));
+    const writesBefore = settingsWrites.length;
+    rejectSettings = true;
+    await assert.rejects(page.evaluate(() => window.wraiter.settings({ goal: 3181, credentialEdits: [{ task: 'continue', apiKey: 'discarded-fixture-key' }] })), /Synthetic settings failure/);
+    rejectSettings = false;
+    assert.equal(settingsWrites.length, writesBefore + 1);
+    assert.doesNotMatch(JSON.stringify(settingsWrites), /discarded-fixture-key|synthetic-test-key|credentialEdits/);
+    assert.notEqual((await page.evaluate(() => window.wraiter.boot())).prefs.goal, 3181);
+
     console.log('formatted'); await toolbar.getByRole('button', { name: 'AI suggestion (Tab)' }).click();
     await toolbar.getByRole('button', { name: 'Accept AI suggestion (Tab)' }).waitFor();
     assert.equal(aiRequests.length, 1); assert.match(aiRequests[0].body.input, /A quiet morning/); assert.equal(aiRequests[0].body.store, false);

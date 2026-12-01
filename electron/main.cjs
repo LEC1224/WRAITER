@@ -51,6 +51,7 @@ const { validateInlineRequest, runInlineProofread, canReserveInline, cancelInlin
 const { isStore } = require('./distribution.cjs');
 const { CloudClient } = require('./cloud-client.cjs');
 const { requireSecureStorage } = require('./secure-storage.cjs');
+const { credentialChanges } = require('../src/connection-settings.js');
 
 const pendingExternalFiles = documentArguments(process.argv, process.cwd(), process.defaultApp);
 const offlineGrammar = new OfflineGrammar(app.isPackaged ? path.join(process.resourcesPath, 'offline-grammar') : developmentGrammarDirectory());
@@ -564,14 +565,16 @@ app.whenReady().then(async () => {
     return `data:image/${mime};base64,${(await readLimited(target, 10 * 1024 * 1024)).toString('base64')}`;
   });
   handle('settings', async (_e, update) => serial(async () => {
-    validateSettings(update);
-    const { apiKey, clearKey } = update;
     const next = { ...mergeSettings(prefs, update), keys: { ...prefs.keys } };
-    const keySettings = update.apiKeyTask ? resolveTask(next, update.apiKeyTask) : ('provider' in update || 'baseUrl' in update) ? next : resolveTask(next, 'continue');
-    if (clearKey) delete next.keys[keySlot(keySettings)];
-    if (apiKey?.trim()) {
-      requireSecureStorage(safeStorage);
-      next.keys[keySlot(keySettings)] = safeStorage.encryptString(apiKey.trim()).toString('base64');
+    const changes = credentialChanges(update, task => {
+      const explicitProfile = !task && ('provider' in update || 'baseUrl' in update);
+      return keySlot(explicitProfile ? next : resolveTask(next, task || 'continue'));
+    });
+    for (const [slot, key] of changes) {
+      if (key) {
+        requireSecureStorage(safeStorage);
+        next.keys[slot] = safeStorage.encryptString(key).toString('base64');
+      } else delete next.keys[slot];
     }
     await atomicWrite(file('settings.json'), JSON.stringify(next));
     diagnostics.settingsChanged(prefs, next);

@@ -134,6 +134,7 @@
       "electron/**/*",
       "src/tabs.js",
       "src/keyboard-defaults.js",
+      "src/connection-settings.js",
       "src/grammar-dismissal.js",
       "src/grammar-model.js",
       "src/grammar-model-coverage.js",
