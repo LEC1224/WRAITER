@@ -43,15 +43,20 @@ async function main() {
     assert.ok(services.fonts.length > 0 && services.senses.length > 0);
     assert.ok(services.english.some(hint => hint.rule.startsWith('neural:') && hint.replacement === 'has'), 'bundled neural inference');
     assert.ok(services.swedish.some(hint => hint.replacement === 'en mörk kväll'), 'bundled Java and Swedish rules');
-    await application.evaluate(({ Menu }) => {
+    await application.evaluate(({ BrowserWindow, Menu }) => {
+      const window = BrowserWindow.getAllWindows()[0];
+      window.show(); window.focus();
       const help = Menu.getApplicationMenu().items.find(item => item.label.replace('&', '') === 'Help');
       help.submenu.items.find(item => item.label === 'Find a command…').click();
     });
+    await page.bringToFront();
     const commands = page.getByRole('searchbox', { name: 'Find a command' });
     await commands.fill('settings general');
     await page.getByRole('group', { name: 'Matching commands' }).getByRole('button', { name: 'General', exact: true }).waitFor();
     await commands.press('Enter');
-    await page.getByRole('tab', { name: 'General', exact: true }).waitFor();
+    const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
+    await settings.waitFor();
+    assert.equal(await settings.getByRole('combobox', { name: 'Settings category', includeHidden: true }).inputValue(), 'general');
     await page.getByRole('button', { name: 'Cancel', exact: true }).click();
     await editor.click();
     await page.keyboard.insertText(' A saved edit.');
