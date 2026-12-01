@@ -16,7 +16,7 @@ const suites = {
     desktop: ['offline-grammar-ui', 'grammar-exception-ui', 'offline-grammar-dialects-ui', 'neural-grammar-shutdown-ui'] },
   formats: { description: 'Office round trips, document formats and export', units: /^(native-|schema-compatibility|export-|image-|deviantart-|highlight-appearance|comments|notes|tracked-changes)/,
     desktop: ['native-save-errors-ui', 'image-import-ui', 'pdf-export'], browser: ['formats-interoperability'] },
-  settings: { description: 'Preferences, shortcuts, appearance and setup', units: /^(connection-settings|desktop-backend|color-palettes|local-models|model-visibility|onboarding|workspace-layout)/,
+  settings: { description: 'Preferences, shortcuts, appearance and setup', units: /^(connection-settings|desktop-backend|color-palettes|local-discovery|local-models|model-visibility|onboarding|workspace-layout)/,
     desktop: ['settings-ui', 'onboarding-ui'] },
   history: { description: 'History, checkpoints, journals and recovery', units: /^(branch-|checkpoint-|history|journal-|recovery-|story-|web-checkpoints)/,
     desktop: ['history-recovery-ui', 'branch-merge-ui', 'journal-burst-ui'] },

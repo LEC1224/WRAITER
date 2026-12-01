@@ -9,6 +9,7 @@ const { spawn } = require('node:child_process');
 const { atomicWrite, readLimited } = require('./core.cjs');
 const { resolveOllama } = require('./ollama-service.cjs');
 const { releaseInfo, installRuntime, runtimeExecutable, childTask } = require('./local-runtime.cjs');
+const { modelFolder, writableModelFolder, localAdapters } = require('./local-discovery.cjs');
 
 const DEFAULT_CONFIG = { modelDirectory: '', runtimeMode: 'auto', contextLength: 8192, idleMinutes: 5, maxLoaded: 1, gpu: 'auto' };
 const CATALOG = [
@@ -106,15 +107,9 @@ class LocalModels {
     this.config = validateConfig(await readJSON(path.join(this.root, 'settings.json'), DEFAULT_CONFIG));
     let environmentModels = process.env.OLLAMA_MODELS;
     if (!environmentModels && process.platform === 'win32') environmentModels = await childTask('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', "$modelFolder = [Environment]::GetEnvironmentVariable('OLLAMA_MODELS', 'User'); if (!$modelFolder) { $modelFolder = [Environment]::GetEnvironmentVariable('OLLAMA_MODELS', 'Machine') }; $modelFolder"], { timeout: 10000 }).catch(() => '');
-    this.discoveredDirectory = environmentModels && path.isAbsolute(environmentModels) ? environmentModels : path.join(os.homedir(), '.ollama', 'models');
-    if (process.platform === 'win32') {
-      const gpuData = await childTask('nvidia-smi.exe', ['--query-gpu=uuid,name,memory.total', '--format=csv,noheader,nounits'], { timeout: 6000 }).catch(() => '');
-      this.hardware.gpus = gpuData.split('\n').map(line => line.split(',').map(value => value.trim())).filter(row => /^GPU-[a-fA-F0-9-]+$/.test(row[0]) && Number.isFinite(Number(row[2]))).map(([id, name, mb]) => ({ id, name, memory: Number(mb) * 1024 ** 2 }));
-      if (!this.hardware.gpus.length) {
-        const names = await childTask('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', '(Get-CimInstance Win32_VideoController).Name'], { timeout: 10000 }).catch(() => '');
-        this.hardware.adapterNames = names.split('\n').map(value => value.trim()).filter(Boolean);
-      }
-    }
+    this.discoveredDirectory = await modelFolder(environmentModels, path.join(os.homedir(), '.ollama', 'models'),
+      process.platform === 'linux' ? '/usr/share/ollama/.ollama/models' : null);
+    Object.assign(this.hardware, await localAdapters(process.platform));
   }
   get directory() { return this.config.modelDirectory || this.discoveredDirectory || path.join(os.homedir(), '.ollama', 'models'); }
   emit(value) { const now = Date.now(), same = this.progress?.phase === value.phase; this.progress = { ...value, updatedAt: new Date(now).toISOString() }; if (same && Number.isFinite(value.completed) && now - (this.lastEmit || 0) < 150 && value.completed !== value.total) return; this.lastEmit = now; try { this.notify(this.progress); } catch {} }
@@ -132,7 +127,7 @@ class LocalModels {
   async status() {
     await this.init(); const runtime = await this.runtime(), discovered = await discoverModels(this.directory).catch(error => ({ models: [], warnings: [error.message] }));
     if (this.child && this.url) { try { this.loaded = (await this.json('api/ps', null, AbortSignal.timeout(2000))).models || []; } catch { this.loaded = []; } }
-    return { config: this.config, modelDirectory: this.directory, discoveredDirectory: this.discoveredDirectory, managedDirectory: path.join(this.root, 'models'), runtime: { supportsRocm: process.arch === 'x64' && process.platform !== 'darwin', installed: Boolean(runtime.installed), portable: runtime.portable ? { version: runtime.portable.version, flavor: runtime.portable.flavor } : null, available: Boolean(runtime.chosen), source: runtime.portable && runtime.chosen === runtime.portable.executable ? 'portable' : runtime.chosen ? 'installed' : null }, running: Boolean(this.child && this.child.exitCode == null), progress: this.progress, busy: Boolean(this.job), error: this.error, hardware: { ...this.hardware, freeRam: os.freemem() }, loaded: this.loaded, ...discovered, catalog: CATALOG };
+    return { config: this.config, modelDirectory: this.directory, modelDirectoryWritable: await writableModelFolder(this.directory), discoveredDirectory: this.discoveredDirectory, managedDirectory: path.join(this.root, 'models'), runtime: { supportsRocm: process.arch === 'x64' && process.platform !== 'darwin', installed: Boolean(runtime.installed), portable: runtime.portable ? { version: runtime.portable.version, flavor: runtime.portable.flavor } : null, available: Boolean(runtime.chosen), source: runtime.portable && runtime.chosen === runtime.portable.executable ? 'portable' : runtime.chosen ? 'installed' : null }, running: Boolean(this.child && this.child.exitCode == null), progress: this.progress, busy: Boolean(this.job), error: this.error, hardware: { ...this.hardware, freeRam: os.freemem() }, loaded: this.loaded, ...discovered, catalog: CATALOG };
   }
   async configure(update) {
     await this.init(); if (this.job) throw new Error('Finish or cancel the current local-model operation first.');
@@ -226,9 +221,14 @@ class LocalModels {
     const last = await consumeJSONLines(response.body, value => this.emit({ phase: route === 'api/pull' ? 'downloading' : 'importing', message: value.status || 'Working…', completed: value.completed, total: value.total }), signal);
     if (last?.status !== 'success') throw new Error('The operation ended before the model was registered successfully.'); return last;
   }
+  async requireWritableModels() {
+    await this.init();
+    if (!await writableModelFolder(this.directory)) throw new Error('This model folder is read-only. Choose WRAITER’s model folder or another writable folder in Settings.');
+  }
   async pull(name) {
     name = validModel(name); const repository = name.split(':')[0]; if (repository.includes('/') && repository.split('/')[0].includes('.')) throw new Error('Use a model from the public Ollama registry.');
     return this.operation(`Downloading ${name}…`, async signal => {
+      await this.requireWritableModels();
       await this.start(signal);
       if ((await this.json('api/tags', null, signal)).models?.some(item => (item.name || item.model) === name)) throw new Error('That model is already installed. Existing models are not overwritten by Download.');
       await this.stream('api/pull', { model: name, stream: true }, signal); return this.status();
@@ -241,6 +241,7 @@ class LocalModels {
   async importGGUF(file, name) {
     name = validModel(name);
     return this.operation(`Adding ${name}…`, async signal => {
+      await this.requireWritableModels();
       const source = await this.inspectGGUF(file); await this.start(signal);
       if ((await this.json('api/tags', null, signal)).models?.some(item => (item.name || item.model) === name)) throw new Error('That model name already exists. Choose another name to preserve it.');
       const digest = crypto.createHash('sha256'); let completed = 0;
