@@ -12,7 +12,7 @@ const sourceMaps = new Map();
 const SURFACES = {
   panel: ['assist', 'references', 'notes', 'comments', 'history', 'review', 'search', 'manuscript-sidebar'],
   dialog: ['settings', 'setup', 'tutorial', 'notice', 'snapshot', 'git-preview', 'export', 'go-paragraph', 'page-setup', 'proofread', 'local-grammar', 'thesaurus', 'statistics', 'image-properties', 'link', 'rename', 'templates', 'note', 'document-notes', 'tracked-review', 'tab-stops', 'named-styles', 'table', 'format', 'delete-chapter', 'reference', 'assistant-changes', 'version-tree', 'git-restore', 'restore', 'recent', 'privacy', 'report-ai', 'about'],
-  settings: ['general', 'appearance', 'grammar', 'language', 'connections', 'local', 'ai', 'hotkeys', 'logging'],
+  settings: ['general', 'appearance', 'typing', 'grammar', 'language', 'connections', 'local', 'ai', 'hotkeys', 'logging'],
   view: ['focus'],
 };
 // Explicit operations only. Autosave, history append, view/cursor updates,

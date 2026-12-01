@@ -120,14 +120,16 @@ function Modal({ title, subtitle, children, onClose, wide = false, className = '
   closeRef.current = onClose;
   useEffect(() => {
     const previous = document.activeElement;
-    const field = ref.current?.querySelector('[data-initial-focus]') || ref.current?.querySelector('input:not(:disabled):not([type="hidden"]),select:not(:disabled),textarea:not(:disabled)');
-    (field || ref.current?.querySelector('button:not(:disabled)'))?.focus();
+    const visible = element => element.getClientRects().length > 0;
+    const firstVisible = selector => [...ref.current.querySelectorAll(selector)].find(visible);
+    const field = firstVisible('[data-initial-focus]') || firstVisible('input:not(:disabled):not([type="hidden"]),select:not(:disabled),textarea:not(:disabled)');
+    (field || firstVisible('button:not(:disabled)'))?.focus();
     if (field?.hasAttribute('data-autoselect')) field.select();
     const handler = event => {
       if (event.defaultPrevented) return;
       if (event.key === 'Escape') closeRef.current();
       if (event.key === 'Tab') {
-        const items = [...ref.current.querySelectorAll('button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),a[href]:not([tabindex="-1"]),[tabindex="0"]')];
+        const items = [...ref.current.querySelectorAll('button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),a[href]:not([tabindex="-1"]),[tabindex="0"]')].filter(item => item.tabIndex >= 0 && visible(item));
         const first = items[0], last = items.at(-1);
         if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
         else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
@@ -1816,7 +1818,7 @@ export default function App() {
         <button className={`sidebar-nav ${panel === 'comments' ? 'selected' : ''}`} onClick={() => panel === 'comments' ? setPanel(null) : showComments()} title="Read and manage comments attached to passages."><MessageSquare size={17} />Comments<span>{(project.comments || []).filter(item => !item.resolved).length}</span></button>
         <button data-tour="history" className={`sidebar-nav ${panel === 'history' ? 'selected' : ''}`} onClick={() => setPanel(panel === 'history' ? null : 'history')} title="Inspect edits, undo changes, and revisit saved versions."><History size={17} />Revision history<span>{undoInfo.totalEdits}</span></button>
         <div className="sidebar-spacer" />
-        <div className="session-progress"><span>Session: {sessionWords.toLocaleString()} / {Number(prefs.goal).toLocaleString()} words</span><div className="progress-track"><div style={{ width: Math.min(100, sessionWords / Math.max(1, prefs.goal) * 100) + '%' }} /></div></div>
+        {prefs.goal > 0 && <div className="session-progress"><span>Session: {sessionWords.toLocaleString()} / {Number(prefs.goal).toLocaleString()} words</span><div className="progress-track"><div style={{ width: Math.min(100, sessionWords / prefs.goal * 100) + '%' }} /></div></div>}
       </aside>}
       <div className="document-workspace">
         <div className="document-topbar"><div className="document-location"><IconButton icon={leftOpen && !focus ? PanelLeftClose : PanelLeftOpen} title="Toggle manuscript sidebar" onClick={() => { setFocus(false); setLeftOpen(!leftOpen); }} /><button className="document-name" onClick={() => setModal({ type: 'rename' })} title="Rename this manuscript.">{project.title}</button><ChevronRight size={13} /><span>{chapter.title}</span></div><div className="document-actions"><button className={'save-indicator ' + (saveState === 'error' ? 'error' : '')} title={saveError || path || 'Saved in recovery. Use File → Save to choose a file.'} onClick={() => saveNamed()}>{saveState === 'saving' || saveState === 'pending' ? <LoaderCircle size={13} className="spin" /> : saveState === 'error' ? <Info size={13} /> : <Check size={13} />}<span>{saveState === 'error' ? 'Save needs attention' : saveState === 'recovery' ? 'Recovery saved' : saveState === 'saved' ? path ? 'Saved' : 'Autosaved' : 'Saving'}</span></button><IconButton icon={Focus} title="Focus view" active={focus} onClick={() => handleCommand('focus')} hint={shortcutHint(focus ? "Show the toolbars and side panels." : "Hide the toolbars and side panels to focus on writing.", prefs.hotkeys?.focus)} /><div className="side-panel-buttons" role="group" aria-label="Side panels">{SIDE_PANELS.map(({ id, title, icon }) => <IconButton key={id} icon={icon} title={`Toggle ${title.toLowerCase()}`} active={!focus && panel === id} aria-pressed={!focus && panel === id} onClick={() => { if (!focus && panel === id) setPanel(null); else { setFocus(false); if (id === 'comments') showComments(); else if (id === 'review') showReview(); else setPanel(id); } }} />)}</div><div className="side-panel-close"><IconButton icon={PanelRightClose} title="Close side panel" disabled={focus || !panel} onClick={() => setPanel(null)} /></div></div></div>
@@ -1905,7 +1907,7 @@ export default function App() {
       else if (command.startsWith('panel:')) { setFocus(false); setLeftOpen(false); setPanel(command.slice(6)); }
       else handleCommand(command);
     }} />}
-    {modal?.type === 'settings' && <Settings Modal={Modal} fonts={fonts} initialTab={modal.tab} initialTask={modal.task} prefs={prefs} updatePrefs={updatePrefs} onClose={() => setModal(modal.fromMap ? { type: 'version-tree' } : null)} notify={notify} />}
+    {modal?.type === 'settings' && <Settings Modal={Modal} initialTab={modal.tab} initialTask={modal.task} prefs={prefs} updatePrefs={updatePrefs} onClose={() => setModal(modal.fromMap ? { type: 'version-tree' } : null)} notify={notify} />}
     {modal?.type === 'templates' && <TemplatesDialog Modal={Modal} project={project} onCreate={createFromTemplate} onClose={() => setModal(null)} />}
     {modal?.type === 'rename' && <Modal title="Document title" onClose={() => setModal(null)}><form onSubmit={e => { e.preventDefault(); setModal(null); }}><label className="field-label">TITLE</label><input className="field-input" aria-label="Manuscript title" value={project.title} onChange={e => updateProject({ title: e.target.value })} /><div className="modal-footer"><button className="primary-button">Done</button></div></form></Modal>}
     {modal?.type === 'export' && <ExportDialog Modal={Modal} project={project} chapterId={activeId} hasSelection={Boolean(modal.selectionDoc)} onExport={exportDocument} onClose={() => setModal(null)} initialPreview={modal.print} />}
