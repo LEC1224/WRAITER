@@ -6,9 +6,9 @@ Prepared 1 December 2026 for WRAITER **0.22.0**, Store package **1.22.0.0**. The
 
 | Item | Location |
 | --- | --- |
-| Upload package | `release/store/v0.22.0/WRAITER-0.22.0-Store-x64.msix` |
-| Package validation and SHA-256 | `release/store/v0.22.0/STORE-PACKAGE-RESULTS.json` |
-| SDK packaging/validation log | `release/store/v0.22.0/MAKEAPPX.log` |
+| Upload package | [Download the 0.22.0 MSIX](https://github.com/LEC1224/WRAITER/releases/download/v0.22.0/WRAITER-0.22.0-Store-x64.msix) or use `release/store/v0.22.0-native-final/WRAITER-0.22.0-Store-x64.msix` |
+| Package validation and SHA-256 | `release/store/v0.22.0-native-final/STORE-PACKAGE-RESULTS.json` |
+| SDK packaging and validation log | `release/store/v0.22.0-native-final/MAKEAPPX.log` |
 | Listing text and reviewer instructions | [store/LISTING.md](store/LISTING.md) |
 | Six app screenshots and 300 × 300 tile | [Store images](store/images/) |
 | Privacy policy, also accessible inside the app | [PRIVACY.md](PRIVACY.md) |
