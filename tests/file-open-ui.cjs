@@ -83,7 +83,8 @@ const waitFor = async (fn, label) => { const until = Date.now() + 30000; while (
       checks.push('macOS Launch Services reopened the existing Unicode manuscript tab with its saved edits.');
     } else if (process.platform === 'linux' && process.env.WRAITER_TEST_DESKTOP_FILE) {
       const desktopFile = await fs.realpath(process.env.WRAITER_TEST_DESKTOP_FILE);
-      assert.equal(execFileSync('xdg-mime', ['query', 'filetype', files[0]], { encoding: 'utf8', timeout: 10000 }).trim(), 'application/x-wraiter');
+      const type = execFileSync('gio', ['info', '-a', 'standard::content-type', files[0]], { encoding: 'utf8', timeout: 10000, env: { ...process.env, LC_ALL: 'C' } });
+      assert.match(type, /standard::content-type: application\/x-wraiter(?:\s|$)/);
       await launchFiles('gio', ['launch', desktopFile, files[0]]);
       await active(files[0]);
       checks.push('The installed MIME definition recognized a Unicode filename and GIO opened it through the desktop entry.');
