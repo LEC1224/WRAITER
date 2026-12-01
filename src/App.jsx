@@ -1060,11 +1060,16 @@ export default function App({ ContextMenu }) {
       const history = recordProjectChange(previous, target, normalized, { label: 'Merge · ' + title, chapterId: activeId, chapterIdAfter: chapterId });
       const next = { ...normalized, historySequence: history.sequence, updatedAt: new Date().toISOString() };
       const { base, source, ...expected } = context;
-      await api.applyGitMerge(tabId, expected, next, history === previous ? null : history.events.at(-1), title);
+      const merged = await api.applyGitMerge(tabId, expected, next, history === previous ? null : history.events.at(-1), title);
       historyMapView.current = null;
       persistedHistory.current.set(next.id, history.sequence);
       projectRef.current = next; publishHistory(history); setProject(next); setActiveId(chapterId); setEpoch(value => value + 1);
-      try { await saveLocal(); await loadGitHistory(); notify('Merged into the current draft.'); }
+      try {
+        if (merged?.pending) { setSaveState('error'); setSaveError(merged.warning); }
+        else await saveLocal();
+        await loadGitHistory();
+        notify(merged?.pending ? 'Merged into this browser’s draft. ' + merged.warning : 'Merged into the current draft.');
+      }
       catch (error) { notify('Merge recorded in history. ' + errorText(error)); }
       setModal(null);
     } finally { namedSave.current = false; setSavingNamed(false); finished(); }

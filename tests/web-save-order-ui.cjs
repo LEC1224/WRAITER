@@ -147,6 +147,60 @@ const { launchBrowser } = require('./browser-launch.cjs');
         await checkpointApi.flush();
         result.offlineCheckpoint = (await confirmed(fifth.id)).snapshots.map(item => item.name);
 
+        async function divergentDraft(id) {
+          const api = adapter(), first = await make(api, id);
+          const base = (await api.commitGitSnapshot(first, 'Common ancestor')).headRevision;
+          const side = { ...first, notes: 'Notes from the other branch' };
+          await api.save(side);
+          const incoming = (await api.commitGitSnapshot(side, 'Branch notes')).headRevision;
+          await api.activateGitRevision(base);
+          const target = { ...first, title: 'Current branch' };
+          await api.save(target);
+          const head = (await api.commitGitSnapshot(target, 'Current branch')).headRevision;
+          const expected = await api.prepareGitMerge(id, id, incoming);
+          const project = { ...api.currentProject(), notes: expected.source.notes, historySequence: 1 };
+          const event = { sequence: 1, text: 'Merge branch notes' };
+          return { api, id, head, incoming, project, commit: () => api.applyGitMerge(id, expected, project, event, 'Branch notes') };
+        }
+        const merge = await divergentDraft('offline-branch-merge');
+        offline = true;
+        const offlineResult = await merge.commit().catch(error => ({ error: error.code }));
+        const recoveredMerge = await local(merge.id);
+        offline = false;
+        await merge.api.flush();
+        const savedMerge = await confirmed(merge.id);
+        result.offlineMerge = [Boolean(offlineResult.pending), merge.api.currentProject().notes, recoveredMerge.journal.length,
+          savedMerge.notes, savedMerge.snapshots.at(-1).webParents.join() === [merge.head, merge.incoming].join(), (await local(merge.id)).pending];
+
+        const missing = await divergentDraft('lost-merge-response');
+        loseResponse = true;
+        const missingResult = await missing.commit().catch(error => ({ error: error.code }));
+        const acknowledgedRevision = remote.get(missing.id).revision;
+        await missing.api.flush();
+        result.lostMerge = [Boolean(missingResult.pending), missing.api.currentProject().notes,
+          remote.get(missing.id).revision === acknowledgedRevision, (await local(missing.id)).pending];
+
+        const live = await divergentDraft('editing-after-merge');
+        pause = true;
+        const merging = live.commit();
+        await wait(() => delayed.length === 1);
+        const typing = { ...live.api.currentProject(), title: 'Writing after merging', historySequence: 2 };
+        const saving = live.api.autosave(typing, null, [{ sequence: 2, text: typing.title }]);
+        await wait(async () => (await local(live.id)).journal.length === 2);
+        pause = false; delayed.shift()();
+        await merging; await saving;
+        result.editAfterMerge = [live.api.currentProject().title, (await confirmed(live.id)).notes,
+          (await local(live.id)).journal.map(event => event.sequence), (await confirmed(live.id)).title];
+
+        const failed = await divergentDraft('failed-local-merge');
+        const encryptMerge = SubtleCrypto.prototype.encrypt;
+        SubtleCrypto.prototype.encrypt = async () => { throw new Error('simulated local encryption failure'); };
+        try { await failed.commit(); }
+        catch (error) { result.failedLocalMerge = [error.message, failed.api.currentProject().notes]; }
+        finally { SubtleCrypto.prototype.encrypt = encryptMerge; }
+        await failed.commit();
+        result.failedLocalMerge.push((await confirmed(failed.id)).notes);
+
         const copying = adapter(), original = await make(copying, 'copy-while-editing');
         pause = true;
         const snapshot = { ...original, title: 'Copy the draft at this point' };
@@ -219,6 +273,10 @@ const { launchBrowser } = require('./browser-launch.cjs');
       missingReceipt: [2, false], newerAfterLostResponse: ['Typed while offline', 'Typed while offline', 3, false],
       checkpointWithEdit: ['Edited during the checkpoint', ['Before the next edit'], ['Before the next edit'], 1],
       offlineCheckpoint: ['Before the next edit', 'Offline checkpoint'],
+      offlineMerge: [true, 'Notes from the other branch', 1, 'Notes from the other branch', true, false],
+      lostMerge: [true, 'Notes from the other branch', true, false],
+      editAfterMerge: ['Writing after merging', 'Notes from the other branch', [1, 2], 'Writing after merging'],
+      failedLocalMerge: ['simulated local encryption failure', '', 'Notes from the other branch'],
       copyDuringWriting: ['copy-while-editing', true, 'Writing after Save a copy', 'Writing after Save a copy',
         'Writing after Save a copy', 1, 'Writing after Save a copy', 'Copy the draft at this point'],
       copyAfterConflict: ['Keep my conflicting draft', 'The other window saved first', 'Continue from the remote version'],

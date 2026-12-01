@@ -311,9 +311,21 @@ export function createBrowserAdapter({ user, vaultKey, sessionTag = getRequestSe
         const nextProject = saveCheckpoint({ ...project, snapshots: entry.project.snapshots }, ('Merge · ' + title).slice(0, 200), expected.sourceRevision);
         const next = { ...entry, journal: [...entry.journal], project: nextProject };
         append(next, event ? [event] : []);
-        await sync(next);
-        if (entries.get(project.id) === entry) entries.set(project.id, next);
-        return { revision: browserHistory(nextProject).headRevision };
+        entries.set(project.id, next);
+        try { await preserve(next); }
+        catch (error) {
+          if (entries.get(project.id) === next && next.project === nextProject) entries.set(project.id, entry);
+          throw error;
+        }
+        const revision = browserHistory(nextProject).headRevision;
+        try { await sync(next); }
+        catch (error) {
+          // Once IndexedDB has the merge and its journal event, reconnecting
+          // must use this live entry, including when a server reply was lost.
+          if (error.code === 'CLOUD_DRAFT_PENDING') return { revision, pending: true, warning: error.message };
+          throw error;
+        }
+        return { revision };
       });
     },
     async adviseGitMerge(tabId, projectId, expected, id) {
