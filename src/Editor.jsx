@@ -48,6 +48,7 @@ export default function ManuscriptEditor({ chapter, prefs, tracking, layoutSigna
   const callbacks = useRef({ onReady, onChange, onSelection, onAction, onNotice, canImportImages, prefs });
   const toolbarFrame = useRef(0);
   const selectionBoundary = useRef(true);
+  const pointerFocus = useRef(false);
   const initialContent = useRef(chapter.content), editorInstance = useRef(null);
   callbacks.current = { onReady, onChange, onSelection, onAction, onNotice, canImportImages, prefs };
   // The editor owns its live document. Parent snapshots change on every edit;
@@ -114,6 +115,16 @@ export default function ManuscriptEditor({ chapter, prefs, tracking, layoutSigna
         return false;
       },
       handleDOMEvents: {
+        pointerdown(view) { pointerFocus.current = !view.hasFocus(); return false; },
+        pointerup() { pointerFocus.current = false; return false; },
+        pointercancel() { pointerFocus.current = false; return false; },
+        focus(view) {
+          // Keyboard and programmatic focus can place the DOM caret at the start
+          // until ProseMirror's delayed focus check. Pointer focus selects its own position.
+          if (!pointerFocus.current && !view.composing) view.focus();
+          pointerFocus.current = false;
+          return false;
+        },
         beforeinput(view, event) {
           if (!event.isComposing && ['insertText', 'deleteContentBackward', 'deleteContentForward'].includes(event.inputType)) syncNativeTextSelection(view);
           if (!['historyUndo', 'historyRedo'].includes(event.inputType)) return false;

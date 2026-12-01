@@ -46,7 +46,7 @@ const waitFor = async (fn, label) => {
     await command('go-paragraph'); await dialog().waitFor(); assert.equal(await input().inputValue(), '220');
     for (const invalid of ['0', '601', '1.5', '']) { await input().fill(invalid); assert.ok(await dialog().getByRole('button', { name: 'Go to paragraph', exact: true }).isDisabled()); }
     await input().press('Escape'); await dialog().waitFor({ state: 'hidden' }); assert.ok((await caretParagraph()).startsWith('Paragraph 220.'));
-    await app.evaluate(({ Menu }) => Menu.getApplicationMenu().items.find(item => item.label === '&Edit').submenu.items.find(item => item.label === '&Go to paragraph…').click());
+    await app.evaluate(({ Menu }) => Menu.getApplicationMenu().items.find(item => item.label.replace(/&/g, '') === 'Edit').submenu.items.find(item => item.label.replace(/&/g, '') === 'Go to paragraph…').click());
     await input().fill('600'); await dialog().getByRole('button', { name: 'Go to paragraph', exact: true }).click();
     await waitFor(async () => (await caretParagraph()).startsWith('Paragraph 600.'), 'native menu reaches the final paragraph');
     assert.equal(await editor.innerText(), originalText); assert.equal(await journalCount(), beforeEvents);
@@ -66,7 +66,13 @@ const waitFor = async (fn, label) => {
     }
     checks.push('The dialog and preview fit the minimum window in all three themes.');
     const beforeLinkSelection = await editor.evaluate(element => ({ from: element.editor.state.selection.from, to: element.editor.state.selection.to }));
-    await editor.press('Control+k');
+    assert.ok(beforeLinkSelection.from > 1000, 'distant cursor survives dialog navigation');
+    // Send the shortcut in the same event turn as focus, before the editor's
+    // delayed native selection observer has a chance to repair the DOM caret.
+    await editor.evaluate((element, mac) => {
+      element.focus({ preventScroll: true });
+      element.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', code: 'KeyK', ctrlKey: !mac, metaKey: mac, bubbles: true, cancelable: true }));
+    }, process.platform === 'darwin');
     const address = page.getByRole('textbox', { name: 'Link address', exact: true }); await address.waitFor();
     await waitFor(() => address.evaluate(element => element === document.activeElement), 'link field receives keyboard focus');
     await address.press('Escape'); assert.equal(await editor.innerText(), originalText);
