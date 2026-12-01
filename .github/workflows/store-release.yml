@@ -1,0 +1,64 @@
+name: Store package validation
+run-name: Store validation for ${{ inputs.tag }} on ${{ inputs.runner }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag containing the Store MSIX
+        required: true
+        type: string
+      sha256:
+        description: SHA-256 of the unsigned upload package
+        required: true
+        type: string
+      runner:
+        description: Disposable Windows image
+        type: choice
+        options: [windows-11-arm, windows-2025]
+        default: windows-11-arm
+      wack:
+        description: Run the Windows App Certification Kit after activation
+        type: boolean
+        default: true
+
+jobs:
+  installed-package:
+    # GitHub requires repository push access to read an unpublished draft.
+    permissions:
+      contents: write
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download the verified release candidate
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          EXPECTED_SHA256: ${{ inputs.sha256 }}
+        run: |
+          $version = (Get-Content -Raw -LiteralPath package.json | ConvertFrom-Json).version
+          if ($env:RELEASE_TAG -cne "v$version" -or $env:EXPECTED_SHA256 -notmatch '^[a-fA-F0-9]{64}$') { throw 'Select the matching tag and an exact SHA-256.' }
+          $name = "WRAITER-$version-Store-x64.msix"
+          gh release download $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --pattern $name --dir $env:RUNNER_TEMP
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $file = Join-Path $env:RUNNER_TEMP $name
+          if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $env:EXPECTED_SHA256) { throw 'Downloaded MSIX checksum differs.' }
+          "STORE_CANDIDATE=$file" >> $env:GITHUB_ENV
+      - name: Install and activate the candidate with its package identity
+        shell: powershell
+        env:
+          RUN_WACK: ${{ inputs.wack }}
+        run: |
+          & ./tools/verify-store-activation.ps1 -Package $env:STORE_CANDIDATE -RunWack:($env:RUN_WACK -eq 'true')
+      - name: Retain activation and certification results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: store-validation-${{ inputs.runner }}
+          path: ${{ runner.temp }}/wraiter-store-results/
+          if-no-files-found: warn
+          retention-days: 7
