@@ -9,8 +9,7 @@ export async function readCloudDocument(userId, key, id, sessionTag = getRequest
   return { ...detail, ...await openDocument(key, userId, id, detail.sealed) };
 }
 
-export async function readCloudLibrary(userId, key, sessionTag = getRequestSession()) {
-  const result = await userRequest(userId, sessionTag, '/api/documents');
+async function openListing(userId, key, result) {
   const documents = await Promise.all(result.documents.map(async item => {
     if (item.legacy) return { ...item, title: item.title || 'Earlier unencrypted document' };
     try {
@@ -21,9 +20,11 @@ export async function readCloudLibrary(userId, key, sessionTag = getRequestSessi
   return { ...result, documents };
 }
 
-export async function migrateLibrary(userId, key, onProgress = () => {}, sessionTag = getRequestSession()) {
-  await listRecovery(userId, key);
-  const result = await userRequest(userId, sessionTag, '/api/documents'), legacy = result.documents.filter(item => !item.encrypted), report = { migrated: 0, failures: [] };
+async function readListing(userId, key, sessionTag, migrate, onProgress) {
+  const list = () => userRequest(userId, sessionTag, '/api/documents');
+  const result = await list();
+  const legacy = migrate ? result.documents.filter(item => !item.encrypted) : [];
+  const failures = [];
   for (let index = 0; index < legacy.length; index++) {
     onProgress(`Encrypting document ${index + 1} of ${legacy.length}…`);
     const item = legacy[index];
@@ -32,12 +33,22 @@ export async function migrateLibrary(userId, key, onProgress = () => {}, session
       if (detail.sealed) continue;
       if (!detail.project || !Array.isArray(detail.journal)) throw new Error('The older document or its history is invalid.');
       const sealed = await sealDocument(key, userId, item.id, { project: detail.project, journal: detail.journal });
-      await userRequest(userId, sessionTag, `/api/documents/${encodeURIComponent(item.id)}`, { method: 'PUT', body: { sealed, baseRevision: detail.revision } }); report.migrated++;
+      await userRequest(userId, sessionTag, `/api/documents/${encodeURIComponent(item.id)}`, { method: 'PUT', body: { sealed, baseRevision: detail.revision } });
     }
     catch (error) {
       if (error.code === 'ACCOUNT_CHANGED') throw error;
-      report.failures.push({ id: item.id, message: error.status === 409 ? 'Document changed during encryption. Retry with its current version.' : error.message });
+      failures.push({ id: item.id, message: error.status === 409 ? 'Document changed during encryption. Retry with its current version.' : error.message });
     }
   }
-  return report;
+  // Migration can change the stored revision, encrypted metadata and quota.
+  const listing = await openListing(userId, key, legacy.length ? await list() : result);
+  return { listing, failures };
+}
+
+export async function readLibrary(userId, key, sessionTag, { migrate = false, onProgress = () => {} } = {}) {
+  const [{ listing, failures }, recoveries] = await Promise.all([
+    readListing(userId, key, sessionTag, migrate, onProgress),
+    listRecovery(userId, key)
+  ]);
+  return { listing, failures, recoveries };
 }

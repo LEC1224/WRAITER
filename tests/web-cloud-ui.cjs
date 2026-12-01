@@ -18,6 +18,16 @@ const { createApplication } = require('../cloud/server.cjs');
   const context = await browser.newContext({ viewport: { width: 1440, height: 960 }, acceptDownloads: true });
   await context.addInitScript(() => Object.defineProperty(window, 'showSaveFilePicker', { value: undefined, configurable: true }));
   const page = await context.newPage(), errors = [], writes = [];
+  let libraryRequests = 0;
+  page.on('request', req => { if (req.method() === 'GET' && req.url() === origin + '/api/documents') libraryRequests++; });
+  await page.addInitScript(() => {
+    window.recoveryPayloadReads = 0;
+    const decrypt = SubtleCrypto.prototype.decrypt;
+    SubtleCrypto.prototype.decrypt = function (algorithm, key, data) {
+      if (new TextDecoder().decode(algorithm.additionalData).includes('document-payload')) window.recoveryPayloadReads++;
+      return decrypt.call(this, algorithm, key, data);
+    };
+  });
   page.on('pageerror', error => errors.push(error.message));
   page.on('request', req => { if (new URL(req.url()).origin === origin && ['POST', 'PUT'].includes(req.method()) && /\/api\/(documents|vault)/.test(req.url())) writes.push({ path: new URL(req.url()).pathname, user: req.headers()['x-wraiter-user'], body: req.postDataJSON() }); });
   const output = path.join(__dirname, '../test-output/web-cloud'); fs.mkdirSync(output, { recursive: true });
@@ -51,7 +61,20 @@ const { createApplication } = require('../cloud/server.cjs');
     const legacyRow = app.store.db.prepare('SELECT title,project,journal,sealed FROM documents WHERE user_id=? AND id=?').get(userId, legacy.id); assert.equal(legacyRow.title, 'Encrypted document'); assert.equal(legacyRow.project, '{}'); assert.equal(legacyRow.journal, '[]'); assert.doesNotMatch(legacyRow.sealed, /Legacy private title|Legacy content/);
     await shot('library-desktop');
     // The authenticated browser cache opens documents again without another password.
+    await page.evaluate(({ userId, projectId, record }) => new Promise((resolve, reject) => {
+      const request = indexedDB.open('wraiter-cloud-recovery', 1);
+      request.onsuccess = () => {
+        const tx = request.result.transaction('documents', 'readwrite');
+        tx.objectStore('documents').put({ key: userId + ':' + projectId, userId, projectId, sealed: record, pending: false, savedAt: new Date().toISOString() });
+        tx.oncomplete = () => { request.result.close(); resolve(); };
+        tx.onerror = () => reject(tx.error);
+      };
+      request.onerror = () => reject(request.error);
+    }), { userId, projectId: legacy.id, record: JSON.parse(legacyRow.sealed) });
+    libraryRequests = 0;
     await page.reload(); await library(); assert.equal(await page.locator('input[type=password]').count(), 0);
+    assert.equal(libraryRequests, 1, 'Unlock reads the current encrypted library once');
+    assert.equal(await page.evaluate(() => window.recoveryPayloadReads), 1, 'Unlock checks the confirmed recovery copy once');
     const cached = await page.evaluate(() => new Promise(resolve => { const r = indexedDB.open('wraiter-session-keys', 1); r.onsuccess = () => { const q = r.result.transaction('keys').objectStore('keys').getAll(); q.onsuccess = () => resolve(q.result.map(item => ({ userId: item.userId, tag: item.sessionCacheTag, keyType: item.key?.constructor.name, fields: Object.keys(item) }))); }; })); assert.equal(cached.length, 1); assert.equal(cached[0].keyType, 'CryptoKey'); assert.ok(cached[0].tag); assert.ok(!cached[0].fields.some(name => /password|secret|raw/i.test(name)));
     await page.getByRole('button', { name: 'New document', exact: true }).click(); const editor = page.locator('.tiptap[contenteditable=true]').first(); await editor.waitFor(); const originalId = await page.evaluate(() => window.wraiter.currentProject().id); await editor.click(); await page.keyboard.type('A story saved from the browser.');
     // Capture MIME payloads without writing to the operator's clipboard.
