@@ -109,6 +109,30 @@ test('portable names fit Linux filesystem components and match the ZIP manifest 
   assert.equal(new Set(manifest.documents.map(item => item.document)).size, titles.length);
 });
 
+test('streamed manuscript entries retain a surrogate pair across an encoding chunk and cancel during a large file', async t => {
+  const source = await fixture(['Boundary story']), id = source.documents[0].id;
+  const { project, journal } = source.originals.get(id);
+  const portable = { ...project, notes: 'START_HERE' }; delete portable.historySequence;
+  const offset = JSON.stringify(portable, null, 2).indexOf('START_HERE');
+  const notes = 'x'.repeat(65535 - offset) + '🚀' + '書'.repeat(150000);
+  source.details.get(id).sealed = await sealDocument(source.key, source.userId, id, { project: { ...project, notes }, journal });
+  async function check() {
+    const { zip } = await archive(source);
+    const exported = JSON.parse(await zip.file('documents/Boundary story.wraiter').async('string'));
+    assert.equal(exported.notes, notes);
+  }
+  await check();
+  t.mock.method(globalThis, 'CompressionStream', function () { throw new Error('Stored ZIP'); });
+  await check();
+  const controller = new AbortController();
+  let written = 0;
+  await assert.rejects(writeLibraryArchive({ ...source, signal: controller.signal }, chunk => {
+    written += chunk.length;
+    if (written > 32000) controller.abort();
+  }), { name: 'AbortError' });
+  assert.ok(written < Buffer.byteLength(notes));
+});
+
 test('filenames normalize Unicode, resolve case collisions and stay inside their folders on Windows', async t => {
   t.mock.method(globalThis, 'CompressionStream', function () { throw new Error('Raw deflate unsupported'); });
   const titles = ['Ångström', 'A\u030Angström', 'ångström', 'CON', 'con.txt', 'NUL  ', 'LPT1', '../../escape\\..\\out:side?*', '.', 'Name.   ', 'Draft (2)', 'draft', 'DRAFT'];

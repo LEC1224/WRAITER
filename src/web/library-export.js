@@ -31,23 +31,42 @@ export async function writeLibraryArchive({ documents, userId, key, onProgress =
   const emit = async chunk => { stopped(signal); await write(chunk); bytes += chunk.byteLength; if (bytes > 0xffffffff) throw new Error('This library exceeds the supported ZIP size.'); };
   const progress = () => onProgress({ completed, total: documents.length, currentTitle, bytes });
   async function add(name, content) {
-    stopped(signal); const nameBytes = encoder.encode(name), input = typeof content === 'string' ? encoder.encode(content) : content;
-    let crc = 0xffffffff;
-    for (let offset = 0; offset < input.length; offset++) { crc = crcTable[(crc ^ input[offset]) & 255] ^ (crc >>> 8); if (offset && offset % (1024 * 1024) === 0) { stopped(signal); await tick(); } }
-    crc = (crc ^ 0xffffffff) >>> 0;
+    stopped(signal);
+    const nameBytes = encoder.encode(name);
+    let crc = 0xffffffff, size = 0, offset = 0, lastYield = 0;
     let compression; try { compression = new CompressionStream('deflate-raw'); } catch {}
     const method = compression ? 8 : 0, start = bytes, now = new Date(), year = Math.max(1980, Math.min(2107, now.getFullYear())), time = (now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1), date = ((year - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate();
     await emit(header(30, [[0, 0x04034b50], [4, 20, 2], [6, 0x0808, 2], [8, method, 2], [10, time, 2], [12, date, 2], [26, nameBytes.length, 2]])); await emit(nameBytes);
     const dataStart = bytes;
-    if (compression) {
-      const reader = new Blob([input]).stream().pipeThrough(compression).getReader();
-      try { while (true) { stopped(signal); const result = await reader.read(); if (result.done) break; await emit(result.value); } }
-      catch (error) { await reader.cancel().catch(() => {}); throw error; }
-      finally { reader.releaseLock(); }
-    } else for (let offset = 0; offset < input.length; offset += 65536) { await emit(input.subarray(offset, offset + 65536)); if (offset % (1024 * 1024) === 0) await tick(); }
+    const source = new ReadableStream({
+      async pull(controller) {
+        if (offset === content.length) { controller.close(); return; }
+        if (size - lastYield >= 1024 * 1024) { lastYield = size; await tick(); }
+        stopped(signal);
+        let end = Math.min(content.length, offset + 65536);
+        // Keep both halves of a Unicode character in the same encoder call.
+        const tail = content.charCodeAt(end - 1), next = content.charCodeAt(end);
+        if (tail >= 0xd800 && tail <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) end--;
+        const chunk = encoder.encode(content.slice(offset, end));
+        for (let i = 0; i < chunk.length; i++) crc = crcTable[(crc ^ chunk[i]) & 255] ^ (crc >>> 8);
+        offset = end;
+        size += chunk.length;
+        controller.enqueue(chunk);
+      }
+    });
+    const reader = (compression ? source.pipeThrough(compression) : source).getReader();
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        await emit(value);
+      }
+    } catch (error) { await reader.cancel().catch(() => {}); throw error; }
+    finally { reader.releaseLock(); }
+    crc = (crc ^ 0xffffffff) >>> 0;
     const compressed = bytes - dataStart;
-    await emit(header(16, [[0, 0x08074b50], [4, crc], [8, compressed], [12, input.length]]));
-    directory.push({ nameBytes, start, method, time, date, crc, compressed, size: input.length });
+    await emit(header(16, [[0, 0x08074b50], [4, crc], [8, compressed], [12, size]]));
+    directory.push({ nameBytes, start, method, time, date, crc, compressed, size });
   }
   progress();
   for (const item of documents) {
