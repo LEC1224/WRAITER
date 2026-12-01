@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, Sun, Moon, Contrast, Plug, Check, RotateCcw, X, LoaderCircle, CheckCircle2, Info, ExternalLink, FolderOpen } from 'lucide-react';
 import { useLoggedSurface, reportError } from './diagnostics.js';
 import { DEFAULT_HOTKEYS, HOTKEY_LABELS, shortcutFromEvent, shortcutConflicts, formatShortcut } from './hotkeys.js';
@@ -25,7 +25,7 @@ export default function Settings({ initialTab, initialTask, prefs, updatePrefs, 
   const [dictionaryOpen, setDictionaryOpen] = useState(false);
   const [tab, setTab] = useState(sections.some(section => section.id === initialTab) ? initialTab : 'general');
   const [draft, setDraft] = useState(() => ({ logCleanupEnabled: true, logRetentionMonths: 1, logNativeCrashDumps: false, translationSuggestions: 3, correctionSuggestions: 1, rephraseSuggestions: 3, ...prefs, taskProfiles: Object.fromEntries(TASKS.map(([task]) => [task, profileFor(prefs, task)])), hotkeys: { ...DEFAULT_HOTKEYS, ...(prefs.hotkeys || {}) } }));
-  const appliedDraft = useRef(draft);
+  const [appliedDraft, setAppliedDraft] = useState(draft);
   const [logStatus, setLogStatus] = useState(null);
   useLoggedSurface('settings', tab);
   useEffect(() => {
@@ -42,6 +42,8 @@ export default function Settings({ initialTab, initialTask, prefs, updatePrefs, 
   const [saveError, setSaveError] = useState('');
   const [invalidField, setInvalidField] = useState('');
   const [saving, setSaving] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const keepEditing = useRef(null), previousFocus = useRef(null);
   const requestNumber = useRef(0);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; requestNumber.current++; }; }, []);
@@ -53,12 +55,38 @@ export default function Settings({ initialTab, initialTask, prefs, updatePrefs, 
   const connection = connections[identity];
   const keyEdit = keyEdits[identity] || { apiKey: '', clearKey: false };
   const conflicts = shortcutConflicts(draft.hotkeys);
+  const update = useMemo(() => {
+    const changes = settingsDraftChanges(appliedDraft, draft, prefs.taskProfiles);
+    const edits = [];
+    for (const [signature, edit] of Object.entries(keyEdits)) {
+      if (!edit.apiKey.trim() && !edit.clearKey) continue;
+      const task = TASKS.find(([id]) => connectionKey(profileFor(draft, id)) === signature)?.[0];
+      if (task) edits.push({ task, ...edit });
+    }
+    if (edits.length) changes.credentialEdits = edits;
+    return changes;
+  }, [appliedDraft, draft, prefs.taskProfiles, keyEdits]);
+  const dirty = Object.keys(update).length > 0;
+  function dismiss() {
+    if (saving) return;
+    if (confirmDiscard) { setConfirmDiscard(false); return; }
+    if (!dirty) { onClose(); return; }
+    previousFocus.current = document.activeElement;
+    setConfirmDiscard(true);
+  }
+  useLayoutEffect(() => {
+    if (confirmDiscard) keepEditing.current?.focus();
+    else if (previousFocus.current) {
+      previousFocus.current.focus({ preventScroll: true });
+      previousFocus.current = null;
+    }
+  }, [confirmDiscard]);
   function set(name, value) {
     setSaveError('');
     setInvalidField('');
     setDraft(previous => {
       if (name === 'logCleanupEnabled' && !value && numberIssue('logRetentionMonths', previous.logRetentionMonths)) {
-        return { ...previous, logCleanupEnabled: false, logRetentionMonths: appliedDraft.current.logRetentionMonths };
+        return { ...previous, logCleanupEnabled: false, logRetentionMonths: appliedDraft.logRetentionMonths };
       }
       return { ...previous, [name]: value };
     });
@@ -122,17 +150,9 @@ export default function Settings({ initialTab, initialTask, prefs, updatePrefs, 
     }
     setSaving(true); setSaveError('');
     try {
-      const update = settingsDraftChanges(appliedDraft.current, draft, prefs.taskProfiles);
-      const edits = [];
-      for (const [signature, edit] of Object.entries(keyEdits)) {
-        if (!edit.apiKey.trim() && !edit.clearKey) continue;
-        const task = TASKS.find(([id]) => connectionKey(profileFor(draft, id)) === signature)?.[0];
-        if (task) edits.push({ task, ...edit });
-      }
-      if (edits.length) update.credentialEdits = edits;
-      if (Object.keys(update).length) {
+      if (dirty) {
         await updatePrefs(update);
-        appliedDraft.current = draft;
+        setAppliedDraft(draft);
         setKeyEdits(previous => Object.fromEntries(Object.entries(previous).filter(([key, edit]) => keyEdits[key] !== edit)));
         notify('Settings saved.');
       }
@@ -159,8 +179,8 @@ export default function Settings({ initialTab, initialTask, prefs, updatePrefs, 
   }, [tab, focusField]);
   const sectionName = sections.find(section => section.id === tab)?.label;
   if (dictionaryOpen) return <PersonalDictionary Modal={Modal} language={draft.language} onClose={() => setDictionaryOpen(false)} />;
-  return <Modal title="Settings" onClose={saving ? () => {} : onClose} wide className="preferences-dialog">
-    <div className="preferences-body" inert={saving || undefined} aria-busy={saving}>
+  return <Modal title="Settings" onClose={dismiss} wide className="preferences-dialog">
+    <div className="preferences-body" inert={saving || confirmDiscard || undefined} aria-busy={saving}>
       <SettingsNavigation tab={tab} web={isWeb} onNavigate={navigate} />
       <div ref={panel} id="settings-panel" className="settings-content preferences-panel" role="tabpanel" aria-label={sectionName} tabIndex={-1}>
       {tab === 'logging' && <>
@@ -329,6 +349,17 @@ export default function Settings({ initialTab, initialTask, prefs, updatePrefs, 
       {tab !== 'hotkeys' && <button className="text-button" onClick={() => navigate('hotkeys', 'shortcuts')}>Review shortcuts</button>}
     </div>}
     {saveError && <div id="settings-save-error" className="connection-status error" role="alert"><Info size={15} /><span>{saveError}</span></div>}
-    <div className="modal-footer"><button type="button" className="secondary-button" disabled={saving} onClick={onClose}>Cancel</button><button type="button" className="secondary-button" disabled={saving || !!conflicts.length} onClick={() => save(false)} title="Save the settings and keep this dialog open.">Apply</button><button type="button" className="primary-button" disabled={saving || !!conflicts.length} onClick={() => save(true)} title="Save the settings and close this dialog.">{saving ? <LoaderCircle size={14} className="spin" /> : <Check size={14} />}Save settings</button></div>
+    <div className="modal-footer">
+      {confirmDiscard ? <>
+        <span className="settings-save-state" id="settings-discard-question">Discard unsaved settings?</span>
+        <button type="button" className="secondary-button" ref={keepEditing} aria-describedby="settings-discard-question" onClick={() => setConfirmDiscard(false)}>Keep editing</button>
+        <button type="button" className="danger-button" onClick={onClose}>Discard changes</button>
+      </> : <>
+        {dirty && <span className="settings-save-state" role="status">{saving ? 'Saving…' : 'Unsaved changes'}</span>}
+        <button type="button" className="secondary-button" disabled={saving} onClick={onClose}>Cancel</button>
+        <button type="button" className="secondary-button" disabled={!dirty || saving || !!conflicts.length} onClick={() => save(false)} title="Save the settings and keep this dialog open.">Apply</button>
+        <button type="button" className="primary-button" disabled={saving || !!conflicts.length} onClick={() => save(true)} title="Save the settings and close this dialog.">{saving ? <LoaderCircle size={14} className="spin" /> : <Check size={14} />}Save settings</button>
+      </>}
+    </div>
   </Modal>;
 }
