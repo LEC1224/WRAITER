@@ -1792,7 +1792,14 @@ export default function App({ ContextMenu }) {
   const totalWords = projectWords(project), chapterWords = contentWordCount(chapter.content);
   const selectedWords = editor && !editor.isDestroyed ? wordCount(editor.state.doc.textBetween(editor.state.selection.from, editor.state.selection.to, ' ')) : 0;
   const activeReferences = (project.references || []).filter(r => r.enabled !== false);
-  const editorCommand = command => { if (editor) command(editor.chain().focus()).run(); };
+  const editorCommand = command => {
+    if (!editor || editor.isDestroyed) return;
+    const refocus = !editor.view.hasFocus();
+    if (refocus) editor.view.focus();
+    const chain = command(editor.chain());
+    if (refocus) chain.scrollIntoView();
+    chain.run();
+  };
   const backgroundColour = editor?.getAttributes('textStyle').backgroundColor;
   const clearFormatting = () => editorCommand(chain => chain.unsetAllMarks().clearNodes().command(({ tr }) => {
     if (tr.selection.empty) tr.setStoredMarks([]);

@@ -78,8 +78,8 @@ const words = node => all(node).filter(node => node.type === 'text').map(node =>
     const cleared = (await saved()).chapters[0].content.content[0];
     assert.ok(!cleared.attrs.lineHeight && cleared.attrs.spaceAfter == null && cleared.attrs.firstLineIndent == null && !cleared.attrs.textAlign);
     assert.equal(words((await saved()).chapters[0].content), words(fixture.chapters[0].content));
-    await editor.focus(); await page.keyboard.press('Control+z'); await editor.locator('h2').waitFor();
-    assert.ok(await editor.locator('h2 mark').count()); await page.keyboard.press('Control+Shift+z'); await passage('Erase these styles.').locator('mark').waitFor({ state: 'hidden' });
+    await editor.focus(); await page.keyboard.press('ControlOrMeta+z'); await editor.locator('h2').waitFor();
+    assert.ok(await editor.locator('h2 mark').count()); await page.keyboard.press('ControlOrMeta+Shift+z'); await passage('Erase these styles.').locator('mark').waitFor({ state: 'hidden' });
     checks.push('Toolbar Clear formatting removes selected inline and paragraph styling, preserves all words and surrounding formatting, and supports undo/redo.');
 
     for (const [theme, label] of [['paper', 'Light'], ['dark', 'Dark'], ['contrast', 'High contrast']]) {
@@ -121,7 +121,7 @@ const words = node => all(node).filter(node => node.type === 'text').map(node =>
     await page.getByRole('button', { name: 'Highlight', exact: true }).click(); await passage('Colour this passage.').locator('mark').waitFor({ state: 'hidden' });
     checks.push('No highlight and the main toggle clear highlight or imported background without removing bold, underline or font choices; the main button reapplies the last chosen colour.');
 
-    await select('Keyboard highlighting.'); await page.keyboard.press('Control+Shift+h');
+    await select('Keyboard highlighting.'); await page.keyboard.press('ControlOrMeta+Shift+h');
     const keyboard = await sampleContrast('.manuscript p:has-text("Keyboard highlighting.") mark'); assert.ok(keyboard.ratio >= 4.5 && keyboard.alpha < .28);
     await select('Colour this passage.'); await choose(null, '#12abef');
     await waitFor(async () => all((await saved()).chapters[0].content).some(node => node.text === 'Colour this passage.' && node.marks?.some(mark => mark.type === 'highlight' && mark.attrs.color === '#12abef')), 'custom colour saved');
