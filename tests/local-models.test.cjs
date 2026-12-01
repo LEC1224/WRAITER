@@ -62,8 +62,46 @@ test('download/import cancellation preserves the engine and reports a cancelled 
 });
 test('runtime release selection requires official paths and immutable SHA-256 metadata', () => {
   const asset={name:'ollama-windows-amd64.zip',browser_download_url:'https://github.com/ollama/ollama/releases/download/v0.34.0/ollama-windows-amd64.zip',digest:'sha256:'+'a'.repeat(64),size:10};
-  assert.equal(runtimeAssets({tag_name:'v0.34.0',assets:[asset]},'x64')[0].sha256,'a'.repeat(64));assert.throws(()=>runtimeAssets({tag_name:'v0.34.0',assets:[{...asset,digest:null}]},'x64'),/verifiable/);assert.throws(()=>runtimeAssets({tag_name:'v0.34.0',assets:[{...asset,browser_download_url:'https://attacker.invalid/ollama.exe'}]},'x64'));
+  assert.equal(runtimeAssets({tag_name:'v0.34.0',assets:[asset]},'x64','standard','win32')[0].sha256,'a'.repeat(64));assert.throws(()=>runtimeAssets({tag_name:'v0.34.0',assets:[{...asset,digest:null}]},'x64','standard','win32'),/verifiable/);assert.throws(()=>runtimeAssets({tag_name:'v0.34.0',assets:[{...asset,browser_download_url:'https://attacker.invalid/ollama.exe'}]},'x64','standard','win32'));
   assert.equal(trustedDownload('https://release-assets.githubusercontent.com/a'),true);assert.equal(trustedDownload('http://github.com/a'),false);assert.equal(trustedDownload('https://github.com.attacker.invalid/a'),false);
+});
+
+test('selects universal Mac and architecture-specific Linux runtime packages', () => {
+  const tag = 'v0.40.19';
+  const names = ['ollama-darwin.tgz', 'ollama-linux-amd64.tar.zst', 'ollama-linux-arm64.tar.zst', 'ollama-linux-amd64-rocm.tar.zst'];
+  const release = { tag_name: tag, assets: names.map(name => ({ name, size: 15, digest: 'sha256:' + 'b'.repeat(64), browser_download_url: 'https://github.com/ollama/ollama/releases/download/' + tag + '/' + name })) };
+  for (const arch of ['x64', 'arm64']) assert.deepEqual(runtimeAssets(release, arch, 'standard', 'darwin').map(item => item.name), [names[0]]);
+  assert.deepEqual(runtimeAssets(release, 'x64', 'amd', 'linux').map(item => item.name), [names[1], names[3]]);
+  assert.deepEqual(runtimeAssets(release, 'arm64', 'standard', 'linux').map(item => item.name), [names[2]]);
+  assert.throws(() => runtimeAssets(release, 'arm64', 'amd', 'linux'), /not available/);
+  assert.throws(() => runtimeAssets(release, 'x64', 'amd', 'darwin'), /not available/);
+});
+
+test('extracts gzip and Zstandard runtime tarballs with real executable modes and library links', { skip: process.platform === 'win32' }, async t => {
+  const { directory } = await fixture(t);
+  const tar = require('tar'), zlib = require('node:zlib');
+  const source = path.join(directory, 'files');
+  await fs.mkdir(source);
+  await fs.writeFile(path.join(source, 'ollama'), 'test executable', { mode: 0o755 });
+  await fs.writeFile(path.join(source, 'lib.1'), 'test library');
+  await fs.symlink('lib.1', path.join(source, 'lib.current'));
+  await fs.symlink('lib.current', path.join(source, 'lib'));
+  const plain = path.join(directory, 'runtime.tar');
+  await tar.c({ cwd: source, file: plain, portable: true }, ['ollama', 'lib.1', 'lib.current', 'lib']);
+  const bytes = await fs.readFile(plain);
+  for (const [suffix, compress] of [['.tgz', zlib.gzipSync], ['.tar.zst', zlib.zstdCompressSync]]) {
+    const archive = plain + suffix, output = path.join(directory, 'unpacked' + suffix);
+    await fs.writeFile(archive, compress(bytes));
+    await extractRuntime(archive, output);
+    assert.ok((await fs.stat(path.join(output, 'ollama'))).mode & 0o111);
+    assert.equal(await fs.readlink(path.join(output, 'lib')), 'lib.1');
+    assert.equal(await fs.readFile(path.join(output, 'lib'), 'utf8'), 'test library');
+  }
+  await fs.symlink('alias-b', path.join(source, 'alias-a'));
+  await fs.symlink('alias-a', path.join(source, 'alias-b'));
+  const loop = path.join(directory, 'aliases.tgz');
+  await tar.c({ cwd: source, file: loop, gzip: true }, ['alias-a', 'alias-b']);
+  await assert.rejects(extractRuntime(loop, path.join(directory, 'alias-test')), /link cycle/);
 });
 test('runtime downloads are streamed and verified before extraction, including wrong size/digest and cancellation', async t => {
   const {directory}=await fixture(t), data=Buffer.from('synthetic verified runtime');const asset={url:'https://github.com/ollama/ollama/test',size:data.length,sha256:crypto.createHash('sha256').update(data).digest('hex')};const fetcher=async()=>({body:Readable.from([data.subarray(0,4),data.subarray(4)])});
@@ -105,7 +143,8 @@ test('progress decoding preserves Unicode split across network chunks', async ()
 
 test('cancelled runtime installation cleans only new staging and preserves the active engine record', async t => {
   const {directory}=await fixture(t),record=path.join(directory,'runtime.json');await fs.writeFile(record,'previous runtime');const controller=new AbortController();controller.abort();
-  const name = `ollama-windows-${process.arch === 'arm64' ? 'arm64' : 'amd64'}.zip`;
+  const arch = process.arch === 'arm64' ? 'arm64' : 'amd64';
+  const name = process.platform === 'darwin' ? 'ollama-darwin.tgz' : process.platform === 'linux' ? `ollama-linux-${arch}.tar.zst` : `ollama-windows-${arch}.zip`;
   const info = {version:'v0.34.0',flavor:'standard',assets:[{name,url:`https://github.com/ollama/ollama/releases/download/v0.34.0/${name}`,size:10,sha256:'a'.repeat(64)}]};
   await assert.rejects(installRuntime(directory,info,controller.signal),/abort/i);assert.equal(await fs.readFile(record,'utf8'),'previous runtime');assert.deepEqual(await fs.readdir(path.join(directory,'runtimes')),[]);
 });

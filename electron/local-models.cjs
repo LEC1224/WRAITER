@@ -8,7 +8,7 @@ const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
 const { atomicWrite, readLimited } = require('./core.cjs');
 const { resolveOllama } = require('./ollama-service.cjs');
-const { releaseInfo, installRuntime, childTask } = require('./local-runtime.cjs');
+const { releaseInfo, installRuntime, runtimeExecutable, childTask } = require('./local-runtime.cjs');
 
 const DEFAULT_CONFIG = { modelDirectory: '', runtimeMode: 'auto', contextLength: 8192, idleMinutes: 5, maxLoaded: 1, gpu: 'auto' };
 const CATALOG = [
@@ -122,7 +122,9 @@ class LocalModels {
     let portable = await readJSON(path.join(this.root, 'runtime.json'), null).catch(() => null);
     if (portable) {
       const relative = typeof portable.executable === 'string' && path.relative(path.resolve(this.root, 'runtimes'), path.resolve(portable.executable));
-      if (!relative || path.isAbsolute(relative) || relative === '..' || relative.startsWith('..' + path.sep) || path.basename(portable.executable).toLowerCase() !== 'ollama.exe' || !(await fs.stat(portable.executable).catch(() => null))?.isFile()) portable = null;
+      const filename = relative && path.basename(portable.executable);
+      const matchesName = process.platform === 'win32' ? filename && filename.toLowerCase() === 'ollama.exe' : filename === path.basename(runtimeExecutable(''));
+      if (!relative || path.isAbsolute(relative) || relative === '..' || relative.startsWith('..' + path.sep) || !matchesName || !(await fs.stat(portable.executable).catch(() => null))?.isFile()) portable = null;
     }
     const installed = await this.resolveExecutable().catch(() => null);
     return { portable, installed, chosen: this.config.runtimeMode === 'portable' ? portable?.executable : this.config.runtimeMode === 'installed' ? installed : portable?.executable || installed };
@@ -130,7 +132,7 @@ class LocalModels {
   async status() {
     await this.init(); const runtime = await this.runtime(), discovered = await discoverModels(this.directory).catch(error => ({ models: [], warnings: [error.message] }));
     if (this.child && this.url) { try { this.loaded = (await this.json('api/ps', null, AbortSignal.timeout(2000))).models || []; } catch { this.loaded = []; } }
-    return { config: this.config, modelDirectory: this.directory, discoveredDirectory: this.discoveredDirectory, managedDirectory: path.join(this.root, 'models'), runtime: { installed: Boolean(runtime.installed), portable: runtime.portable ? { version: runtime.portable.version, flavor: runtime.portable.flavor } : null, available: Boolean(runtime.chosen), source: runtime.portable && runtime.chosen === runtime.portable.executable ? 'portable' : runtime.chosen ? 'installed' : null }, running: Boolean(this.child && this.child.exitCode == null), progress: this.progress, busy: Boolean(this.job), error: this.error, hardware: { ...this.hardware, freeRam: os.freemem() }, loaded: this.loaded, ...discovered, catalog: CATALOG };
+    return { config: this.config, modelDirectory: this.directory, discoveredDirectory: this.discoveredDirectory, managedDirectory: path.join(this.root, 'models'), runtime: { supportsRocm: process.arch === 'x64' && process.platform !== 'darwin', installed: Boolean(runtime.installed), portable: runtime.portable ? { version: runtime.portable.version, flavor: runtime.portable.flavor } : null, available: Boolean(runtime.chosen), source: runtime.portable && runtime.chosen === runtime.portable.executable ? 'portable' : runtime.chosen ? 'installed' : null }, running: Boolean(this.child && this.child.exitCode == null), progress: this.progress, busy: Boolean(this.job), error: this.error, hardware: { ...this.hardware, freeRam: os.freemem() }, loaded: this.loaded, ...discovered, catalog: CATALOG };
   }
   async configure(update) {
     await this.init(); if (this.job) throw new Error('Finish or cancel the current local-model operation first.');

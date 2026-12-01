@@ -16,10 +16,16 @@ async function officialFetch(url, init = {}, redirects = 0) {
   if (!response.ok) { await response.body?.cancel(); throw new Error(`Runtime download returned HTTP ${response.status}. Try again later.`); }
   return response;
 }
-function runtimeAssets(release, arch = process.arch, flavor = 'standard') {
+function runtimeAssets(release, arch = process.arch, flavor = 'standard', platform = process.platform) {
   if (!/^v\d+\.\d+\.\d+(?:[-.][a-zA-Z0-9.]+)?$/.test(release?.tag_name || '')) throw new Error('Invalid Ollama release information.');
-  if (!['x64', 'arm64'].includes(arch) || !['standard', 'amd'].includes(flavor) || (arch === 'arm64' && flavor !== 'standard')) throw new Error('This runtime package is not available for this architecture.');
-  const names = [`ollama-windows-${arch === 'arm64' ? 'arm64' : 'amd64'}.zip`, ...(flavor === 'amd' ? ['ollama-windows-amd64-rocm.zip'] : [])];
+  if (!['win32', 'darwin', 'linux'].includes(platform) || !['x64', 'arm64'].includes(arch) ||
+      !['standard', 'amd'].includes(flavor) || (flavor === 'amd' && (arch !== 'x64' || platform === 'darwin'))) {
+    throw new Error('This runtime package is not available for this platform and architecture.');
+  }
+  const suffix = arch === 'arm64' ? 'arm64' : 'amd64';
+  const names = platform === 'darwin' ? ['ollama-darwin.tgz'] : platform === 'linux'
+    ? [`ollama-linux-${suffix}.tar.zst`, ...(flavor === 'amd' ? ['ollama-linux-amd64-rocm.tar.zst'] : [])]
+    : [`ollama-windows-${suffix}.zip`, ...(flavor === 'amd' ? ['ollama-windows-amd64-rocm.zip'] : [])];
   return names.map(name => {
     const item = release.assets?.find(item => item.name === name);
     const expected = `https://github.com/ollama/ollama/releases/download/${release.tag_name}/${name}`;
@@ -28,7 +34,6 @@ function runtimeAssets(release, arch = process.arch, flavor = 'standard') {
   });
 }
 async function releaseInfo(flavor = 'standard') {
-  if (process.platform !== 'win32') throw new Error('Managed runtime downloads are currently available on Windows.');
   const response = await officialFetch(RELEASES, { signal: AbortSignal.timeout(20000) });
   const text = await response.text(); if (text.length > 2 * 1024 ** 2) throw new Error('The release catalog is too large.');
   const release = JSON.parse(text), assets = runtimeAssets(release, process.arch, flavor);
@@ -87,10 +92,73 @@ try {
   }
 } finally { $archive.Dispose() }
 `;
+async function linkRuntimeLibraries(directory, links, signal) {
+  const root = await fs.realpath(directory);
+  for (const [name, link] of links) {
+    signal?.throwIfAborted();
+    const seen = new Set([name]);
+    let target = link.target;
+    while (links.has(target)) {
+      if (seen.has(target)) throw new Error('Invalid runtime library link cycle.');
+      seen.add(target);
+      target = links.get(target).target;
+    }
+    const destination = path.join(root, name);
+    const parent = await fs.realpath(path.dirname(destination));
+    const source = await fs.realpath(path.join(root, target));
+    if ((parent !== root && !parent.startsWith(root + path.sep)) || !source.startsWith(root + path.sep)) throw new Error('Unsafe runtime library link.');
+    const existing = await fs.lstat(destination).catch(error => { if (error.code !== 'ENOENT') throw error; });
+    if (existing?.isSymbolicLink() && await fs.realpath(destination) === source) continue;
+    if (link.type === 'Link') await fs.link(source, destination);
+    else await fs.symlink(path.relative(parent, source), destination);
+  }
+}
 async function extractRuntime(archive, directory, signal) {
   await fs.mkdir(directory, { recursive: true });
-  return childTask('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(EXTRACT_SCRIPT, 'utf16le').toString('base64')], { env: { ...process.env, WRAITER_EXTRACT_ROOT: directory, WRAITER_EXTRACT_ZIP: archive }, signal, timeout: 10 * 60 * 1000 });
+  if (archive.endsWith('.zip')) {
+    return childTask('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(EXTRACT_SCRIPT, 'utf16le').toString('base64')], { env: { ...process.env, WRAITER_EXTRACT_ROOT: directory, WRAITER_EXTRACT_ZIP: archive }, signal, timeout: 10 * 60 * 1000 });
+  }
+  const { createReadStream } = require('node:fs');
+  const { pipeline } = require('node:stream/promises');
+  const { createGunzip, createZstdDecompress } = require('node:zlib');
+  const tar = require('tar');
+  const allowedTypes = new Set(['File', 'OldFile', 'Directory', 'SymbolicLink', 'Link', 'ContiguousFile']);
+  const relative = value => Boolean(value) && !/^[a-z]:|^\/|\\/i.test(value);
+  const links = new Map();
+  let count = 0, bytes = 0, problem;
+  const unpack = tar.x({ cwd: directory, strict: true, preserveOwner: false, filter(name, entry) {
+    if (problem) return false;
+    count++;
+    bytes += entry.size;
+    if (!relative(name) || name.split('/').includes('..') || !allowedTypes.has(entry.type) || (entry.linkpath && !relative(entry.linkpath))) {
+      problem = 'Unsafe runtime archive entry.';
+    } else if (count > 50000 || bytes > 16 * 1024 ** 3) {
+      problem = 'The expanded runtime archive is too large.';
+    }
+    if (problem) { queueMicrotask(() => unpack.abort(new Error(problem))); return false; }
+    if (entry.type === 'SymbolicLink' || entry.type === 'Link') {
+      // Vendor libraries use aliases of aliases. Extract regular files first
+      // and connect each alias directly to its verified target inside staging.
+      const location = path.posix.normalize(name);
+      const target = entry.type === 'Link' ? path.posix.normalize(entry.linkpath) : path.posix.join(path.posix.dirname(location), entry.linkpath);
+      if (target === '..' || target.startsWith('../')) {
+        problem = 'Unsafe runtime library link.';
+        queueMicrotask(() => unpack.abort(new Error(problem)));
+        return false;
+      }
+      links.set(location, { type: entry.type, target });
+      return false;
+    }
+    // Keep executable bits. Ownership and privileged file modes belong to the host.
+    entry.mode &= 0o777;
+    return true;
+  } });
+  const decompressor = archive.endsWith('.tar.zst') ? createZstdDecompress() : createGunzip();
+  await pipeline(createReadStream(archive), decompressor, unpack, { signal });
+  if (problem) throw new Error(problem);
+  await linkRuntimeLibraries(directory, links, signal);
 }
+const runtimeExecutable = (directory, platform = process.platform) => platform === 'linux' ? path.join(directory, 'bin', 'ollama') : path.join(directory, platform === 'win32' ? 'ollama.exe' : 'ollama');
 async function installRuntime(root, info, signal, onProgress = () => {}) {
   const validated = runtimeAssets({ tag_name: info.version, assets: info.assets.map(item => ({ name: item.name, size: item.size, digest: 'sha256:' + item.sha256, browser_download_url: item.url })) }, process.arch, info.flavor);
   const runtimeParent = path.resolve(root, 'runtimes'); await fs.mkdir(runtimeParent, { recursive: true });
@@ -103,8 +171,9 @@ async function installRuntime(root, info, signal, onProgress = () => {}) {
     await extractRuntime(archive, engine, signal);
     await fs.unlink(archive); // Exact newly generated archive, never a user path.
   }
-  signal?.throwIfAborted(); const executable = path.join(engine, 'ollama.exe');
-  if (!(await fs.stat(executable)).isFile()) throw new Error('The downloaded runtime did not contain ollama.exe.');
+  signal?.throwIfAborted(); const executable = runtimeExecutable(engine);
+  if (!(await fs.stat(executable)).isFile()) throw new Error('The downloaded runtime did not contain the Ollama executable.');
+  if (process.platform !== 'win32') await fs.access(executable, require('node:fs').constants.X_OK);
   const record = { executable, version: info.version, flavor: info.flavor, installedAt: new Date().toISOString() };
   await atomicWrite(path.join(root, 'runtime.json'), JSON.stringify(record));
   return record;
@@ -116,4 +185,4 @@ async function installRuntime(root, info, signal, onProgress = () => {}) {
     throw error;
   }
 }
-module.exports = { releaseInfo, runtimeAssets, officialFetch, trustedDownload, downloadVerified, extractRuntime, installRuntime, childTask };
+module.exports = { releaseInfo, runtimeAssets, runtimeExecutable, officialFetch, trustedDownload, downloadVerified, extractRuntime, installRuntime, childTask };
