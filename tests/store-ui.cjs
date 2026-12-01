@@ -39,7 +39,7 @@ const waitFor = async (fn, label) => {
     await launch();
     assert.equal((await page.evaluate(() => window.wraiter.boot())).prefs.distribution, 'microsoft-store');
     await page.getByRole('dialog', { name: 'Welcome to WRAITER' }).waitFor();
-    await page.getByText('Windows installs and updates this edition through Microsoft Store.', { exact: false }).waitFor();
+    await page.getByText('Microsoft Store installs updates for this edition.', { exact: true }).waitFor();
     await page.getByRole('button', { name: 'Next', exact: true }).click();
     await page.getByText(/Cloud AI receives relevant manuscript passages/).waitFor();
     await page.getByRole('button', { name: 'Next', exact: true }).click();
@@ -73,7 +73,9 @@ const waitFor = async (fn, label) => {
 
     await menu('Help', 'Privacy and AI data…');
     const policy = page.getByRole('dialog', { name: 'Privacy and AI data', exact: true }); await policy.waitFor();
-    await policy.getByRole('heading', { name: 'Your writing stays on your computer' }).waitFor();
+    for (const name of ['Local manuscripts', 'Optional cloud account and documents', 'Optional AI processing']) {
+      await policy.getByRole('heading', { name, exact: true }).waitFor();
+    }
     await policy.getByRole('button', { name: 'Close dialog', exact: true }).focus(); await page.keyboard.press('Tab');
     assert.equal(await page.evaluate(() => document.activeElement.tagName), 'A');
     await policy.getByRole('link', { name: 'OpenAI privacy policy', exact: true }).click();

@@ -3,6 +3,21 @@ const assert = require('node:assert/strict');
 const { storeVersion, validateIdentity, manifest, storePlan } = require('../tools/store-package.cjs');
 const identity = require('../build/store-identity.json');
 
+test('Store verifier follows imported renderer chunks and detects missing shipped policy controls', () => {
+  const { verifyRenderer } = require('../tools/verify-store-package.cjs');
+  const entry = 'dist/assets/index-hash.js', editor = 'dist/assets/editor-hash.js', policy = 'dist/assets/policy-hash.js';
+  const files = new Map([
+    ['dist/index.html', '<script type="module" src="./assets/index-hash.js"></script>'],
+    [entry, 'import("./editor-hash.js");'],
+    [editor, 'export {default} from "./policy-hash.js"; const example="./missing.js";'],
+    [policy, '<h2>Local manuscripts</h2><h2>Optional cloud account and documents</h2><h2>Optional AI processing</h2> Privacy and AI data Report an AI concern mailto:carl.1224@outlook.com https://github.com/LEC1224/WRAITER/issues']
+  ]);
+  const read = name => { assert.ok(files.has(name), name); return files.get(name); };
+  verifyRenderer(read, '0.22.0');
+  files.set(editor, 'export default "the editor";');
+  assert.throws(() => verifyRenderer(read, '0.22.0'), /missing privacy or reporting/);
+});
+
 test('Store version mapping supports updates from 0.x and reserves the last component', () => {
   assert.equal(storeVersion('0.17.0'), '1.17.0.0');
   assert.equal(storeVersion('0.17.1'), '1.17.1.0');

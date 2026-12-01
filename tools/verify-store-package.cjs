@@ -4,6 +4,25 @@ const os = require('node:os');
 const { createHash } = require('node:crypto');
 const JSZip = require('jszip');
 
+function verifyRenderer(read, version) {
+  const html = read('dist/index.html');
+  const entry = html.match(/<script\b[^>]*\bsrc=["']\.\/(assets\/[\w.-]+\.js)["'][^>]*>/i)?.[1];
+  if (!entry) throw new Error('The packaged desktop HTML has no renderer entry.');
+  const legacy = Number(version.split('.')[0]) === 0 && Number(version.split('.')[1]) < 21;
+  const required = new Set([...(legacy ? ['Your writing stays on your computer'] : ['<h2>Local manuscripts</h2>', '<h2>Optional cloud account and documents</h2>', '<h2>Optional AI processing</h2>']),
+    'Privacy and AI data', 'Report an AI concern', 'mailto:carl.1224@outlook.com', 'https://github.com/LEC1224/WRAITER/issues']);
+  const chunks = new Set(['dist/' + entry]);
+  // Follow references from the actual entry, including bundled lazy imports.
+  for (const file of chunks) {
+    const code = read(file);
+    for (const literal of required) if (code.includes(literal)) required.delete(literal);
+    for (const match of code.matchAll(/(?:\bfrom\s*|\bimport\s*(?:\(\s*)?)["'`]\.\/([\w.-]+\.js)["'`]/g)) {
+      chunks.add(path.posix.join(path.posix.dirname(file), match[1]));
+    }
+  }
+  if (required.size) throw new Error('The packaged renderer is missing privacy or reporting controls: ' + [...required].join(', '));
+}
+
 async function verifyStorePackage(file, expected) {
   const buffer = await fs.readFile(file), zip = await JSZip.loadAsync(buffer, { checkCRC32: true });
   const required = ['AppxManifest.xml', 'AppxBlockMap.xml', '[Content_Types].xml', 'app/WRAITER.exe', 'app/resources/app.asar', 'app/LICENSE', 'app/THIRD-PARTY-NOTICES.md', ...require('./store-assets.cjs').assets.map(([name]) => 'assets/' + name)];
@@ -28,10 +47,7 @@ async function verifyStorePackage(file, expected) {
     const appMetadata = JSON.parse(asar.extractFile(archivePath, 'package.json').toString('utf8'));
     if (appMetadata.wraiterDistribution !== 'microsoft-store' || appMetadata.wraiterStorePackageVersion !== expected.packageVersion) throw new Error('The embedded app has an incorrect Store runtime marker/version.');
     for (const [key, value] of Object.entries(expected.identity)) if (appMetadata.wraiterStoreIdentity?.[key] !== value) throw new Error(`Embedded app has an incorrect Store ${key}.`);
-    const frontend = asar.listPackage(archivePath).map(name => name.replaceAll('\\', '/')).find(name => /^\/dist\/assets\/index-[^/]+\.js$/.test(name));
-    if (!frontend) throw new Error('The app frontend is missing.');
-    const code = asar.extractFile(archivePath, path.normalize(frontend.slice(1))).toString('utf8');
-    if (!code.includes('Your writing stays on your computer') || !code.includes('Privacy and AI data') || !code.includes('Report an AI concern') || !code.includes('carl.1224@outlook.com')) throw new Error('The embedded frontend is missing the privacy policy or AI reporting contact.');
+    verifyRenderer(name => asar.extractFile(archivePath, path.normalize(name)).toString('utf8'), appMetadata.version);
   } finally {
     const resolved = path.resolve(temporary);
     if (path.dirname(resolved) !== path.resolve(os.tmpdir()) || !path.basename(resolved).startsWith('wraiter-store-verify-')) throw new Error('Refusing to remove an unexpected verification directory.');
@@ -42,7 +58,7 @@ async function verifyStorePackage(file, expected) {
   return report;
 }
 
-module.exports = { verifyStorePackage };
+module.exports = { verifyStorePackage, verifyRenderer };
 if (require.main === module) (async () => {
   const file = process.argv[2]; if (!file) throw new Error('Specify the .msix file to inspect.');
   const report = JSON.parse(await fs.readFile(path.join(path.dirname(file), 'STORE-PACKAGE-RESULTS.json'), 'utf8'));
