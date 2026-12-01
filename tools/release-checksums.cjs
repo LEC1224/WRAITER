@@ -20,7 +20,7 @@ async function checksum(file) {
     if (!before.isFile() || !before.size) throw new Error('Empty or non-file release asset: ' + file);
     const hash = createHash('sha256');
     let bytes = 0;
-    for await (const chunk of handle.createReadStream({ autoClose: false })) {
+    for await (const chunk of handle.createReadStream({ autoClose: false, highWaterMark: 1024 * 1024 })) {
       hash.update(chunk);
       bytes += chunk.length;
     }
