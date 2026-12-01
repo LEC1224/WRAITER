@@ -47,7 +47,7 @@ const root = path.resolve(__dirname, '..');
 
     await close(); page = await launch(); await page.getByRole('textbox', { name: 'Manuscript editor', exact: true }).waitFor();
     assert.equal(await page.getByRole('dialog').count(), 0);
-    await app.evaluate(({ Menu }) => Menu.getApplicationMenu().items.find(i => i.label === '&Help').submenu.items[0].click());
+    await app.evaluate(({ Menu }) => Menu.getApplicationMenu().items.find(i => i.label.replaceAll('&', '') === 'Help').submenu.items.find(i => i.label === 'Set up AI…').click());
     await page.getByRole('button', { name: /^Advanced/ }).click();
     await page.getByRole('button', { name: 'Next', exact: true }).click(); await page.getByRole('button', { name: 'Next', exact: true }).click();
     await page.getByLabel('Helper executable', { exact: true }).waitFor();
@@ -55,7 +55,7 @@ const root = path.resolve(__dirname, '..');
     await page.getByRole('button', { name: 'Set up later', exact: true }).click();
     await page.locator('.walkthrough[data-step="welcome"]').waitFor();
     await page.getByRole('button', { name: 'End walkthrough', exact: true }).click();
-    await app.evaluate(({ Menu }) => Menu.getApplicationMenu().items.find(i => i.label === '&Help').submenu.items[1].click());
+    await app.evaluate(({ Menu }) => Menu.getApplicationMenu().items.find(i => i.label.replaceAll('&', '') === 'Help').submenu.items.find(i => i.label === 'Writing tutorial…').click());
     await page.locator('.walkthrough[data-step="welcome"]').waitFor();
     assert.deepEqual(errors, []);
     console.log('Onboarding passed: first run, sign-in gate, synthetic connection test, five task assignments, tutorial practice, persistence, advanced options and Help replay. No live AI or installs.');

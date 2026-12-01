@@ -22,7 +22,8 @@ const envelope = (tools = [], message = 'Removed 3 repeated-space runs across bo
     res.setHeader('Content-Type', 'application/json');
     if (req.method === 'GET') return res.end(JSON.stringify({ models: [{ name: 'mock-agent' }] }));
     let body = ''; for await (const part of req) body += part;
-    const request = JSON.parse(body); requests.push(request); const prompt = request.prompt || request.messages?.map(item => item.content).join('\n') || '';
+    const request = JSON.parse(body); const prompt = request.prompt || request.messages?.map(item => item.content).join('\n') || '';
+    if (prompt.includes('CURRENT TOOL RESULTS:')) requests.push(request);
     let reply;
     if (!prompt.includes('CURRENT TOOL RESULTS:')) reply = 'A local test continuation.';
     else if (prompt.includes('"tool":"normalize_spaces"')) reply = envelope();
@@ -37,7 +38,7 @@ const envelope = (tools = [], message = 'Removed 3 repeated-space runs across bo
   let app, page, editor;
   const recover = async () => JSON.parse(await fs.readFile(path.join(userData, 'recovery.json'), 'utf8')).project;
   const boot = () => page.evaluate(() => window.wraiter.boot());
-  const launch = async () => { app = await electron.launch(launchOptions); page = await app.firstWindow(); editor = page.getByRole('textbox', { name: 'Manuscript editor', exact: true }); page.on('pageerror', error => failures.push(error.message)); await editor.waitFor({ timeout: 30000 }); };
+  const launch = async () => { app = await electron.launch(launchOptions); page = await app.firstWindow(); page.setDefaultTimeout(20000); editor = page.getByRole('textbox', { name: 'Manuscript editor', exact: true }); page.on('pageerror', error => failures.push(error.message)); await editor.waitFor({ timeout: 30000 }); };
   const menu = async (group, label) => app.evaluate(({ Menu }, [group, label]) => { const section = Menu.getApplicationMenu().items.find(item => item.label.replaceAll('&', '') === group); const item = section?.submenu.items.find(item => item.label.replaceAll('&', '') === label); if (!item) throw new Error(`Missing menu item ${group} > ${label}`); item.click(); }, [group, label]);
   const destination = target => app.evaluate(({ dialog }, filePath) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath }); }, target);
   const chapter = title => page.locator('.chapter-select').filter({ hasText: title });

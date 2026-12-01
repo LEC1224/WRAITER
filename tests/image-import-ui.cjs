@@ -5,7 +5,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const root = path.resolve(__dirname, '..');
-const paragraph = text => ({ type: 'paragraph', attrs: { textAlign: null, pageBreakBefore: null, lineHeight: null, spaceAfter: null, firstLineIndent: null }, content: [{ type: 'text', text }] });
+const paragraph = text => ({ type: 'paragraph', attrs: { textAlign: null, pageBreakBefore: null, lineHeight: null, spaceAfter: null, spaceBefore: null, firstLineIndent: null, leftIndent: null, rightIndent: null, namedStyle: null, tabStops: null }, content: [{ type: 'text', text }] });
 const all = node => [node, ...(node.content || []).flatMap(all)];
 const imageNodes = project => project.chapters.flatMap(chapter => all(chapter.content).filter(node => node.type === 'image'));
 const waitFor = async (check, label) => { const until = Date.now() + 15000; while (Date.now() < until) { if (await check()) return; await new Promise(resolve => setTimeout(resolve, 60)); } throw new Error('Timed out: ' + label); };

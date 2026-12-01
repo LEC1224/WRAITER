@@ -69,7 +69,7 @@ const waitFor = async (fn, label) => { const until = Date.now() + 30000; while (
     await shellOpen([path.join(documents, 'Missing.wraiter'), files[1]]); await active(files[1]);
     await waitFor(async () => await page.evaluate(() => window.wraiter.nextExternalFile()) === null, 'Queue did not drain');
     assert.equal((await boot()).workspace.tabs.length, 5);
-    await assert.rejects(page.evaluate(target => window.wraiter.openExternalFile(target), files[0]), /not requested/);
+    await assert.rejects(page.evaluate(target => window.wraiter.openExternalFile(target), files[0]), /no longer waiting to be opened/);
     checks.push('Missing and malformed files show an error without replacing the current project or blocking later requests.');
 
     await close();

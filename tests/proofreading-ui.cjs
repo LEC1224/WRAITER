@@ -84,7 +84,7 @@ const text = (value, marks) => ({ type: 'text', text: value, ...(marks ? { marks
     await page.screenshot({ path: path.join(output, 'document-statistics.png') });
     await statistics.getByRole('button', { name: 'Done', exact: true }).click();
     await command('toggle-spellcheck');
-    await page.waitForFunction(() => document.querySelector('.manuscript')?.getAttribute('spellcheck') === 'false');
+    await page.waitForFunction(() => document.querySelector('.manuscript')?.dataset.wraiterSpellcheck === 'false');
     const boot = await page.evaluate(() => window.wraiter.boot()); assert.equal(boot.prefs.spellcheck, false);
     assert.deepEqual(failures, []);
     console.log('PASS: proofreading review, batch correction/undo, statistics, model selection, and spell-highlighting toggle.');

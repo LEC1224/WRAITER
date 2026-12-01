@@ -23,7 +23,7 @@ const paragraph = text => ({ type: 'paragraph', content: [{ type: 'text', text }
   const options = process.env.WRAITER_EXECUTABLE ? { executablePath: process.env.WRAITER_EXECUTABLE, args: [], env, timeout: 60000 } : { args: [root], env, timeout: 60000 };
   let app, page;
   try {
-    app = await _electron.launch(options); page = await app.firstWindow(); const errors = [], checks = [];
+    app = await _electron.launch(options); page = await app.firstWindow(); page.setDefaultTimeout(20000); const errors = [], checks = [];
     page.on('pageerror', error => errors.push(error.message));
     const editor = page.getByRole('textbox', { name: 'Manuscript editor', exact: true }); await editor.waitFor();
     const command = name => app.evaluate(({ BrowserWindow }, name) => BrowserWindow.getAllWindows()[0].webContents.send('command', name), name);

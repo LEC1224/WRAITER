@@ -17,7 +17,7 @@ const textOf = node => node?.text || (node?.content || []).map(textOf).join('');
   const errors = [], checks = []; let app, page, editor;
   const command = name => app.evaluate(({ BrowserWindow }, name) => BrowserWindow.getAllWindows()[0].webContents.send('command', name), name);
   const recovery = async () => JSON.parse(await fs.readFile(path.join(userData, 'recovery.json'), 'utf8')).project;
-  const launch = async () => { app = await _electron.launch(options); page = await app.firstWindow(); page.on('pageerror', error => errors.push(error.message)); editor = page.getByRole('textbox', { name: 'Manuscript editor', exact: true }); await editor.waitFor(); };
+  const launch = async () => { app = await _electron.launch(options); page = await app.firstWindow(); page.setDefaultTimeout(20000); page.on('pageerror', error => errors.push(error.message)); editor = page.getByRole('textbox', { name: 'Manuscript editor', exact: true }); await editor.waitFor(); };
   const insert = text => editor.evaluate((element, text) => { const current = element.editor; current.commands.focus('end'); current.view.dispatch(current.state.tr.insertText(text)); }, text);
   try {
     await launch(); await app.evaluate(({ dialog }, target) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: target }); }, target);
