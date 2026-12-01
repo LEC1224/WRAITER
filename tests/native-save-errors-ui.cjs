@@ -38,11 +38,21 @@ const textOf = node => node?.text || (node?.content || []).map(textOf).join('');
     assert.deepEqual(await fs.readFile(target), original);
     await command('undo'); await waitFor(async () => textOf((await recovery()).chapters[0].content) === text, 'second undo restores representable prose');
     checks.push('Restart loads the complete staged draft; persistent undo and redo work without damaging the valid source.');
+    await page.getByRole('button', { name: 'Saved', exact: true }).waitFor();
+    await app.evaluate(({ ipcMain }) => {
+      const save = ipcMain._invokeHandlers.get('autosave');
+      ipcMain.removeHandler('autosave');
+      ipcMain.handle('autosave', () => {
+        ipcMain.removeHandler('autosave'); ipcMain.handle('autosave', save);
+        throw new Error('Temporary synthetic save failure.');
+      });
+    });
     const valid = ' A valid later edit.'; await insert(valid);
+    await page.getByRole('button', { name: 'Save needs attention', exact: true }).waitFor();
     await waitFor(async () => {
       const xml = await (await JSZip.loadAsync(await fs.readFile(target))).file('content.xml').async('string');
       return xml.replace(/<text:s\b[^>]*\/>/g, ' ').includes(valid) && textOf((await recovery()).chapters[0].content) === text + valid;
-    }, 'editing again saves valid ODT and recovery');
+    }, 'transient failure retries the current edit into the named ODT and recovery without further typing');
     await page.getByRole('button', { name: 'Saved', exact: true }).waitFor();
     await app.close(); app = null; await launch(); assert.equal(await editor.evaluate(element => element.editor.state.doc.textContent), text + valid);
     assert.equal((await page.evaluate(() => window.wraiter.boot())).binding.format, 'odt'); checks.push('Removing the invalid edit resumes genuine ODT saveback and preserves the native binding across restart.');

@@ -426,8 +426,17 @@ export default function App({ ContextMenu }) {
     // Avoid a second parent render when these displayed values are unchanged.
     if (saveState !== 'pending') setSaveState('pending');
     clearTimeout(autosaveTimer.current);
-    autosaveTimer.current = setTimeout(() => saveLocal().catch(() => {}), 650);
-    return () => clearTimeout(autosaveTimer.current);
+    const tabId = workspaceRef.current.activeId;
+    let active = true;
+    const currentDraft = () => active && !opening.current && workspaceRef.current.activeId === tabId && projectRef.current === project;
+    autosaveTimer.current = setTimeout(() => saveLocal().catch(() => {
+      // A temporary native write failure can clear while the author is reading.
+      // Retry this revision once. New edits, tab changes and close own their saves.
+      if (!isWeb && currentDraft()) autosaveTimer.current = setTimeout(() => {
+        if (currentDraft()) saveLocal().catch(() => {});
+      }, 1500);
+    }), 650);
+    return () => { active = false; clearTimeout(autosaveTimer.current); };
   }, [project, saveLocal]);
 
   const updateProject = useCallback((update, label) => {
