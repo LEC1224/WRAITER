@@ -90,6 +90,7 @@ Build the desktop with `npm run build` and the browser editor with `npm run buil
 | Image drop, clipboard image paste or image insertion | `npm run test:images` |
 | Image controls, Find focus/keys, chapter/tab gestures, links, document/reference drops or zoom | `npm run test:ux` |
 | Persistent undo and recovery | `npm run test:history-recovery` and `npm run test:crash-recovery` |
+| Browser recovery across disconnected edits, closed tabs and lost save replies | `npm run test:web-recovery-soak -- --minutes=5 --slow-save --large-documents` exercises three encrypted manuscripts with over 1 MiB of private notes each. |
 | Local-model interface | `npm run test:v04` |
 
 Use synthetic manuscripts in tests. Do not weaken validation, replace production AI with canned tutorial output, or send real manuscripts to providers in automated checks. Add a focused regression test for a consequential bug or new behaviour; documentation-only changes do not need new tests.

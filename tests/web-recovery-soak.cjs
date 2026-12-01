@@ -7,9 +7,12 @@ const { launchBrowserProfile } = require('./browser-launch.cjs');
 const { createApplication } = require('../cloud/server.cjs');
 const { hashPassword } = require('../cloud/auth.cjs');
 const { setTimeout: delay } = require('node:timers/promises');
+const { ServerResponse } = require('node:http');
 
 const minutes = Number(process.argv.find(arg => arg.startsWith('--minutes='))?.slice(10) || 1);
 const slowSaves = process.argv.includes('--slow-save');
+const largeDocuments = process.argv.includes('--large-documents');
+const privateNotes = largeDocuments ? 'Long private notes. '.repeat(65536) : '';
 assert.ok(Number.isFinite(minutes) && minutes > 0 && minutes <= 480, 'Choose a duration between 0 and 480 minutes.');
 const textOf = node => node?.text || (node?.content || []).map(textOf).join('');
 const manuscriptText = project => textOf(project.chapters[0].content);
@@ -33,13 +36,24 @@ async function recoveryRecord(page, key) {
 }
 
 (async () => {
-  const { openDocument, unlockAccountVault } = await import('../src/cloud-vault.js');
+  const { openDocument, sealDocument, unlockAccountVault } = await import('../src/cloud-vault.js');
   const data = await fs.mkdtemp(path.join(os.tmpdir(), 'wraiter-web-endurance-'));
   const port = Number(process.env.WRAITER_WEB_TEST_PORT || 3046), origin = 'http://127.0.0.1:' + port;
   const password = 'synthetic-recovery-2026';
   const app = createApplication({ env: { WRAITER_DATA_DIR: data, WRAITER_ORIGIN: origin, WRAITER_SECURE_COOKIES: '0',
     WRAITER_STATIC_DIR: process.env.WRAITER_WEB_TEST_DIST }, sendMail: async () => { throw new Error('Unexpected email'); } });
   let context, page, key, cycle = 0, closedTabs = 0, offlineEdits = 0, stalledRequests = 0;
+  // Hold a real request on loopback. Browser debugging protocols can truncate
+  // large intercepted bodies before the test ever sees the encrypted envelope.
+  const [handleRequest] = app.server.listeners('request');
+  let holdUpload;
+  app.server.removeListener('request', handleRequest);
+  app.server.on('request', (request, response) => {
+    if (holdUpload && request.method === 'PUT' && request.url === holdUpload.path) {
+      holdUpload.capture(request, response);
+      holdUpload = null;
+    } else handleRequest(request, response);
+  });
   const errors = [], documents = [];
   try {
     await new Promise((resolve, reject) => app.server.once('error', reject).listen(port, '127.0.0.1', resolve));
@@ -72,6 +86,7 @@ async function recoveryRecord(page, key) {
       const row = app.store.document(user.id, id);
       const cloud = await openDocument(key, user.id, id, row.sealed);
       if (manuscriptText(cloud.project) !== text) return false;
+      if (largeDocuments) assert.equal(cloud.project.notes, privateNotes, 'all private notes survived the save');
       const local = await recoveryRecord(page, user.id + ':' + id);
       if (!local?.sealed || local.pending || local.revision !== row.revision) return false;
       assert.equal(local.project, undefined);
@@ -84,23 +99,8 @@ async function recoveryRecord(page, key) {
     async function closeDuringUpload(document) {
       const first = 'An upload is still pending. ' + cycle, latest = 'Written while the upload was waiting. ' + cycle;
       const row = () => app.store.document(user.id, document.id);
-      let held = false, accepted = false, release, chooseOutcome;
-      const path = '**/api/documents/' + document.id;
-      const waitForClose = new Promise(resolve => { release = resolve; });
-      const decision = new Promise(resolve => { chooseOutcome = resolve; });
-      await page.route(path, async route => {
-        if (route.request().method() === 'PUT') {
-          const writing = await openDocument(key, user.id, document.id, route.request().postDataJSON().sealed);
-          if (manuscriptText(writing.project) === first) {
-            held = true;
-            if (await decision) { await route.fetch(); accepted = true; }
-            await waitForClose;
-            await route.abort().catch(() => {});
-            return;
-          }
-        }
-        await route.continue().catch(() => {});
-      });
+      let held;
+      holdUpload = { path: '/api/documents/' + document.id, capture(request, response) { held = { request, response }; } };
       try {
         await replaceText(first);
         await until(() => held, 'the first cloud request to be held');
@@ -113,13 +113,16 @@ async function recoveryRecord(page, key) {
         }, 'the second edit to reach local storage while the first upload is stalled');
         assert.equal(manuscriptText((await openDocument(key, user.id, document.id, row().sealed)).project), document.text);
         const commit = stalledRequests % 2 === 1;
-        chooseOutcome(commit);
         if (commit) {
-          await until(() => accepted, 'the server to accept the first edit without replying');
+          // Run normal authentication, validation and storage. The response has
+          // no browser socket, reproducing a lost reply after a successful save.
+          const lost = new ServerResponse(held.request);
+          try { await handleRequest(held.request, lost); } finally { lost.destroy(); }
+          assert.equal(lost.statusCode, 200);
           assert.equal(manuscriptText((await openDocument(key, user.id, document.id, row().sealed)).project), first);
         }
         await page.close();
-      } finally { chooseOutcome(false); release(); if (!page.isClosed()) await page.unroute(path); }
+      } finally { holdUpload = null; held?.response.destroy(); }
       await newPage(); await reopen(document.id);
       assert.equal((await editor().innerText()).trim(), latest);
       await page.evaluate(() => window.wraiter.emitCommand('save'));
@@ -133,6 +136,17 @@ async function recoveryRecord(page, key) {
     await page.getByRole('heading', { name: 'Document library' }).waitFor();
     const vault = await (await context.request.get(origin + '/api/vault')).json();
     key = await unlockAccountVault(user.id, vault.vault, password);
+    if (largeDocuments) {
+      const { newProject } = await import('../src/document.js');
+      for (let i = 0; i < 3; i++) {
+        const project = newProject();
+        project.notes = privateNotes;
+        const sealed = await sealDocument(key, user.id, project.id, { project, journal: [] });
+        app.store.save(user.id, project.id, { sealed }, true);
+        documents.push({ id: project.id, text: manuscriptText(project) });
+      }
+      await reopen(documents[0].id);
+    }
     const start = Date.now(), deadline = start + minutes * 60000;
     do {
       if (documents.length < 3 && cycle % 12 === 0) {
