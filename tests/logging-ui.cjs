@@ -28,8 +28,10 @@ const root = path.resolve(__dirname, '..');
   }
   const command = name => app.evaluate(({ BrowserWindow }, value) => BrowserWindow.getAllWindows()[0].webContents.send('command', value), name);
   const applySettings = async () => {
-    await page.getByRole('button', { name: 'Apply', exact: true }).click();
-    await page.waitForFunction(() => [...document.querySelectorAll('button')].find(button => button.textContent === 'Apply')?.disabled === false);
+    const apply = page.getByRole('button', { name: 'Apply', exact: true });
+    await apply.click();
+    await page.locator('.settings-save-state').waitFor({ state: 'hidden' });
+    assert.ok(await apply.isDisabled());
   };
   const saveSettings = async () => {
     await page.getByRole('button', { name: 'Save settings', exact: true }).click();

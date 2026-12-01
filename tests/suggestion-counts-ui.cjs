@@ -89,9 +89,11 @@ const waitFor = async (check, message) => {
     assert.equal(await field('Correction suggestions').inputValue(), '1');
     assert.equal(await field('Rephrasing suggestions').inputValue(), '3');
     await field('Translation suggestions').fill('0'); await page.getByRole('button', { name: 'Apply', exact: true }).click();
-    assert.match(await page.getByRole('alert').innerText(), /displayed range/);
+    assert.equal(await page.getByRole('alert').innerText(), 'Translation suggestions must be a whole number from 1 to 8.');
+    assert.ok(await field('Translation suggestions').evaluate(element => element === document.activeElement));
     await field('Translation suggestions').fill('4'); await field('Correction suggestions').fill('2.5');
-    await page.getByRole('button', { name: 'Apply', exact: true }).click(); assert.match(await page.getByRole('alert').innerText(), /whole numbers/);
+    await page.getByRole('button', { name: 'Apply', exact: true }).click();
+    assert.equal(await page.getByRole('alert').innerText(), 'Correction suggestions must be a whole number from 1 to 8.');
     await field('Correction suggestions').fill('2'); await field('Rephrasing suggestions').fill('5');
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(960, 650));
     for (const theme of ['dark', 'paper', 'contrast']) {
