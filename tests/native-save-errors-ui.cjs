@@ -20,8 +20,14 @@ const textOf = node => node?.text || (node?.content || []).map(textOf).join('');
   const launch = async () => { app = await _electron.launch(options); page = await app.firstWindow(); page.setDefaultTimeout(20000); page.on('pageerror', error => errors.push(error.message)); editor = page.getByRole('textbox', { name: 'Manuscript editor', exact: true }); await editor.waitFor(); };
   const insert = text => editor.evaluate((element, text) => { const current = element.editor; current.commands.focus('end'); current.view.dispatch(current.state.tr.insertText(text)); }, text);
   try {
-    await launch(); await app.evaluate(({ dialog }, target) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: target }); }, target);
+    await launch(); await app.evaluate(({ dialog }, target) => {
+      // Checkpointing is optional on a fresh machine. Force an actual executable lookup failure.
+      process.env.PATH = process.getBuiltinModule('node:path').join(process.env.WRAITER_USER_DATA, 'missing-tools');
+      dialog.showSaveDialog = async () => ({ canceled: false, filePath: target });
+    }, target);
     await command('save-copy'); await waitFor(async () => (await page.evaluate(() => window.wraiter.boot())).binding?.format === 'odt', 'native ODT binding');
+    await page.getByRole('button', { name: 'Saved', exact: true }).waitFor();
+    assert.equal(await page.locator('.save-indicator').getAttribute('title'), target, 'Save As confirms the named file when Git is unavailable');
     const original = await fs.readFile(target), before = await recovery(), text = textOf(before.chapters[0].content);
     const invalid = ' A staged invalid character\u0000retains both sides.';
     await insert(invalid);

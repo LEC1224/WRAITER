@@ -508,7 +508,8 @@ app.whenReady().then(async () => {
     }
     const result = await persistDocument(project, payload, events, { saveOptions: options });
     if (result.path) await rememberPath(result.path);
-    await gitHistory.record(project, 'Saved document'); return result;
+    try { await gitHistory.record(project, 'Saved document'); } catch (error) { result.gitWarning = error.message; }
+    return result;
   }));
   handle('new-project', (_e, project) => serial(async () => {
     validateProject(project);
