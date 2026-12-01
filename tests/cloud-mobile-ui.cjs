@@ -154,7 +154,17 @@ const { defaults } = require('../electron/preferences.cjs');
     await page.getByText('No matching commands', { exact: true }).waitFor();
     await commandSearch.press('Escape');
     await page.getByRole('combobox', { name: 'Menu category' }).selectOption('Settings');
-    await page.getByRole('button', { name: 'Connections', exact: true }).click();
+    const connections = page.getByRole('button', { name: 'Connections', exact: true });
+    await connections.focus();
+    await page.evaluate(() => {
+      const request = window.requestAnimationFrame, queued = [];
+      window.requestAnimationFrame = callback => queued.push(callback);
+      window.resumeTestFrames = () => { window.requestAnimationFrame = request; queued.forEach(callback => request(callback)); delete window.resumeTestFrames; };
+    });
+    try {
+      await page.keyboard.press('Enter');
+      await page.waitForFunction(() => document.querySelector('[role="dialog"][aria-label="Settings"]'), null, { polling: 50, timeout: 5000 });
+    } finally { await page.evaluate(() => window.resumeTestFrames()); }
     await page.getByRole('combobox', { name: 'Autocomplete provider' }).waitFor();
     assert.deepEqual(await page.getByRole('combobox', { name: 'Autocomplete provider' }).locator('option').evaluateAll(options => options.map(option => option.value)), ['openai', 'anthropic', 'compatible']);
     const settings = page.getByRole('dialog', { name: 'Settings', exact: true });

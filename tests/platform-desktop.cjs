@@ -49,6 +49,7 @@ async function main() {
     });
     const commands = page.getByRole('searchbox', { name: 'Find a command' });
     await commands.fill('settings general');
+    await page.getByRole('group', { name: 'Matching commands' }).getByRole('button', { name: 'General', exact: true }).waitFor();
     await commands.press('Enter');
     await page.getByRole('tab', { name: 'General', exact: true }).waitFor();
     await page.getByRole('button', { name: 'Cancel', exact: true }).click();

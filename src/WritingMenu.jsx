@@ -1,4 +1,5 @@
 import React, { useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { Search, X } from 'lucide-react';
 import { formatShortcut } from './hotkeys.js';
 import { matchingCommands, writingMenuGroups } from './document-commands.js';
@@ -16,8 +17,10 @@ export default function WritingMenu({ Modal, web, hotkeys = {}, onClose, onComma
   const commands = searching ? matchingCommands(groups, query) :
     groups.find(([label]) => label === category)[1].map(([label, id]) => ({ label, id, group: category }));
   function run(id) {
-    onClose();
-    requestAnimationFrame(() => onCommand(id));
+    // Restore the manuscript selection before commands check for open dialogs.
+    // Commands also run when the operating system throttles animation frames.
+    flushSync(onClose);
+    onCommand(id);
   }
   function keyDown(event) {
     if (event.key === 'Escape' && query) {
