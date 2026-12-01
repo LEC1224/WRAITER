@@ -86,7 +86,10 @@ export default function CheckpointGraph({ history, projectId, journal, aiEnabled
             if (e.key === 'Enter' && showResults && results.length) { e.preventDefault(); openResult(results[0]); }
             if (e.key === 'ArrowDown' && showResults) { e.preventDefault(); e.currentTarget.closest('.map-search-wrap').querySelector('.map-results button')?.focus(); }
           }}/>{query && <button aria-label="Clear search" onClick={() => { setQuery(''); searchBox.current.focus(); }}><X size={14}/></button>}</div>
-        {showResults && <div className="map-results" aria-label="History search results">
+        {showResults && <div className="map-results" aria-label="History search results" onMouseDown={event => {
+          // Safari blurs the search input before a clicked button receives focus.
+          if (event.button === 0 && event.target.closest('button')) event.preventDefault();
+        }}>
           {results.length ? results.slice(0, limit).map(({ scene: s, point, title: label }, i) =>
             <button key={(point ? 'v' + point.item.revision : 's' + s.id)} onClick={() => openResult(results[i])}><strong>{label}</strong><small>{s.chapter && s.chapter + ' · '}{point ? date(point.item.date) + ' · ' + time(point.item.date) : s.members.length + (s.members.length === 1 ? ' version' : ' versions')}</small></button>)
             : <p role="status">No passages or versions match “{query}”.</p>}
