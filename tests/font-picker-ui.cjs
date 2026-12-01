@@ -6,7 +6,7 @@ const wait=async(fn,label)=>{const end=Date.now()+15000;while(Date.now()<end){if
 (async()=>{
  const output=path.join(root,'test-output');await fs.mkdir(output,{recursive:true});
  const userData=await fs.mkdtemp(path.join(output,'font-desktop-'));
- const project={format:'wraiter',version:1,id:'font-desktop',title:'Synthetic font check',language:'en-US',documentStyle:{fontFamily:'Cambria',fontSize:12,lineHeight:1.5},notes:'',style:'',references:[],snapshots:[],chapters:[{id:'one',title:'Long chapter',content:{type:'doc',content:Array.from({length:600},(_,i)=>({type:'paragraph',content:[{type:'text',text:`Paragraph ${i+1}. The river crosses a quiet valley.`}]}))}}]};
+ const project={format:'wraiter',version:1,id:'font-desktop',title:'Synthetic font check',language:'en-US',layout:'article',documentStyle:{fontFamily:'Cambria',fontSize:12,lineHeight:1.5},notes:'',style:'',references:[],snapshots:[],chapters:[{id:'one',title:'Long chapter',content:{type:'doc',content:Array.from({length:600},(_,i)=>({type:'paragraph',content:[{type:'text',text:`Paragraph ${i+1}. The river crosses a quiet valley.`}]}))}}]};
  await fs.writeFile(path.join(userData,'recovery.json'),JSON.stringify({project,path:null,expectedHash:null}));
  await fs.writeFile(path.join(userData,'settings.json'),JSON.stringify({setupComplete:true,tutorialComplete:true,enabled:false,startup:'restore',spellcheck:false}));
  const env={...process.env,WRAITER_USER_DATA:userData};delete env.ELECTRON_RUN_AS_NODE;
@@ -39,6 +39,7 @@ const wait=async(fn,label)=>{const end=Date.now()+15000;while(Date.now()<end){if
    await command('settings-appearance');await page.getByRole('button',{name:theme,exact:true}).click();await page.getByRole('button',{name:'Save settings',exact:true}).click();await page.getByRole('heading',{name:'Settings',exact:true}).waitFor({state:'hidden'});
    await page.waitForFunction(theme=>document.documentElement.dataset.theme===theme,{'Light':'paper','Dark':'dark','High contrast':'contrast'}[theme]);
    await page.getByRole('button',{name:'Paragraph and document formatting',exact:true}).click();await modal().waitFor();
+   assert.ok(await modal().getByRole('checkbox', {name:'Show reading statistics below chapter title'}).isChecked(), 'An older article inherits its layout default');
    await font().focus();await font().press('ArrowDown');await search().fill('Cambria');await search().press('Enter');await wait(()=>focus(font()),'document font choice returns focus to picker');
    await font().press('ArrowDown');await search().press('Tab');assert.equal(await page.locator('.font-picker-popup').count(),0);assert.ok(await focus(modal().getByRole('spinbutton',{name:'Default document size',exact:true})));
    await font().focus();await font().press('ArrowDown');await search().press('Shift+Tab');assert.equal(await page.locator('.font-picker-popup').count(),0);assert.ok(await focus(modal().getByRole('checkbox',{name:'Show reading statistics below chapter title',exact:true})));
@@ -54,5 +55,5 @@ const wait=async(fn,label)=>{const end=Date.now()+15000;while(Date.now()<end){if
   checks.push('Popup bounds stay within native minimum and enlarged windows in all three themes; closing retains the selected word.');
   const result={passed:true,userData,checks,errors};await fs.writeFile(path.join(output,'font-picker-ui-results.json'),JSON.stringify(result,null,2));console.log(JSON.stringify(result,null,2));
  }catch(error){await page?.screenshot({path:path.join(userData,'failure.png')}).catch(()=>{});console.error(JSON.stringify({userData,checks,errors}));throw error}
- finally{await app?.close().catch(()=>{})}
+ finally{await page?.evaluate(() => window.wraiter.finishClose()).catch(()=>{});await app?.close().catch(()=>{})}
 })().catch(e=>{console.error(e);process.exitCode=1});
