@@ -186,9 +186,21 @@ export function createBrowserAdapter({ user, vaultKey, sessionTag = getRequestSe
     async openDroppedDocument(file) { return openFile(file); },
     async bindNative(project, source) { if (!pendingOpen.has(source.openToken)) throw new Error('Choose the file again to import it.'); pendingOpen.delete(source.openToken); return adopt(project); },
     async activateProject(id) { if (!entries.has(id)) throw new Error('Open this document from Library.'); activeId = id; return state(); },
+    async focusProject(id) {
+      if (!entries.has(id)) throw new Error('Open this document from the library.');
+      activeId = id;
+      return true;
+    },
     async closeProject(id) { await queues.get(id); entries.delete(id); order = order.filter(item => item !== id); if (activeId === id) activeId = order.at(-1) || null; if (!activeId) { await adopt(newProject()); } return state(); },
-    async reorderProjects(ids) { if (ids.length !== order.length || ids.some(id => !entries.has(id))) throw new Error('The document tabs changed. Try again.'); order = ids; return state().workspace; },
-    async rememberProjectView(view) { if (entries.has(activeId)) entries.get(activeId).view = view; return true; },
+    async reorderProjects(ids) { if (!Array.isArray(ids) || ids.length !== order.length || new Set(ids).size !== ids.length || ids.some(id => !entries.has(id))) throw new Error('The document tabs changed. Try again.'); order = ids; return state().workspace; },
+    async rememberProjectView(view, panes, id = activeId) {
+      if (!entries.has(id)) return false;
+      entries.get(id).view = view;
+      for (const pane of panes || []) {
+        if (pane.id !== id && entries.has(pane.id)) entries.get(pane.id).view = pane.view;
+      }
+      return true;
+    },
     async reloadProject(project) { await preserve(entries.get(project.id)); return loadCloud(entries.get(project.id).cloudId); },
     async getRecents() { return order.map(id => `cloud:${id}`); }, async clearRecents() { return []; },
     async openRecent(path) { const id = path.replace(/^cloud:/, ''); if (entries.has(id)) { activeId = id; return state(); } return loadCloud(id); },
@@ -303,7 +315,19 @@ export function createBrowserAdapter({ user, vaultKey, sessionTag = getRequestSe
     async updateGitCheckpointLabel(revision, metadata) { const entry = entries.get(activeId); entry.project = { ...entry.project, snapshots: (entry.project.snapshots || []).map(item => item.id === revision ? { ...item, name: metadata.title || item.name } : item) }; await serial(activeId, () => sync(entry)); return true; },
     async summarizeCheckpoint(payload) { return { title: 'Manuscript checkpoint', summary: 'Saved changes to this manuscript.', location: payload.after?.chapters?.[0]?.title || '', ai: false }; },
     async openLink(url) { if (!/^(https?:|mailto:)/i.test(url)) throw new Error('Unsupported link.'); window.open(url, '_blank', 'noopener,noreferrer'); return true; },
-    async tabFileAction(id, action) { const project = entries.get(id)?.project; if (!project) throw new Error('Open the document first.'); if (action === 'reveal') onLibrary?.(); else await navigator.clipboard.writeText(action === 'copy-name' ? project.title : `${location.origin}/?document=${entries.get(id).cloudId}`); return true; },
+    async tabFileAction(id, action) {
+      const entry = entries.get(id);
+      if (!entry) throw new Error('Open the document first.');
+      if (action === 'reveal') await onLibrary?.();
+      else if (action === 'copy-name') await navigator.clipboard.writeText(entry.project.title);
+      else if (action === 'copy-path') {
+        if (!entry.cloudId) throw new Error('Save this document before copying its link.');
+        const url = new URL('/', location.origin);
+        url.searchParams.set('document', entry.cloudId);
+        await navigator.clipboard.writeText(url.href);
+      } else throw new Error('Unknown document action.');
+      return true;
+    },
     async listFonts() { return ['Arial', 'Cambria', 'Calibri', 'Georgia', 'Times New Roman', 'Verdana', 'Tahoma', 'Courier New', 'Trebuchet MS', 'serif', 'sans-serif', 'monospace']; },
     async offlineDictionaryWords() { await settingsQueue; return prefs.personalDictionary || []; },
     addOfflineDictionaryWord: word => changeDictionaryWord(null, word),
@@ -325,7 +349,7 @@ export function createBrowserAdapter({ user, vaultKey, sessionTag = getRequestSe
     async thesaurus(word, language) { return (await import('./thesaurus.js')).browserThesaurus(word, language); },
     async setDocumentLanguage() { return true; }, async setShortcutCapture() { return true; }, async externalFilesReady() { return true; }, async nextExternalFile() { return null; }, async completeExternalFile() { return true; },
     async finishClose() { await api.flush(); onLibrary?.(); }, async reveal() { onLibrary?.(); return true; }, window() {},
-    onCommand(callback) { commands.add(callback); return () => commands.delete(callback); }, onEditorMenu() { return () => {}; }, onEditorMenuAction() { return () => {}; },
+    onCommand(callback) { commands.add(callback); return () => commands.delete(callback); },
     emitCommand(command) { for (const callback of commands) callback(command); },
     async diagnosticsStatus() { return { enabled: false, path: '', message: 'Browser error details stay in your browser developer console.' }; }, logSurface() {}, reportError(source, error) { console.error(`[WRAITER] ${source}`, error?.name || 'Error'); },
     async openLogFolder() { throw new Error('Browser logs are available through your browser developer tools.'); }, async openCrashDumpFolder() { throw new Error('Native crash dumps are a desktop feature.'); },

@@ -1,0 +1,22 @@
+.browser-editor-menu {
+  position: fixed;
+  z-index: 120;
+  display: flex;
+  flex-direction: column;
+  min-width: min(212px, calc(100vw - 8px));
+  max-width: min(360px, calc(100vw - 8px));
+  max-height: min(640px, calc(100dvh - 8px));
+  overflow: auto;
+  padding: 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+  background: var(--canvas);
+  color: var(--text);
+  box-shadow: var(--shadow);
+}
+.browser-editor-menu button { flex: none; display: flex; align-items: center; gap: 7px; min-height: 28px; padding: 5px 9px; text-align: left; font-size: 13px; border-radius: 3px; }
+.browser-editor-menu button:hover:not(:disabled), .browser-editor-menu button:focus-visible { background: var(--accent-soft); }
+.browser-editor-menu button:disabled { color: var(--muted); opacity: .63; }
+.browser-editor-menu kbd, .browser-editor-menu .menu-forward { flex: none; margin-left: auto; }
+.browser-editor-menu kbd { color: var(--muted); font: inherit; font-size: 11px; }
+.browser-editor-menu [role="separator"] { flex: none; margin: 3px 4px; border-top: 1px solid var(--line); }

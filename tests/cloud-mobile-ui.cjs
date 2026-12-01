@@ -15,7 +15,8 @@ const { defaults } = require('../electron/preferences.cjs');
   const directory = path.resolve(__dirname, '..', process.env.WRAITER_WEB_TEST_DIST || 'dist-web');
   const server = http.createServer(async (req, res) => {
     try {
-      const target = path.resolve(directory, '.' + new URL(req.url, 'http://localhost').pathname);
+      const pathname = new URL(req.url, 'http://localhost').pathname;
+      const target = path.resolve(directory, pathname === '/' ? 'index.html' : '.' + pathname);
       if (!target.startsWith(directory + path.sep)) { res.writeHead(404); return res.end(); }
       const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.png': 'image/png' }[path.extname(target)] || 'application/octet-stream';
       res.setHeader('Content-Type', mime); res.end(await fs.readFile(target));
@@ -60,6 +61,39 @@ const { defaults } = require('../electron/preferences.cjs');
     await page.setViewportSize({ width: 1440, height: 960 });
     await page.locator('.sidebar').waitFor();
     assert.equal(await page.locator('.writer-toolbar').isVisible(), true, 'desktop formatting returns');
+    await page.locator('[data-chapter-id]').first().click({ button: 'right' });
+    const chapterMenu = page.getByRole('menu', { name: 'Manuscript commands' });
+    await chapterMenu.getByRole('menuitem', { name: 'Rename', exact: true }).waitFor();
+    assert.equal(await chapterMenu.getByRole('menuitem', { name: 'Duplicate', exact: true }).isEnabled(), true);
+    await page.keyboard.press('Escape');
+    await editor.locator('p').first().click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Select all', exact: true }).click();
+    assert.match(await editor.evaluate(element => element.editor.state.doc.textBetween(element.editor.state.selection.from, element.editor.state.selection.to)), /A quiet morning/);
+    await editor.press('Shift+F10');
+    await page.getByRole('menuitem', { name: 'Copy', exact: true }).waitFor();
+    await page.keyboard.press('Escape');
+    await editor.press('ArrowRight');
+    const originalContent = await editor.evaluate(element => element.editor.getJSON());
+    await editor.evaluate(element => element.editor.commands.focus('end'));
+    await editor.press('Enter');
+    await page.keyboard.insertText('They is ready. We is here. I is tired.');
+    const agreement = editor.locator('.local-grammar-hint').filter({ hasText: /^is$/ });
+    await agreement.nth(2).waitFor({ timeout: 60000 });
+    await agreement.first().click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Add to dictionary', exact: true }).click();
+    await page.waitForFunction(() => {
+      const element = document.querySelector('.manuscript[contenteditable=true]');
+      const state = element.editor.state;
+      const grammar = state.plugins.find(plugin => plugin.key.startsWith('localGrammar$'))?.getState(state);
+      const hints = [...element.querySelectorAll('.local-grammar-hint')].map(mark => grammar?.hints.find(hint => hint.id === mark.dataset.localGrammarId));
+      const remaining = hints.filter(hint => hint?.replacement === 'are');
+      return hints.some(hint => hint?.replacement === 'am') && remaining.length === 1 &&
+        state.doc.textBetween(Math.max(0, remaining[0].from - 3), remaining[0].from) === 'We ';
+    });
+    const dictionary = await page.evaluate(id => localStorage.getItem('wraiter-grammar-exceptions:' + id), userId);
+    assert.ok(dictionary && !dictionary.includes('They is ready'));
+    await editor.evaluate((element, content) => element.editor.commands.setContent(content), originalContent);
+
     await page.locator('.sidebar').getByRole('button', { name: 'Notes & voice', exact: true }).click();
     await page.locator('.inspector .notes-panel').waitFor();
     await page.setViewportSize({ width: 390, height: 844 });
@@ -138,6 +172,9 @@ const { defaults } = require('../electron/preferences.cjs');
     await page.getByRole('navigation', { name: 'Writing controls' }).getByRole('button', { name: 'Library', exact: true }).click();
     await page.getByRole('heading', { name: 'Document library', exact: true }).waitFor();
     assert.match(JSON.stringify((await openDocument(key, userId, 'cloud1', saved.sealed)).project), /A bird began to sing/);
+    await page.goto(`http://127.0.0.1:${server.address().port}/?document=cloud1`);
+    await editor.waitFor();
+    assert.match(await editor.textContent(), /A bird began to sing/);
     assert.deepEqual(failures, []); console.log('PASS mobile editor: desktop/mobile panel restoration, compact layout, selection-safe formatting, AI Tab preview/accept, keyboard toolbar positioning, cloud-only providers, save before library.');
   } finally { await browser?.close(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

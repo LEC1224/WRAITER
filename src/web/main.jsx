@@ -63,6 +63,7 @@ function Root() {
   const adminPage = /^\/admin\/?$/.test(location.pathname);
   const [account, setAccount] = useState(null), [checking, setChecking] = useState(true), [listing, setListing] = useState(null), [recoveries, setRecoveries] = useState([]), [query, setQuery] = useState(''), [editor, setEditor] = useState(false), [editorKey, setEditorKey] = useState(0), [busy, setBusy] = useState(''), [error, setError] = useState(''), [notice, setNotice] = useState(''), [accountOpen, setAccountOpen] = useState(false), [deletingAccount, setDeletingAccount] = useState(false), [deletePassword, setDeletePassword] = useState('');
   const apiRef = useRef(null), currentAccount = useRef(null), vaultKey = useRef(null), exportController = useRef(null), sessionEpoch = useRef(0), loginPassword = useRef('');
+  const linkedDocument = useRef(new URLSearchParams(location.search).get('document'));
   const [unlocked, setUnlocked] = useState(false), [exportProgress, setExportProgress] = useState(''), [sessionMessage, setSessionMessage] = useState(''), [gate, setGate] = useState(null);
   useEffect(() => { setSuggesting(false); setSuggested(false); if (account?.user.id) return startSuggestionDiagnostics(); }, [account?.user.id]);
   useEffect(() => { if (suggested) { const timeout = setTimeout(() => setSuggested(false),4000); return () => clearTimeout(timeout); } }, [suggested]);
@@ -82,7 +83,20 @@ function Root() {
     currentAccount.current = data; setAccount(data); setRequestUser(data.user.id); setRequestSession(data.sessionCacheTag);
     try { await rememberSessionKey(data, state, key); } catch { if (epoch === sessionEpoch.current) setNotice('This browser could not remember document access. Sign in again after reloading.'); }
     if (epoch !== sessionEpoch.current || currentAccount.current?.user.id !== data.user.id) return;
-    await unlockDocuments(key); if (epoch === sessionEpoch.current) { loginPassword.current = ''; setGate(null); }
+    await unlockDocuments(key);
+    if (epoch !== sessionEpoch.current) return;
+    loginPassword.current = '';
+    setGate(null);
+    const id = linkedDocument.current;
+    linkedDocument.current = null;
+    if (id) {
+      try { await launch(id); }
+      catch (err) {
+        if (epoch !== sessionEpoch.current) return;
+        history.replaceState({}, '', '/');
+        setError(err.status === 404 ? 'This document is unavailable in your account.' : err.message);
+      }
+    }
   }
   async function signedIn(password, trustedCandidate, authenticated) {
     const epoch = sessionEpoch.current, data = await request('/api/auth/me', { expectedUser: authenticated?.user?.id || null, expectedSession: authenticated?.sessionCacheTag || null }); if (epoch !== sessionEpoch.current) return;
@@ -131,7 +145,7 @@ function Root() {
   async function run(name, action) { const epoch = sessionEpoch.current; setBusy(name); setError(''); setNotice(''); try { await action(); } catch (err) { if (epoch === sessionEpoch.current) setError(err.message); } finally { if (epoch === sessionEpoch.current) setBusy(''); } }
   async function launch(id) {
     const api = apiRef.current, epoch = sessionEpoch.current;
-    if (!SharedApp) SharedApp = (await import('../App.jsx')).default;
+    if (!SharedApp) SharedApp = (await import('./CloudEditor.jsx')).default;
     if (epoch !== sessionEpoch.current || apiRef.current !== api) return; if (id) await api.initialize(id); if (epoch !== sessionEpoch.current || apiRef.current !== api) return;
     setEditorKey(key => key + 1); setEditor(true); history.replaceState({}, '', '/');
   }

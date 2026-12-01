@@ -149,7 +149,7 @@ function Modal({ title, subtitle, children, onClose, wide = false, className = '
   </section></div>;
 }
 
-export default function App() {
+export default function App({ ContextMenu }) {
   const [workspace, setWorkspace] = useState({ tabs: [], activeId: null }), [switching, setSwitching] = useState(false), [savingNamed, setSavingNamed] = useState(false);
   const [pendingTabCommand, setPendingTabCommand] = useState(null), [openingTab, setOpeningTab] = useState(null);
   const [draggingTab, setDraggingTab] = useState(null);
@@ -1347,7 +1347,7 @@ export default function App() {
     actionRef.current.command(pendingTabCommand.command);
   }, [pendingTabCommand, switching, workspace.activeId, editor, project?.id]);
   useEffect(() => {
-    if (!api) return;
+    if (!api?.onEditorMenu) return;
     const stopRequest = api.onEditorMenu(request => actionRef.current.prepareEditorMenu(request));
     const stopAction = api.onEditorMenuAction(action => actionRef.current.runEditorMenuAction(action));
     return () => { stopRequest(); stopAction(); };
@@ -1496,7 +1496,7 @@ export default function App() {
   }
   useEffect(() => {
     const onKey = event => {
-      if (event.defaultPrevented || document.querySelector('[role="dialog"]')) return;
+      if (event.defaultPrevented || event.target?.closest?.('[role="menu"]') || document.querySelector('[role="dialog"]')) return;
       const pressed = shortcutFromEvent(event), keys = { ...DEFAULT_HOTKEYS, ...prefsRef.current.hotkeys };
       if (!pressed) return;
       const documentKeys = { commands: 'writing-menu', find: 'find', replace: 'replace', findNext: 'find-next', findPrevious: 'find-previous', goParagraph: 'go-paragraph', insertLink: 'edit-link', zoomIn: 'zoom-in', zoomOut: 'zoom-out', zoomReset: 'zoom-reset' };
@@ -1634,7 +1634,7 @@ export default function App() {
   async function prepareEditorMenu(request) {
     editorMenuRef.current = null;
     const current = editorRef.current, keyboard = request.source === 'keyboard';
-    const target = keyboard ? document.activeElement : document.elementFromPoint(request.x, request.y);
+    const target = request.target?.isConnected ? request.target : keyboard ? document.activeElement : document.elementFromPoint(request.x, request.y);
     const chapterId = target?.closest('[data-chapter-id]')?.dataset.chapterId, manuscript = projectRef.current;
     if (!externalBlocked.current && manuscript?.chapters.some(item => item.id === chapterId)) {
       editorMenuRef.current = { id: request.id, outlineChapter: chapterTarget(chapterId) };
@@ -1903,6 +1903,7 @@ export default function App() {
     {modal?.type === 'go-paragraph' && <Modal title="Go to paragraph" subtitle={chapter?.title || 'Current chapter'} onClose={() => setModal(null)}><GoToParagraph doc={editor?.state.doc} position={editor?.state.selection.head} onGo={goToParagraph} onCancel={() => setModal(null)} /></Modal>}
     {isWeb && <MobileWritingBar editor={editor} hidden={!!modal} ghost={ghost} busy={!!busy} onSuggest={() => handleCommand('complete')} onAccept={acceptGhost} onDismiss={rejectSuggestion} onUndo={() => travelHistory('undo')} onRedo={() => travelHistory('redo')} canUndo={undoInfo.canUndo} canRedo={undoInfo.canRedo} fontSize={parseFloat(editor?.getAttributes('textStyle').fontSize || docStyle.fontSize)} onFontSize={size => editorCommand(chain => chain.setFontSize(size + 'pt'))} />}
     {modal?.type === 'cloud-library' && <CloudLibrary Modal={Modal} project={project} onClose={() => setModal(null)} onUpload={async asNew => { await saveLocal(); return api.cloudUpload(projectRef.current, asNew); }} onOpen={async id => { let opened = false; await projectTransition(async () => { const result = await api.cloudOpen(id); await installWorkspace(result); opened = true; setModal(null); }); if (!opened) throw new Error('The cloud document could not be opened. Your current draft is preserved.'); }} />}
+    {ContextMenu && <ContextMenu actions={actionRef} editor={editorRef} hotkeys={prefs.hotkeys} notify={notify} />}
     {modal?.type === 'web-menu' && <WritingMenu Modal={Modal} web={isWeb} hotkeys={prefs.hotkeys} onClose={() => setModal(null)} onCommand={handleCommand} />}
     {modal?.type === 'change-case' && <Modal title="Change case" onClose={() => setModal(null)}>
       {editor?.state.selection.empty ? <p>Select the text to change, then open Change case.</p> :
