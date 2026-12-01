@@ -18,6 +18,8 @@ const textTools = new Set(['replace_all', 'replace_text', 'rewrite_passage', 'no
 const providerMarks = marks => (marks || []).filter(mark => mark.type !== 'commentAnchor').map(mark => structuredClone(mark));
 
 export function createEditorialTools(project, options = {}) {
+  const references = legacy.enabledReferences(options.references);
+  const conversation = legacy.conversationMessages(options.conversation);
   let current = structuredClone(project), revision = 0, selection = options.selection ? { ...options.selection } : null;
   const initial = structuredClone(project), operations = [], assets = new Map();
   const selectionActive = Boolean(selection && selection.from < selection.to && current.chapters.some(c => c.id === selection.chapterId));
@@ -317,14 +319,14 @@ export function createEditorialTools(project, options = {}) {
       return { count: Object.keys(fields).length, label: `Changed document ${Object.keys(fields).join(', ')}` };
     },
     read_reference(args) {
-      const reference = (options.references || [])[integer(args.index, 0, (options.references || []).length - 1, 'reference index')];
+      const reference = references[integer(args.index, 0, references.length - 1, 'reference index')];
       const offset = integer(args.offset ?? 0, 0, reference.text.length, 'reference offset'), limit = integer(args.limitChars ?? 24000, 1, 60000, 'reference read length');
       return { name: reference.name, text: reference.text.slice(offset, offset + limit), nextOffset: offset + limit < reference.text.length ? offset + limit : null, totalCharacters: reference.text.length, label: `Read reference: ${reference.name}` };
     },
     read_conversation(args) {
-      const messages = options.conversation || [], cursor = integer(args.cursor ?? 0, 0, messages.length, 'conversation cursor');
-      const selected = messages.slice(cursor, cursor + integer(args.limit ?? 10, 1, 20, 'message count'));
-      return { messages: selected.map(m => ({ role: m.role, text: String(m.text).slice(0, 12000) })), nextCursor: cursor + selected.length < messages.length ? cursor + selected.length : null, label: `Read ${selected.length} earlier messages` };
+      const cursor = integer(args.cursor ?? 0, 0, conversation.length, 'conversation cursor');
+      const selected = conversation.slice(cursor, cursor + integer(args.limit ?? 10, 1, 20, 'message count'));
+      return { messages: selected.map(m => ({ role: m.role, text: m.text.slice(0, 12000) })), nextCursor: cursor + selected.length < conversation.length ? cursor + selected.length : null, label: `Read ${selected.length} earlier messages` };
     }
   };
   return {

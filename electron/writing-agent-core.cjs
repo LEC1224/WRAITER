@@ -6,6 +6,8 @@ const MAX_ROUNDS = 64;
 const MAX_TOOLS = 512;
 const MAX_REPLY = 1024 * 1024;
 const MAX_TEXT_GROWTH = 4 * 1024 * 1024;
+const enabledReferences = value => Array.isArray(value) ? value.filter(item => item && item.enabled !== false && typeof item.text === 'string').slice(0, 20) : [];
+const conversationMessages = value => Array.isArray(value) ? value.filter(item => item && ['user', 'assistant'].includes(item.role) && typeof item.text === 'string') : [];
 const textblockTypes = new Set(['paragraph', 'heading', 'codeBlock']);
 const object = value => value && typeof value === 'object' && !Array.isArray(value);
 const clamp = (value, fallback, min, max) => Number.isInteger(value) ? Math.min(max, Math.max(min, value)) : fallback;
@@ -225,15 +227,16 @@ async function runWritingAgent(options, generate, createEditorialTools) {
   const { project, settings, key, signal, onProgress = () => {} } = options;
   validateProject(project);
   const instruction = requiredText(options.instruction, 'author request', { limit: 12000 });
-  const workspace = createEditorialTools(project, options);
+  const references = enabledReferences(options.references);
+  const messages = conversationMessages(options.conversation);
+  const workspace = createEditorialTools(project, { ...options, references, conversation: messages });
   const activity = []; const records = []; let toolCalls = 0, protocolErrors = 0;
-  const conversation = (Array.isArray(options.conversation) ? options.conversation : []).slice(-32).filter(item => ['user', 'assistant'].includes(item.role) && typeof item.text === 'string').map(item => ({ role: item.role, text: item.text.slice(0, 8000) }));
+  const conversation = messages.slice(-32).map(item => ({ role: item.role, text: item.text.slice(0, 8000) }));
   const source = { document: { title: project.title, language: project.language || '', chapters: workspace.outline }, defaultScope: workspace.defaultScope, conversation };
-  const references = (Array.isArray(options.references) ? options.references : []).filter(item => item.enabled !== false && typeof item.text === 'string').slice(0, 20).map(item => ({ name: String(item.name).slice(0, 200), text: item.text.slice(0, 12000) }));
   let referenceBudget = 24000;
-  source.references = references.flatMap(item => { if (referenceBudget <= 0) return []; const text = item.text.slice(0, referenceBudget); referenceBudget -= text.length; return [{ name: item.name, text }]; });
-  source.referenceIndex = (options.references || []).map((item, index) => ({ index, name: item.name, characters: item.text.length }));
-  source.conversationMessages = (options.conversation || []).length;
+  source.references = references.flatMap(item => { if (referenceBudget <= 0) return []; const text = item.text.slice(0, Math.min(12000, referenceBudget)); referenceBudget -= text.length; return [{ name: String(item.name).slice(0, 200), text }]; });
+  source.referenceIndex = references.map((item, index) => ({ index, name: String(item.name).slice(0, 200), characters: item.text.length }));
+  source.conversationMessages = messages.length;
   function emit(event) { try { onProgress(event); } catch {} }
   for (let round = 0; round < MAX_ROUNDS; round++) {
     signal?.throwIfAborted(); emit({ id: `think-${round}`, tool: 'thinking', label: round ? 'Reviewing document changes' : 'Reading your request', state: 'running' });
@@ -276,4 +279,4 @@ async function runWritingAgent(options, generate, createEditorialTools) {
   throw new Error('The writing agent reached its planning limit. No changes were applied. Try a smaller request.');
 }
 
-module.exports = { runWritingAgent, createDocumentTools, collectBlocks, projectFingerprint, fingerprintInput, parseReply, MAX_ROUNDS, MAX_TOOLS };
+module.exports = { runWritingAgent, createDocumentTools, collectBlocks, projectFingerprint, fingerprintInput, parseReply, enabledReferences, conversationMessages, MAX_ROUNDS, MAX_TOOLS };

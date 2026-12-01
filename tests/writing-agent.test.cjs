@@ -8,6 +8,27 @@ const project = () => ({ format: 'wraiter', version: 1, id: 'agent-test', title:
 const reply = (tools = [], message = 'Done.') => JSON.stringify({ message, done: !tools.length, tools });
 const call = (name, args = {}) => ({ name, arguments: args });
 
+test('only enabled references and author/assistant messages are available to the model and its tools', async () => {
+  const references = [
+    { name: 'DISABLED_REFERENCE_NAME', text: 'DISABLED_REFERENCE_BODY', enabled: false },
+    { name: 'Enabled reference', text: 'Visible reference text.' },
+    null
+  ];
+  const conversation = [{ role: 'system', text: 'INTERNAL_MESSAGE' }, { role: 'user', text: 'Visible earlier message.' }];
+  const prompts = [];
+  const result = await runWritingAgent({ project: project(), instruction: 'Read my enabled reference.', references, conversation, settings: {} },
+    async (_settings, _key, prompt) => {
+      prompts.push(prompt.user);
+      if (prompts.length === 1) return reply([call('read_reference', { index: 0 }), call('read_reference', { index: 1 }), call('read_conversation')]);
+      return reply([], 'Finished reading.');
+    });
+  assert.doesNotMatch(prompts.join('\n'), /DISABLED_REFERENCE|INTERNAL_MESSAGE/);
+  assert.match(prompts[1], /Visible reference text/);
+  assert.match(prompts[1], /Visible earlier message/);
+  assert.match(prompts[1], /Invalid reference index/);
+  assert.equal(result.toolCalls, 3);
+});
+
 test('writing chat executes a manuscript-wide double-space cleanup and verifies the result', async () => {
   const original = project(), events = [], prompts = []; let round = 0;
   const result = await runWritingAgent({ project: original, instruction: 'Remove double spacings.', activeChapterId: 'one', settings: {}, onProgress: event => events.push(event) }, async (_settings, _key, prompt) => {
