@@ -5,15 +5,8 @@ const path = require('node:path');
 const { createReadStream } = require('node:fs');
 const { matchesFile, writeVerified, writeIfChanged } = require('./verified-dependency.cjs');
 const root = path.resolve(__dirname, '..');
-const revision = '2232e0ef109dd12e11e2c74b565b7318e36379e4';
-const source = 'https://huggingface.co/deepquillapp/gector-grammar';
-const files = [
-  ['model.onnx', 'c8ce4fcc952f33d399cd668e200527f28b94136b61bec24d7852504d5c7c53e9', 256279090],
-  ['tokenizer.json', 'c9cbd55a5b79c5b8d99108dcd4978c16610a5f9cb5f7b27502efc2f893b5e720', 3558978],
-  ['labels.json', '753bb8bd179ba56c169d950bce77ad40893490bce47be9f74281263582d3ec43', 96276],
-  ['verb-form-vocab.txt', '5906804ec8a1acd8cbfc2918522bf429ce5edded8bbc46ffc2be861d280d3abf', 4390076],
-  ['README.md', 'd5833dc1ec88d4655c3a0cd6dd8f6439767d0a6e4908faa1a31d27d0cb767f4a', 2683],
-];
+const { revision, source, files: assets } = require('../src/neural-grammar-assets.json');
+const files = assets.map(({ name, sha256, bytes }) => [name, sha256, bytes]);
 async function prepare() {
   const cache = path.join(root, 'build', 'neural-grammar-cache');
   const output = path.join(root, 'build', 'neural-grammar');

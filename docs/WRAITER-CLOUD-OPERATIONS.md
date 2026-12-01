@@ -11,6 +11,8 @@ npm run build:web
 node --env-file=cloud/.env.example cloud/server.cjs
 ```
 
+The web build prepares the same pinned English grammar model as the desktop build and stages about 279 MB of optional files under `dist-web/assets/english-grammar/`. Serve that directory on each web origin. The editor downloads the pack only when a writer chooses **Download English grammar** in Settings. `npm run test:web-grammar` exercises installation, interrupted downloads and offline inference against a temporary local account.
+
 Open `http://127.0.0.1:3020`. To enable registration and password reset, set a transactional mail transport and a verified sender in a private environment file. Configure the initial suggestion administrator and relay as described in the [suggestion guide](SUGGESTIONS.md).
 
 ## Configure a hosted service

@@ -1,0 +1,38 @@
+{
+  "model": "deepquillapp/gector-grammar",
+  "source": "https://huggingface.co/deepquillapp/gector-grammar",
+  "revision": "2232e0ef109dd12e11e2c74b565b7318e36379e4",
+  "files": [
+    {
+      "name": "model.onnx",
+      "sha256": "c8ce4fcc952f33d399cd668e200527f28b94136b61bec24d7852504d5c7c53e9",
+      "bytes": 256279090
+    },
+    {
+      "name": "tokenizer.json",
+      "sha256": "c9cbd55a5b79c5b8d99108dcd4978c16610a5f9cb5f7b27502efc2f893b5e720",
+      "bytes": 3558978
+    },
+    {
+      "name": "labels.json",
+      "sha256": "753bb8bd179ba56c169d950bce77ad40893490bce47be9f74281263582d3ec43",
+      "bytes": 96276
+    },
+    {
+      "name": "verb-form-vocab.txt",
+      "sha256": "5906804ec8a1acd8cbfc2918522bf429ce5edded8bbc46ffc2be861d280d3abf",
+      "bytes": 4390076
+    },
+    {
+      "name": "README.md",
+      "sha256": "d5833dc1ec88d4655c3a0cd6dd8f6439767d0a6e4908faa1a31d27d0cb767f4a",
+      "bytes": 2683
+    }
+  ],
+  "wasm": {
+    "version": "1.31.1",
+    "name": "ort-wasm-simd-threaded.wasm",
+    "sha256": "4b884c203b0fa48d057be3332c65513ff85aa3c5bddd6946acc0fab7ecda001d",
+    "bytes": 14848852
+  }
+}

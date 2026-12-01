@@ -13,7 +13,7 @@ export const settingsSections = [
 ];
 
 const entries = [
-  ['general', 'startup', 'When WRAITER starts', 'startup launch restore open project tabs recent unnamed drafts', true],
+  ['general', 'startup', 'When WRAITER starts', 'startup launch restore open project tabs recent unnamed drafts', 'desktop'],
   ['general', 'goal', 'Session word target', 'daily goal count'],
   ['appearance', 'theme', 'Interface theme', 'light dark high contrast colours colors'],
   ['appearance', 'zoom', 'Document zoom', 'magnification scale size'],
@@ -24,6 +24,7 @@ const entries = [
   ['typing', 'substitutions', 'Text substitutions', 'expansion abbreviation trigger replacement autocorrect'],
   ['grammar', 'spellcheck', 'Underline spelling mistakes', 'spellcheck misspelled words'],
   ['grammar', 'localGrammar', 'Local grammar hints', 'offline English Swedish agreement punctuation'],
+  ['grammar', 'englishGrammarPack', 'Enhanced English grammar', 'download offline model sentence context browser storage', 'web'],
   ['grammar', 'dictionary', 'Personal dictionary', 'ignore allow exceptions add words spelling'],
   ['grammar', 'aiGrammar', 'AI grammar hints', 'proofreading inline underlines model'],
   ['language', 'language', 'Default document language', 'spelling locale English Swedish new manuscript'],
@@ -38,7 +39,7 @@ const entries = [
   ['ai', 'tokenCap', 'Maximum output tokens', 'limit cap budget'],
   ['ai', 'temperature', 'Temperature', 'sampling model variability'],
   ['ai', 'allowReasoning', 'Model reasoning', 'thinking effort'],
-  ['ai', 'ollamaMode', 'Ollama completion mode', 'local runtime', true],
+  ['ai', 'ollamaMode', 'Ollama completion mode', 'local runtime', 'desktop'],
   ['connections', 'profiles', 'Task connections and models', 'API key address account provider OpenAI Claude Codex Ollama proofreading autocomplete project assistant checkpoint'],
   ['connections', 'visibility', 'Model visibility', 'advanced hidden show model list'],
   ['hotkeys', 'shortcuts', 'Keyboard shortcuts', 'hotkeys key bindings reset save open find'],
@@ -61,9 +62,9 @@ export function searchSettings(query, web = false) {
   const terms = phrase.split(/\s+/);
   const available = new Map(availableSettingsSections(web).map(section => [section.id, section]));
   const matches = [];
-  for (const [sectionId, id, label, aliases, desktop] of entries) {
+  for (const [sectionId, id, label, aliases, platform] of entries) {
     const section = available.get(sectionId);
-    if (!section || (web && desktop)) continue;
+    if (!section || (platform && platform !== (web ? 'web' : 'desktop'))) continue;
     const title = normalize(label);
     const haystack = normalize([label, section.label, aliases].join(' '));
     if (!terms.every(term => haystack.includes(term))) continue;

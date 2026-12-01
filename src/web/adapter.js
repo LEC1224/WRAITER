@@ -6,6 +6,7 @@ import { sealDocument, openGrammarDictionary, sealGrammarDictionary } from '../c
 import { grammarExceptionStore } from '../../electron/grammar-exceptions.mjs';
 import { updateWordList, validateNewWord } from '../../electron/personal-spelling.mjs';
 import { readCloudDocument } from './vault-client.js';
+import { createBrowserGrammar } from './browser-grammar.js';
 
 import { connectionTasks, credentialChanges } from '../connection-settings.js';
 
@@ -33,6 +34,7 @@ export function createBrowserAdapter({ user, vaultKey, sessionTag = getRequestSe
   if (!PROVIDERS.has(prefs.provider)) prefs = { ...prefs, provider: 'openai', baseUrl: defaults.baseUrl, model: '', enabled: false, taskProfiles: {} };
   let activeId = null, order = [], commands = new Set(), cancelled = new Map(), pendingOpen = new Map(), queues = new Map(), saveCurrent = null;
   const entries = new Map(), keys = new Map();
+  const grammarPack = createBrowserGrammar();
   const dictionarySlot = 'wraiter-grammar-exceptions:' + user.id;
   const grammarListeners = new Set();
   const dictionaryChanged = event => {
@@ -160,7 +162,15 @@ export function createBrowserAdapter({ user, vaultKey, sessionTag = getRequestSe
   }
   const api = {
     platform: 'web', setSessionTag: tag => { sessionTag = tag; }, openLibrary: () => onLibrary?.(),
-    dispose() { vaultKey = null; saveCurrent = null; entries.clear(); keys.clear(); commands.clear(); pendingOpen.clear(); queues.clear(); order = []; activeId = null; for (const controller of cancelled.values()) controller.abort(); cancelled.clear(); window.removeEventListener('online', online); window.removeEventListener('storage', dictionaryChanged); grammarListeners.clear(); },
+    dispose() {
+      vaultKey = null; saveCurrent = null;
+      entries.clear(); keys.clear(); commands.clear(); pendingOpen.clear(); queues.clear(); order = []; activeId = null;
+      for (const controller of cancelled.values()) controller.abort();
+      cancelled.clear(); grammarPack.dispose();
+      window.removeEventListener('online', online);
+      window.removeEventListener('storage', dictionaryChanged);
+      grammarListeners.clear();
+    },
     async selectDocument(id) { return loadCloud(id); },
     async initialize(id) { if (id) await loadCloud(id); },
     registerSave(callback) { saveCurrent = callback; return () => { if (saveCurrent === callback) saveCurrent = null; }; },
@@ -351,7 +361,9 @@ export function createBrowserAdapter({ user, vaultKey, sessionTag = getRequestSe
       grammarListeners.add(listener);
       return () => grammarListeners.delete(listener);
     },
-    async offlineGrammar({ texts = [] }) { return texts.map(() => []); },
+    grammarPack,
+    offlineGrammar: grammarPack.check,
+    onOfflineDictionaryChanged: grammarPack.onAvailability,
     async thesaurus(word, language) { return (await import('./thesaurus.js')).browserThesaurus(word, language); },
     async setDocumentLanguage() { return true; }, async setShortcutCapture() { return true; }, async externalFilesReady() { return true; }, async nextExternalFile() { return null; }, async completeExternalFile() { return true; },
     async finishClose() { await api.flush(); onLibrary?.(); }, async reveal() { onLibrary?.(); return true; }, window() {},

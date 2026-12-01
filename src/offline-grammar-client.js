@@ -101,7 +101,7 @@ export function checkAdvancedOffline(texts, language, signal) {
 async function advancedResults(texts, language, signal) {
   if (!globalThis.window?.wraiter?.offlineGrammar) throw new Error('The expanded local grammar engine is unavailable.');
   const safe = texts.map(text => text.replace(/[\p{L}\p{N}_]{128,}/gu, word => '\ufffc'.repeat(word.length)));
-  const batches = await globalThis.window.wraiter.offlineGrammar({ texts: safe, language });
+  const batches = await globalThis.window.wraiter.offlineGrammar({ texts: safe, language }, signal);
   signal?.throwIfAborted();
   if (!Array.isArray(batches) || batches.length !== texts.length) throw new Error('The expanded local grammar engine returned an invalid result.');
   return batches.map((items, index) => {

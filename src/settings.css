@@ -116,3 +116,7 @@
   .preferences-panel { flex: 1; padding: 14px; }
   .preferences-dialog > .modal-footer { padding: 10px 12px; }
 }
+.grammar-pack-settings { margin: 14px 0; padding-block: 12px; border-block: 1px solid var(--line); }
+.grammar-pack-settings h4 { margin: 0 0 4px; }
+.grammar-pack-progress { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 8px 0; font-variant-numeric: tabular-nums; }
+.grammar-pack-progress progress { max-width: 100%; }
