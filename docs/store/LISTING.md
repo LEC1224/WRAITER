@@ -71,7 +71,19 @@ Use [images/AppTile300.png](images/AppTile300.png) as the optional 300 × 300 ap
 
 ## What's new
 
-Version 0.22.0 adds searchable Settings and a keyboard command drawer. Search for a preference, jump directly to it, and keep a draft of your settings until you apply or discard it. Manuscript-wide replacement is faster in long documents. Offline grammar includes English and Swedish rules and an English neural model. [Full release notes](https://github.com/LEC1224/WRAITER/releases/tag/v0.22.0)
+WRAITER 0.22.0 — new since 0.20.0
+
+- Edit drafts side by side in resizable panes. Drag formatted text between them and restore your layout on restart.
+- Search the Git history map by passage, inspect edits and merge branches manually or with AI.
+- Upload drafts to an optional 1 GB encrypted cloud library. Edit in a desktop or mobile browser, recover offline edits and download drafts with their histories as a ZIP. WRAITER also runs on macOS and Linux.
+- Offline grammar adds Swedish rules and an English neural model (optional in browsers). Check spelling in 15 languages, compare verb tenses in chapter review and save words and grammar exceptions to your dictionary.
+- Opt-in AI proofreading checks every chapter, visible text first. Hover over a hint for an explanation or right-click for a correction.
+- Find commands with Ctrl+Shift+P. Search Settings, keep unsaved changes and hide unused AI models or the word goal.
+- Rename, duplicate or delete chapters in the outline. Save, export or open a file’s folder from its tab.
+- Reload external edits or locate moved files. Failed autosaves retry once. Replace All is faster across chapters.
+- Use a grid to size tables and merge or split cells. Pin text and highlight colors. Highlights stay readable in exports.
+- Exports remember settings, offer a reset and show save, copy or print options by format. Copy rich text for DeviantArt Literature.
+- Report bugs or request features in the app, with optional logs and crash reports.
 
 ## Notes for certification — private reviewer field
 
