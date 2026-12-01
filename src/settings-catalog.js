@@ -54,6 +54,28 @@ export function availableSettingsSections(web) {
   return settingsSections.filter(section => !web || !section.desktop);
 }
 
+export const numericSettings = {
+  goal: { label: 'Session word target', min: 0, max: 1000000 },
+  zoom: { label: 'Document zoom (%)', min: 50, max: 200, step: 5 },
+  measure: { label: 'Text column width (px)', min: 400, max: 1600, step: 20 },
+  translationSuggestions: { label: 'Translation suggestions', min: 1, max: 8, integer: true },
+  correctionSuggestions: { label: 'Correction suggestions', min: 1, max: 8, integer: true },
+  rephraseSuggestions: { label: 'Rephrasing suggestions', min: 1, max: 8, integer: true },
+  predictionWords: { label: 'Suggestion length (words)', min: 1, max: 500 },
+  contextWords: { label: 'Context budget (words)', min: 50, max: 16000, step: 50 },
+  tokenCap: { label: 'Maximum output tokens', min: 64, max: 32768, step: 64 },
+  temperature: { label: 'Temperature', min: 0, max: 2, step: 0.05 },
+  logRetentionMonths: { label: 'Keep logs for (months)', min: 1, max: 24, integer: true }
+};
+
+export function numberIssue(name, value) {
+  const { label, min, max, integer } = numericSettings[name];
+  if (Number.isFinite(value) && value >= min && value <= max && (!integer || Number.isInteger(value))) return null;
+  const section = entries.find(([, id]) => id === name)[0];
+  const range = min.toLocaleString('en-US') + ' to ' + max.toLocaleString('en-US');
+  return { section, message: label + ' must be ' + (integer ? 'a whole number' : 'a number') + ' from ' + range + '.' };
+}
+
 const normalize = value => String(value).normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().trim();
 
 export function searchSettings(query, web = false) {

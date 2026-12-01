@@ -7,7 +7,7 @@ import LocalModels from './LocalModels.jsx';
 import PersonalDictionary from './PersonalDictionary.jsx';
 import SettingsNavigation from './SettingsNavigation.jsx';
 import GrammarPackSettings from './GrammarPackSettings.jsx';
-import { availableSettingsSections } from './settings-catalog.js';
+import { availableSettingsSections, numberIssue, numericSettings } from './settings-catalog.js';
 import { connectionTasks as TASKS, settingsDraftChanges } from './connection-settings.js';
 import './settings.css';
 
@@ -17,10 +17,6 @@ const errorText = error => { reportError('settings.operation', error); return St
 const profileFor = (settings, task) => ({ provider: settings.provider || (settings.distribution === 'web' ? 'openai' : 'codex'), baseUrl: settings.baseUrl || '', model: settings.model || '', codexPath: settings.codexPath || '', claudePath: settings.claudePath || '', ...(settings.taskProfiles?.[task] || {}) });
 const connectionKey = profile => [profile.provider, profile.baseUrl.trim().replace(/\/+$/, ''), profile.provider === 'codex' ? profile.codexPath || '' : '', profile.provider === 'claude' ? profile.claudePath || '' : ''].join('|');
 const modelIds = models => [...new Set((models || []).map(model => typeof model === 'string' ? model : model.id || model.model).filter(Boolean))];
-
-function NumberField({ id, label, value, min, max, step = 1, onChange, help, disabled = false }) {
-  return <label>{label}<input id={'setting-' + id} className="field-input" type="number" aria-label={label} min={min} max={max} step={step} disabled={disabled} value={value ?? ''} onChange={event => onChange(event.target.value === '' ? '' : Number(event.target.value))} />{help && <small className="field-help">{help}</small>}</label>;
-}
 
 export default function Settings({ initialTab, initialTask, prefs, updatePrefs, onClose, notify, Modal }) {
   const api = window.wraiter;
@@ -44,6 +40,7 @@ export default function Settings({ initialTab, initialTask, prefs, updatePrefs, 
   const [pending, setPending] = useState('');
   const [capturing, setCapturing] = useState('');
   const [saveError, setSaveError] = useState('');
+  const [invalidField, setInvalidField] = useState('');
   const [saving, setSaving] = useState(false);
   const requestNumber = useRef(0);
   const mounted = useRef(true);
@@ -56,7 +53,27 @@ export default function Settings({ initialTab, initialTask, prefs, updatePrefs, 
   const connection = connections[identity];
   const keyEdit = keyEdits[identity] || { apiKey: '', clearKey: false };
   const conflicts = shortcutConflicts(draft.hotkeys);
-  const set = (name, value) => { setSaveError(''); setDraft(previous => ({ ...previous, [name]: value })); };
+  function set(name, value) {
+    setSaveError('');
+    setInvalidField('');
+    setDraft(previous => {
+      if (name === 'logCleanupEnabled' && !value && numberIssue('logRetentionMonths', previous.logRetentionMonths)) {
+        return { ...previous, logCleanupEnabled: false, logRetentionMonths: appliedDraft.current.logRetentionMonths };
+      }
+      return { ...previous, [name]: value };
+    });
+  }
+  function numberField(name, help, disabled = false) {
+    const { label, min, max, step = 1 } = numericSettings[name];
+    const id = 'setting-' + name, invalid = Boolean(saveError) && invalidField === name;
+    const description = [help && id + '-help', invalid && 'settings-save-error'].filter(Boolean).join(' ');
+    return <label>{label}<input id={id} className="field-input" type="number" aria-label={label}
+      aria-invalid={invalid || undefined} aria-describedby={description || undefined}
+      min={min} max={max} step={step} disabled={disabled} value={draft[name] ?? ''}
+      onChange={event => set(name, event.target.value === '' ? '' : Number(event.target.value))} />
+      {help && <small id={id + '-help'} className="field-help">{help}</small>}
+    </label>;
+  }
   const setProfile = (which, patch) => {
     setSaveError('');
     setDraft(previous => ({ ...previous, taskProfiles: { ...previous.taskProfiles, [which]: { ...profileFor(previous, which), ...patch } } }));
@@ -93,12 +110,16 @@ export default function Settings({ initialTab, initialTask, prefs, updatePrefs, 
 
   async function save(close) {
     if (conflicts.length) { setSaveError('Resolve the shortcut conflicts before saving.'); setTab('hotkeys'); return; }
-    const ranges = { logRetentionMonths: [1, 24], zoom: [50, 200], measure: [400, 1600], goal: [0, 1000000], predictionWords: [1, 500], translationSuggestions: [1, 8], correctionSuggestions: [1, 8], rephraseSuggestions: [1, 8], contextWords: [50, 16000], tokenCap: [64, 32768], temperature: [0, 2] };
-    for (const [name, [min, max]] of Object.entries(ranges)) {
-      if (!Number.isFinite(draft[name]) || draft[name] < min || draft[name] > max) { setSaveError('Check the number fields. Every value must be within its displayed range.'); return; }
+    for (const name of Object.keys(numericSettings)) {
+      if (isWeb && name === 'logRetentionMonths') continue;
+      const issue = numberIssue(name, draft[name]);
+      if (issue) {
+        setInvalidField(name);
+        setSaveError(issue.message);
+        navigate(issue.section, name);
+        return;
+      }
     }
-    if (['translationSuggestions', 'correctionSuggestions', 'rephraseSuggestions'].some(name => !Number.isInteger(draft[name]))) { setSaveError('Suggestion counts must be whole numbers from 1 to 8.'); return; }
-    if (!Number.isInteger(draft.logRetentionMonths)) { setSaveError('Log retention must be a whole number of months from 1 to 24.'); return; }
     setSaving(true); setSaveError('');
     try {
       const update = settingsDraftChanges(appliedDraft.current, draft, prefs.taskProfiles);
@@ -147,7 +168,7 @@ export default function Settings({ initialTab, initialTask, prefs, updatePrefs, 
         <p className="notice-copy">Logs help diagnose problems and understand how WRAITER is used. They record settings changes, panels and windows opening or closing, document operations, and errors. Detected crashes and hangs also produce a local diagnostic report with recent activity and technical context.</p>
         <p className="small-muted">Logs stay on this computer. Typing, manuscript text, chats, document names and paths, credentials, and free-text setting values are excluded.</p>
         <label className="check-label"><input id="setting-logCleanupEnabled" type="checkbox" checked={draft.logCleanupEnabled} onChange={event => set('logCleanupEnabled', event.target.checked)} />Automatically delete old logs</label>
-        <div className="form-grid"><NumberField id="logRetentionMonths" label="Keep logs for (months)" value={draft.logRetentionMonths} min={1} max={24} disabled={!draft.logCleanupEnabled} onChange={value => set('logRetentionMonths', value)} help="1–24 calendar months. The default is one month." /></div>
+        <div className="form-grid">{numberField('logRetentionMonths', '1–24 calendar months. The default is one month.', !draft.logCleanupEnabled)}</div>
         <p className="small-muted">Cleanup runs when WRAITER starts, every hour while it is open, and when you apply a cleanup change. With cleanup turned off, logs are kept until you turn it on again. Use Apply or Save settings to confirm changes.</p>
         <button id="setting-logFolder" type="button" className="secondary-button" onClick={async () => { try { await api.openLogFolder(); } catch (error) { setSaveError(errorText(error)); } }} title="Open WRAITER’s diagnostic log folder."><FolderOpen size={15} />Open log folder</button>
         {logStatus && <p className="small-muted" style={{ overflowWrap: 'anywhere' }}>{logStatus.directory}</p>}
@@ -168,7 +189,7 @@ export default function Settings({ initialTab, initialTask, prefs, updatePrefs, 
           </select>
           <p className="small-muted">Restoring opens your last active tab, including unnamed drafts. Starting clean keeps those drafts in File → Open recent.</p>
         </>}
-        <NumberField id="goal" label="Session word target" value={draft.goal} min={0} max={1000000} onChange={value => set('goal', value)} help="Set 0 for no target." />
+        {numberField('goal', 'Set 0 for no target.')}
       </>}
       {tab === 'local' && <div id="setting-localLibrary" tabIndex={-1}><LocalModels notify={notify} onAssign={(which, model) => setProfile(which, { provider: 'local', baseUrl: '', model })} /></div>}
       {tab === 'grammar' && <><h3>Spelling and grammar</h3>
@@ -193,8 +214,8 @@ export default function Settings({ initialTab, initialTask, prefs, updatePrefs, 
         <div className="theme-options" id="setting-theme" tabIndex={-1} role="group" aria-label="Interface theme">{[['paper', 'Light', Sun], ['dark', 'Dark', Moon], ['contrast', 'High contrast', Contrast]].map(([value, label, Icon]) => <button key={value} type="button" className={'theme-option ' + value + (draft.theme === value ? ' selected' : '')} aria-pressed={draft.theme === value} onClick={() => set('theme', value)}><div aria-hidden="true"><span /><span /><span /></div><label><Icon size={14} />{label}{draft.theme === value && <Check size={14} />}</label></button>)}</div>
         <label className="field-label" htmlFor="setting-pageMode">Document view</label><select id="setting-pageMode" className="field-input" aria-label="Document view" value={draft.pageMode || 'continuous'} onChange={event => set('pageMode', event.target.value)}><option value="continuous">Continuous — infinite page (default)</option><option value="pages">Divided pages</option></select><p className="small-muted">Divided pages follow the manuscript’s font and column width. Insert a page break from the Insert menu{draft.hotkeys.pageBreak ? ` or with ${formatShortcut(draft.hotkeys.pageBreak)}` : ''}.</p>
         <div className="form-grid">
-          <NumberField id="zoom" label="Document zoom (%)" value={draft.zoom} min={50} max={200} step={5} onChange={value => set('zoom', value)} help="50–200%. Changes the on-screen size only." />
-          <NumberField id="measure" label="Text column width (px)" value={draft.measure} min={400} max={1600} step={20} onChange={value => set('measure', value)} help="400–1600 px before zoom." />
+          {numberField('zoom', '50–200%. Changes the on-screen size only.')}
+          {numberField('measure', '400–1600 px before zoom.')}
         </div>
         <label className="check-label"><input id="setting-showFormattingMarks" type="checkbox" checked={!!draft.showFormattingMarks} onChange={event => set('showFormattingMarks', event.target.checked)} />Show spaces, tabs and paragraph marks</label>
         <p className="small-muted">Use the document toolbar to set the actual font, size, colour, line spacing, and paragraph formatting. Those choices are saved with your manuscript.</p>
@@ -260,17 +281,17 @@ export default function Settings({ initialTab, initialTask, prefs, updatePrefs, 
         <label className="check-label"><input id="setting-continuous" type="checkbox" checked={!!draft.continuous} onChange={event => set('continuous', event.target.checked)} />Suggest automatically after a writing pause</label>
         <h3>Selection suggestions</h3>
         <div className="form-grid">
-          <NumberField id="translationSuggestions" label="Translation suggestions" value={draft.translationSuggestions} min={1} max={8} onChange={value => set('translationSuggestions', value)} />
-          <NumberField id="correctionSuggestions" label="Correction suggestions" value={draft.correctionSuggestions} min={1} max={8} onChange={value => set('correctionSuggestions', value)} />
-          <NumberField id="rephraseSuggestions" label="Rephrasing suggestions" value={draft.rephraseSuggestions} min={1} max={8} onChange={value => set('rephraseSuggestions', value)} />
+          {numberField('translationSuggestions')}
+          {numberField('correctionSuggestions')}
+          {numberField('rephraseSuggestions')}
         </div>
         <p className="small-muted">Aim for 1–8 alternatives for the selected text. The model may offer fewer useful choices. Corrections stay limited to spelling, punctuation, and grammar.</p>
         <h3>Continuations and model controls</h3>
         <div className="form-grid">
-          <NumberField id="predictionWords" label="Suggestion length (words)" value={draft.predictionWords} min={1} max={500} onChange={value => set('predictionWords', value)} help="1–500 words for continuations, including retries." />
-          <NumberField id="contextWords" label="Context budget (words)" value={draft.contextWords} min={50} max={16000} step={50} onChange={value => set('contextWords', value)} help="50–16,000 words of manuscript before the cursor. References have a separate limit." />
-          <NumberField id="tokenCap" label="Maximum output tokens" value={draft.tokenCap} min={64} max={32768} step={64} onChange={value => set('tokenCap', value)} help="64–32,768. Caps the output requested from a model." />
-          <NumberField id="temperature" label="Temperature" value={draft.temperature} min={0} max={2} step={0.05} onChange={value => set('temperature', value)} help="0–2. Lower values give more predictable suggestions." />
+          {numberField('predictionWords', '1–500 words for continuations, including retries.')}
+          {numberField('contextWords', '50–16,000 words of manuscript before the cursor. References have a separate limit.')}
+          {numberField('tokenCap', '64–32,768. Caps the output requested from a model.')}
+          {numberField('temperature', '0–2. Lower values give more predictable suggestions.')}
           {!isWeb && <label>Ollama completion mode<select id="setting-ollamaMode" className="field-input" value={draft.ollamaMode || 'auto'} onChange={event => set('ollamaMode', event.target.value)}><option value="auto">Automatic model detection</option><option value="guided">Guided / instruction model</option><option value="raw">Raw / base model</option></select></label>}
         </div>
         <label className="check-label"><input id="setting-allowReasoning" type="checkbox" checked={!!draft.allowReasoning} onChange={event => set('allowReasoning', event.target.checked)} />Allow additional model reasoning when supported</label>
@@ -300,12 +321,14 @@ export default function Settings({ initialTab, initialTask, prefs, updatePrefs, 
           }} title={capturing === command ? "Press the key combination you want to assign." : "Click, then press a key combination to assign this shortcut."}>{capturing === command ? 'Press shortcut…' : formatShortcut(draft.hotkeys[command])}</button>
           <span className="hotkey-actions"><button type="button" className="icon-button" aria-label={'Reset ' + HOTKEY_LABELS[command]} title={'Reset to ' + formatShortcut(defaultKey)} onClick={() => set('hotkeys', { ...draft.hotkeys, [command]: defaultKey })}><RotateCcw size={14} /></button><button type="button" className="icon-button" aria-label={'Unassign ' + HOTKEY_LABELS[command]} title="Unassign shortcut" onClick={() => set('hotkeys', { ...draft.hotkeys, [command]: '' })}><X size={14} /></button></span>
         </div>)}</div>
-        {!!conflicts.length && <div className="connection-status error" role="alert"><span>{conflicts.join('\n')}</span></div>}
         <button type="button" className="secondary-button" onClick={() => { set('hotkeys', { ...DEFAULT_HOTKEYS }); setCapturing(''); }} title="Reset every keyboard shortcut to WRAITER’s defaults in this settings draft."><RotateCcw size={14} />Restore all default shortcuts</button>
       </>}
       </div>
     </div>
-    {saveError && <div className="connection-status error" role="alert"><Info size={15} /><span>{saveError}</span></div>}
+    {!!conflicts.length && <div className="connection-status error settings-conflicts" role="alert"><Info size={15}/><span>{conflicts.join('\n')}</span>
+      {tab !== 'hotkeys' && <button className="text-button" onClick={() => navigate('hotkeys', 'shortcuts')}>Review shortcuts</button>}
+    </div>}
+    {saveError && <div id="settings-save-error" className="connection-status error" role="alert"><Info size={15} /><span>{saveError}</span></div>}
     <div className="modal-footer"><button type="button" className="secondary-button" disabled={saving} onClick={onClose}>Cancel</button><button type="button" className="secondary-button" disabled={saving || !!conflicts.length} onClick={() => save(false)} title="Save the settings and keep this dialog open.">Apply</button><button type="button" className="primary-button" disabled={saving || !!conflicts.length} onClick={() => save(true)} title="Save the settings and close this dialog.">{saving ? <LoaderCircle size={14} className="spin" /> : <Check size={14} />}Save settings</button></div>
   </Modal>;
 }

@@ -1,5 +1,6 @@
 const { hash, DEFAULT_SUGGESTION_COUNTS } = require('./core.cjs');
 const { connectionTasks } = require('../src/connection-settings.js');
+const { numericSettings } = require('../src/settings-catalog.js');
 const TASKS = connectionTasks.map(([id]) => id);
 const PROVIDERS = ['ollama', 'openai', 'anthropic', 'compatible', 'codex', 'claude', 'local'];
 const { defaultHotkeys } = require('../src/keyboard-defaults.js');
@@ -44,8 +45,8 @@ function validateSettings(update) {
   const strings = ['provider', 'baseUrl', 'model', 'codexPath', 'claudePath', 'theme', 'font', 'language', 'nativeLanguage', 'ollamaMode', 'pageMode'];
   for (const key of strings) if (key in allowed && (typeof allowed[key] !== 'string' || allowed[key].length > 4000)) throw new Error(`Invalid ${key} preference.`);
   for (const key of ['logCleanupEnabled', 'logNativeCrashDumps', 'setupComplete', 'tutorialComplete', 'enabled', 'continuous', 'spellcheck', 'allowReasoning', 'showRowNumbers', 'showPageNumbers', 'showParagraphNumbers', 'showFormattingMarks', 'localGrammar', 'aiGrammar', 'smartPunctuation']) if (key in allowed && typeof allowed[key] !== 'boolean') throw new Error(`Invalid ${key} preference.`);
-  const ranges = { logRetentionMonths: [1, 24], predictionWords: [1, 500], translationSuggestions: [1, 8], correctionSuggestions: [1, 8], rephraseSuggestions: [1, 8], contextWords: [50, 16000], tokenCap: [64, 32768], temperature: [0, 2], fontSize: [8, 96], lineHeight: [1, 3], measure: [400, 1600], zoom: [50, 200], goal: [0, 1000000] };
-  for (const [key, [min, max]] of Object.entries(ranges)) if (key in allowed && (!Number.isFinite(allowed[key]) || allowed[key] < min || allowed[key] > max)) throw new Error(`Invalid ${key} preference.`);
+  const ranges = { ...numericSettings, fontSize: { min: 8, max: 96 }, lineHeight: { min: 1, max: 3 } };
+  for (const [key, { min, max }] of Object.entries(ranges)) if (key in allowed && (!Number.isFinite(allowed[key]) || allowed[key] < min || allowed[key] > max)) throw new Error(`Invalid ${key} preference.`);
   for (const key of ['translationSuggestions', 'correctionSuggestions', 'rephraseSuggestions']) if (key in allowed && !Number.isInteger(allowed[key])) throw new Error('Suggestion counts must be whole numbers from 1 to 8.');
   if ('logRetentionMonths' in allowed && !Number.isInteger(allowed.logRetentionMonths)) throw new Error('Log retention must be a whole number of months from 1 to 24.');
   if ('provider' in allowed && !PROVIDERS.includes(allowed.provider)) throw new Error('Unknown provider.');
