@@ -14,6 +14,7 @@ const paragraph = text => ({ type: 'paragraph', content: [{ type: 'text', text }
   const project = { format: 'wraiter', version: 1, id: 'coverage-ui', title: 'PRIVATE TITLE', language: 'en-US', documentStyle: { fontFamily: 'Cambria', fontSize: 12, lineHeight: 1.5 }, notes: 'PRIVATE NOTES', style: 'PRIVATE VOICE', references: [], snapshots: [], comments: [], chapters: [
     { id: 'first', title: 'First chapter', content: { type: 'doc', content: [
       paragraph('She walkd home. Her boots was wet. A quiet morning followed.'), paragraph('The lmap blinked.'),
+      paragraph('The lamps is lit,, but the doors was shut and the windows was open on Tues at Noon.'),
       ...Array.from({ length: 60 }, (_, i) => paragraph(i === 45 ? 'A distsant bell rang.' : 'The room number ' + (i + 1) + ' was quiet.'))
     ] } },
     { id: 'second', title: 'Second chapter', content: { type: 'doc', content: [paragraph('He walkd outside.'), paragraph('No errors in this sentence.')] } }
@@ -33,12 +34,14 @@ const paragraph = text => ({ type: 'paragraph', content: [{ type: 'text', text }
     requests.push(passages);
     assert.ok(passages.length <= 6 && passages.every(p => p.text.length <= 4000) && passages.reduce((n, p) => n + p.text.length, 0) <= 12000);
     assert.ok(!body.includes('PRIVATE'));
-    const corrections = { walkd: 'walked', lmap: 'lamp', distsant: 'distant', was: 'were' };
+    const corrections = { walkd: ['walked', 'spelling'], lmap: ['lamp', 'spelling'], distsant: ['distant', 'spelling'],
+      was: ['were', 'agreement-tense'], is: ['are', 'agreement-tense'], ',,': [',', 'punctuation'], Tues: ['Tues.', 'spelling'], Noon: ['noon', 'capitalization'] };
     // The provider omits both original findings when the first paragraph is rechecked.
     const findings = passages.flatMap(p => p.text.includes('sunny morning') ? [] :
-      [...p.text.matchAll(/\b(walkd|lmap|distsant|(?<=boots )was)\b/g)].map(match => ({
-        passageId: p.id, start: match.index, end: match.index + match[0].length, original: match[0], replacement: corrections[match[0]],
-        category: match[0] === 'was' ? 'agreement-tense' : 'spelling', severity: 'definite', reason: 'Check “' + match[0] + '”.'
+      [...p.text.matchAll(/\b(walkd|lmap|distsant|(?<=(?:boots|doors|windows) )was|(?<=lamps )is|Tues(?!\.)|Noon)\b|,,/g)]
+      .filter(match => match[0] !== 'Noon' || !p.text.includes('lit, but')).map(match => ({
+        passageId: p.id, start: match.index, end: match.index + match[0].length, original: match[0], replacement: corrections[match[0]][0],
+        category: corrections[match[0]][1], severity: 'definite', reason: 'Check “' + match[0] + '”.'
       })));
     const reply = () => { if (!res.destroyed) res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ findings }) } }] })); };
     if (gated) held.push(reply); else reply();
@@ -59,7 +62,7 @@ const paragraph = text => ({ type: 'paragraph', content: [{ type: 'text', text }
     page = await app.firstWindow(); page.on('pageerror', error => errors.push(error.message)); page.setDefaultTimeout(10000);
     const editor = page.getByRole('textbox', { name: 'Manuscript editor', exact: true }); await editor.waitFor();
     const hints = page.locator('.ai-grammar-hint'), word = hints.filter({ hasText: 'walkd' }), lamp = hints.filter({ hasText: 'lmap' });
-    const agreement = hints.filter({ hasText: /^was$/ });
+    const agreement = editor.locator('p').filter({ hasText: 'morning followed.' }).locator('.ai-grammar-hint').filter({ hasText: /^was$/ });
     await waitFor(() => held.length > 0, 'automatic proofreading before any interaction');
     assert.equal(requests[0].length, 6, 'The first request batches multiple paragraphs without an edit or focus gesture');
     assert.equal(await editor.evaluate(el => el.editor.state.doc.textContent), project.chapters[0].content.content.map(p => p.content[0].text).join(''));
@@ -117,6 +120,52 @@ const paragraph = text => ({ type: 'paragraph', content: [{ type: 'text', text }
     assert.equal(await agreement.count(), 0, 'Changing the subject clears the stale agreement correction');
     assert.equal(await word.getAttribute('data-ai-grammar-id'), retainedId);
     await waitFor(async () => /finished/i.test(await page.locator('.ai-grammar-status').innerText()), 'rechecking the corrected agreement');
+
+    const cluster = editor.locator('p').filter({ hasText: 'the windows was open' });
+    const marks = cluster.locator('.ai-grammar-hint'), verbs = marks.filter({ hasText: /^was$/ });
+    const comma = marks.filter({ hasText: /^,,$/ }), noon = marks.filter({ hasText: 'Noon' }), abbreviation = marks.filter({ hasText: 'Tues' });
+    const idOf = mark => mark.getAttribute('data-ai-grammar-id');
+    const secondVerbId = await idOf(verbs.nth(1)), commaId = await idOf(comma), noonId = await idOf(noon);
+    await editor.evaluate((el, id) => {
+      el.missingNeighbor = false;
+      el.checkNeighbor = () => { if (!el.querySelector('[data-ai-grammar-id="' + id + '"]')) el.missingNeighbor = true; };
+      el.editor.on('transaction', el.checkNeighbor);
+    }, secondVerbId);
+    const review = page.getByRole('dialog', { name: /^AI (grammar|spelling) suggestion$/ });
+    async function act(mark, action) { await mark.click(); await review.getByRole('button', { name: action }).click(); }
+    gated = true;
+    const beforeIgnore = requests.length, beforeText = await cluster.innerText();
+    await act(verbs.first(), 'Ignore');
+    assert.equal(await cluster.innerText(), beforeText);
+    assert.equal(await verbs.count(), 1);
+    assert.equal(await idOf(verbs), secondVerbId);
+    await pause(900);
+    assert.equal(requests.length, beforeIgnore, 'Ignore needs no provider request');
+
+    await act(marks.filter({ hasText: /^is$/ }), 'Apply suggestion');
+    await waitFor(() => held.length > 0, 'provider holding the changed sentence for recheck');
+    assert.equal(await idOf(comma), commaId);
+    assert.equal(await idOf(verbs), secondVerbId);
+    await act(comma, 'Apply suggestion');
+    assert.match(await cluster.innerText(), /lamps are lit, but/);
+    assert.equal(await comma.count(), 0);
+    await act(abbreviation, 'Apply suggestion');
+    assert.match(await cluster.innerText(), /on Tues\. at Noon/);
+    assert.equal(await idOf(noon), noonId, 'A contextual hint remains usable pending the check of its new sentence');
+    held.shift()();
+    await waitFor(() => held.length > 0, 'provider holding the recheck of the second correction');
+    assert.equal(await verbs.count(), 1, 'A late result cannot undo Ignore or restore a resolved neighbor');
+    assert.equal(await abbreviation.count(), 0, 'An old reply cannot restore a fix that only appended punctuation');
+    assert.equal(await idOf(noon), noonId, 'A response for the older sentence cannot withdraw the current hint');
+    gated = false; held.shift()();
+    await waitFor(async () => /finished/i.test(await page.locator('.ai-grammar-status').innerText()), 'updated sentence checked');
+    assert.equal(await noon.count(), 0, 'A completed check can withdraw an unconfirmed contextual hint');
+    assert.equal(await idOf(verbs), secondVerbId);
+    assert.equal(await editor.evaluate(el => { el.editor.off('transaction', el.checkNeighbor); return el.missingNeighbor; }), false,
+      'The surviving occurrence stayed painted through every editor transaction');
+    await act(verbs, 'Apply suggestion');
+    assert.match(await editor.innerText(), /the doors was shut and the windows were open/);
+    await waitFor(async () => /finished/i.test(await page.locator('.ai-grammar-status').innerText()), 'last correction checked');
     const afterScan = requests.length; await pause(1500); assert.equal(requests.length, afterScan, 'An unchanged manuscript is not continuously rechecked');
     await page.getByRole('button', { name: /Second chapter/ }).first().click();
     await word.waitFor(); assert.equal(await editor.innerText(), 'He walkd outside.\n\nNo errors in this sentence.');
@@ -149,8 +198,8 @@ const paragraph = text => ({ type: 'paragraph', content: [{ type: 'text', text }
     await editor.evaluate(el => el.editor.commands.insertContentAt(el.editor.state.doc.content.size - 1, ' More walkd errors.'));
     await pause(900); assert.equal(requests.length, stopped, 'Opt-out stops automatic requests');
     assert.deepEqual(errors, []);
-    await fs.writeFile(path.join(output, 'ai-grammar-coverage-results.json'), JSON.stringify({ passed: true, packaged: !!process.env.WRAITER_EXECUTABLE, requests: requests.length, profile, checks: ['automatic multi-paragraph scan', 'late response survives unrelated sentence edit and position shifts', 'hints persist outside their sentence', 'subject edit invalidates stale hint', 'inactive chapter coverage', 'unchanged manuscript/chapter cache', 'real multiline paste', 'progress', 'opt-out'] }, null, 2));
-    console.log('AI grammar automatic manuscript coverage, late result mapping, sentence invalidation, persistent hints, pasted paragraphs, stable cache, progress and opt-out passed.');
+    await fs.writeFile(path.join(output, 'ai-grammar-coverage-results.json'), JSON.stringify({ passed: true, packaged: !!process.env.WRAITER_EXECUTABLE, requests: requests.length, profile, checks: ['automatic multi-paragraph scan', 'late response survives unrelated sentence edit and position shifts', 'hints persist outside their sentence', 'subject edit invalidates stale hint', 'consecutive fixes while recheck is pending', 'occurrence-specific Ignore without a request', 'late and current responses reconcile with remaining underlines', 'inactive chapter coverage', 'unchanged manuscript/chapter cache', 'real multiline paste', 'progress', 'opt-out'] }, null, 2));
+    console.log('AI grammar coverage, consecutive Apply and Ignore with a delayed provider, stale responses, cache, paste and opt-out passed.');
   } catch (error) {
     console.error('Coverage diagnostics:', { requests: requests.map(passages => passages.map(p => p.text.slice(0, 90))), status: await page?.locator('.ai-grammar-status').innerText().catch(() => ''), errors }); throw error;
   } finally {

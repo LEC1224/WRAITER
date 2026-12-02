@@ -9,6 +9,7 @@ import { suggestText, trackModeKey } from './tracked-editor.js';
 import { updateHintDecorations } from './grammar-decorations.js';
 
 export const aiGrammarKey = new PluginKey('aiGrammar');
+export const appliedAIGrammarHint = new PluginKey('appliedAIGrammarHint');
 
 // Passages are non-overlapping and ordered by document position. Keep only
 // hints outside checked passages without comparing every hint with every block.
@@ -72,9 +73,14 @@ function paragraphData(node) {
   let data = paragraphCache.get(node);
   if (!data) {
     const text = node.textBetween(0, node.content.size, '', '\n');
+    const revisions = [];
     let supported = !node.type.spec.code;
-    node.forEach(child => { if ((!child.isText && child.type.name !== 'hardBreak') || child.marks.some(mark => mark.type.name === 'trackedChange')) supported = false; });
-    data = { text, supported, sentences: null }; paragraphCache.set(node, data);
+    node.forEach((child, from) => {
+      if (!child.isText && child.type.name !== 'hardBreak') supported = false;
+      const mark = child.marks.find(mark => mark.type.name === 'trackedChange');
+      if (mark) revisions.push({ from, to: from + child.nodeSize, kind: mark.attrs.kind });
+    });
+    data = { text, supported, revisions, sentences: null }; paragraphCache.set(node, data);
   }
   return data;
 }
@@ -96,13 +102,17 @@ function contextInText(text, ranges, from, to, offset) {
   return { from: offset + start, to: offset + end, text: text.slice(start, end) };
 }
 
+function insideWord(text, offset) {
+  return /[\p{L}\p{M}\p{N}\p{Pc}\u200c\u200d][-'’‐‑]?$/u.test(text.slice(0, offset)) &&
+    /^[-'’‐‑]?[\p{L}\p{M}\p{N}\p{Pc}\u200c\u200d]/u.test(text.slice(offset));
+}
+
 // A standalone misspelling depends on the word and its boundaries. Real-word
 // mix-ups and phrase-level spelling fixes still need their sentence.
 function spellingWord(text, from, to, offset) {
   const original = text.slice(from, to);
   if (!/^[\p{L}\p{M}]+(?:[-'’‐‑][\p{L}\p{M}]+)*$/u.test(original)) return null;
-  if (/[\p{L}\p{M}\p{N}\p{Pc}\u200c\u200d][-'’‐‑]?$/u.test(text.slice(0, from)) ||
-      /^[-'’‐‑]?[\p{L}\p{M}\p{N}\p{Pc}\u200c\u200d]/u.test(text.slice(to))) return null;
+  if (insideWord(text, from) || insideWord(text, to)) return null;
   return { from: offset + from, to: offset + to, text: original, word: true };
 }
 
@@ -120,20 +130,43 @@ export function grammarContext(doc, from, to, blocks, word = false) {
   }
   const data = paragraphData(node);
   if (!data.supported) return null;
-  if (word) return spellingWord(data.text, from - start, to - start, start);
-  return contextInText(data.text, sentencesFor(data), from - start, to - start, start);
+  const context = word ? spellingWord(data.text, from - start, to - start, start)
+    : contextInText(data.text, sentencesFor(data), from - start, to - start, start);
+  if (!context || !data.revisions.length) return context;
+  // An existing underline can survive a tracked correction elsewhere. The
+  // target must be unmarked, and a mark-only edit can still change its meaning.
+  const revisions = [];
+  for (const range of data.revisions) {
+    const left = start + range.from, right = start + range.to;
+    if (left >= context.to) break;
+    if (right <= context.from) continue;
+    if (left < to && from < right) return null;
+    revisions.push([Math.max(left, context.from) - context.from, Math.min(right, context.to) - context.from, range.kind]);
+  }
+  if (revisions.length) context.revisions = JSON.stringify(revisions);
+  return context;
 }
 
 // A result is attached to its original occurrence, never found again by text search.
 export function mapGrammarHint(hint, tr, blocks) {
   if (!hint || !tr.docChanged) return hint;
+  const applied = tr.getMeta?.(appliedAIGrammarHint);
+  if (applied && hint.from < applied.to && applied.from < hint.to) return null;
   const context = hint.context || grammarContext(tr.before, hint.from, hint.to);
   if (!context) return null;
   const from = tr.mapping.mapResult(hint.from, 1), to = tr.mapping.mapResult(hint.to, -1);
-  const start = tr.mapping.mapResult(context.from, 1), end = tr.mapping.mapResult(context.to, -1);
-  if ([from, to, start, end].some(result => result.deletedAcross) || from.pos >= to.pos) return null;
+  if (from.deletedAcross || to.deletedAcross || from.pos >= to.pos) return null;
   const next = grammarContext(tr.doc, from.pos, to.pos, blocks, context.word);
-  if (!next || next.from !== start.pos || next.to !== end.pos || next.text !== context.text || next.text.slice(from.pos - next.from, to.pos - next.from) !== hint.original) return null;
+  if (!next || next.text.slice(from.pos - next.from, to.pos - next.from) !== hint.original) return null;
+  const start = tr.mapping.mapResult(context.from, 1), end = tr.mapping.mapResult(context.to, -1);
+  if (start.deletedAcross || end.deletedAcross || next.from !== start.pos || next.to !== end.pos || next.text !== context.text || next.revisions !== context.revisions) {
+    // A reviewed correction can change the sentence around another target.
+    // Keep that exact occurrence actionable until its new context is checked.
+    if (!applied || context.word ||
+        insideWord(context.text, hint.from - context.from) !== insideWord(next.text, from.pos - next.from) ||
+        insideWord(context.text, hint.to - context.from) !== insideWord(next.text, to.pos - next.from)) return null;
+    return { ...hint, from: from.pos, to: to.pos, context: next, needsConfirmation: true };
+  }
   return from.pos === hint.from && to.pos === hint.to && next.from === context.from && next.to === context.to ? hint : { ...hint, from: from.pos, to: to.pos, context: next };
 }
 
@@ -148,7 +181,7 @@ export function inlineGrammarPassages({ doc }) {
     if (!node.isTextblock) return;
     paragraph++;
     const data = paragraphData(node);
-    if (!data.supported) return false;
+    if (!data.supported || data.revisions.length) return false;
     const add = (start, end) => {
       const text = data.text.slice(start, end);
       if (text.trim().length < 3) return;
@@ -201,7 +234,8 @@ export function inlineGrammarFindings(result, passage) {
     // A moved finding must not collide with a new finding at its old position.
     hints.push({ id: `ai-${++findingSequence}`, from: passage.from + item.start, to: passage.from + item.end,
       original: item.original, replacement: item.replacement, reason: typeof item.reason === 'string' ? item.reason.trim().slice(0, 800) : '', category: item.category, severity: item.severity,
-      context: word || contextInText(passage.text, sentences ??= sentenceRanges(passage.text), item.start, item.end, passage.from) });
+      context: word || contextInText(passage.text, sentences ??= sentenceRanges(passage.text), item.start, item.end, passage.from),
+      needsConfirmation: !!item.needsConfirmation });
   }
   return hints;
 }
@@ -237,7 +271,7 @@ export function grammarMenuPreview({ original, replacement }) {
 
 export function aiGrammarTransaction(state, hint) {
   if (!hint || !aiGrammarKey.getState(state)?.hints.includes(hint) || hint.to > state.doc.content.size || state.doc.textBetween(hint.from, hint.to, '', '\n') !== hint.original) throw new Error('This passage changed. Wait for a fresh grammar check.');
-  return grammarCorrectionTransaction(state, hint, `Apply AI ${aiHintKind(hint.category)} hint`);
+  return grammarCorrectionTransaction(state, hint, `Apply AI ${aiHintKind(hint.category)} hint`).setMeta(appliedAIGrammarHint, hint);
 }
 
 // Both local and AI suggestions must preserve marks, comments, tracked edits

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Mapping } from '@tiptap/pm/transform';
-import { aiGrammarKey, inlineGrammarPassages, inlineGrammarFindings, mapGrammarHint, aiGrammarTransaction, outsideCheckedPassages } from './ai-grammar.js';
+import { aiGrammarKey, appliedAIGrammarHint, inlineGrammarPassages, inlineGrammarFindings, mapGrammarHint, aiGrammarTransaction, outsideCheckedPassages } from './ai-grammar.js';
 import { readParsedDocument } from './document-cache.js';
 
 const errorText = error => String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
@@ -77,7 +77,7 @@ export default function useInlineGrammar({ editor, api, prefs, projectId, chapte
         if (hidden.has(key) || (result.length && hint.from < result.at(-1).to)) continue;
         const retained = existing.get(key);
         if (!retained) result.push(hint);
-        else if (retained.reason === hint.reason && retained.category === hint.category && retained.severity === hint.severity) result.push(retained);
+        else if (retained.reason === hint.reason && retained.category === hint.category && retained.severity === hint.severity && retained.needsConfirmation === hint.needsConfirmation) result.push(retained);
         else result.push({ ...hint, id: retained.id });
       }
       if (previous.length !== result.length || result.some((hint, i) => hint !== previous[i]))
@@ -126,10 +126,11 @@ export default function useInlineGrammar({ editor, api, prefs, projectId, chapte
         if (!passage || hint.from < passage.from || hint.to > passage.to) continue;
         const key = keyFor(chapterId, passage), entry = cache.current.get(key);
         if (!entry && shown.has(key)) continue; // Already painted, but evicted from the bounded cache.
+        if (hint.needsConfirmation && entry?.checked) continue;
         const start = hint.from - passage.from, end = hint.to - passage.from;
         if (entry?.findings.some(item => item.start < end && start < item.end)) continue;
-        const { original, replacement, category, severity, reason } = hint;
-        cacheFindings(key, [...(entry?.findings || []), { start, end, original, replacement, category, severity, reason }], !!entry?.checked);
+        const { original, replacement, category, severity, reason, needsConfirmation } = hint;
+        cacheFindings(key, [...(entry?.findings || []), { start, end, original, replacement, category, severity, reason, needsConfirmation }], !!entry?.checked);
       }
     }
     function refresh(all) {
@@ -201,7 +202,7 @@ export default function useInlineGrammar({ editor, api, prefs, projectId, chapte
         passages.push(p); texts.add(p.text); size += p.text.length;
       }
       if (editor.view.composing) { schedule(400); return; }
-      const request = { id: crypto.randomUUID(), source, passages, mapping: new Mapping() }; active = request;
+      const request = { id: crypto.randomUUID(), source, passages, mapping: new Mapping(), appliedRanges: [] }; active = request;
       currentBatches = source.id === chapterId ? currentBatches + 1 : 0;
       if (source.id === chapterId) lastActivePassages = new Set(passages.map(p => p.id));
       notice('checking');
@@ -216,15 +217,17 @@ export default function useInlineGrammar({ editor, api, prefs, projectId, chapte
           const key = keyFor(source.id, passage);
           const fresh = (result.findings || []).filter(item => item.passageId === passage.id);
           const known = cache.current.get(key)?.findings || [];
-          const findings = [...fresh, ...known.filter(old => !fresh.some(item => item.start < old.end && old.start < item.end))];
+          const findings = [...fresh, ...known.filter(old => !old.needsConfirmation && !fresh.some(item => item.start < old.end && old.start < item.end))];
           cacheFindings(key, findings, true);
           completed.add(key);
           if (source.id === chapterId) shown.add(key);
           if (source.id === chapterId) {
-            let hints = hintsFor(passage, findings);
             const mapped = { before: source.doc, doc: editor.state.doc, docChanged: source.doc !== editor.state.doc, mapping: request.mapping };
-            hints = hints.map(h => mapGrammarHint(h, mapped)).filter(Boolean);
-            accepted.push(...hints);
+            for (const hint of hintsFor(passage, findings)) {
+              if (request.appliedRanges.some(range => hint.from < range.to && range.from < hint.to)) continue;
+              const current = mapGrammarHint(hint, mapped);
+              if (current) accepted.push(current);
+            }
           }
         }
         resultsChanged = true;
@@ -246,7 +249,17 @@ export default function useInlineGrammar({ editor, api, prefs, projectId, chapte
         const saved = ignored.current.get(ignoredKey);
         if (saved?.doc === tr.before) ignored.current.set(ignoredKey, { doc: tr.doc, hints: saved.hints.map(h => mapGrammarHint(h, tr)).filter(Boolean) });
         // Keep only position maps, rather than every intermediate document.
-        if (active?.source.id === chapterId) active.mapping.appendMapping(tr.mapping);
+        if (active?.source.id === chapterId) {
+          const applied = tr.getMeta(appliedAIGrammarHint);
+          if (applied) {
+            // Some fixes only add text beside the original. A reply for the
+            // older document must not offer that same occurrence again.
+            const toRequest = active.mapping.invert();
+            const from = toRequest.map(applied.from, 1), to = toRequest.map(applied.to, -1);
+            if (from < to) active.appliedRanges.push({ from, to });
+          }
+          active.mapping.appendMapping(tr.mapping);
+        }
       }
       setSelected(previous => previous ? live().find(h => h.id === previous.id) || null : null);
       notice(active ? 'checking' : 'waiting'); schedule();
@@ -258,11 +271,14 @@ export default function useInlineGrammar({ editor, api, prefs, projectId, chapte
       retry() { failures = 0; nextAttempt = 0; schedule(0); },
       schedule,
       pause() { if (latest.current.paused) { cancel(); notice('paused'); } else schedule(100); },
-      ignore(hint) {
-        if (!live().includes(hint)) return;
+      ignore(selected) {
+        const hints = live(), hint = hints.find(item => item.id === selected?.id);
+        if (!hint) return;
         ignored.current.set(ignoredKey, { doc: editor.state.doc, hints: [...dismissed(), hint] });
         while (ignored.current.size > 200) ignored.current.delete(ignored.current.keys().next().value);
-        publish(live().filter(item => item !== hint)); notice(active ? 'checking' : 'ready'); setSelected(null); editor.commands.focus();
+        const remaining = hints.filter(item => item !== hint);
+        editor.view.dispatch(editor.state.tr.setMeta(aiGrammarKey, remaining).setMeta('addToHistory', false));
+        setStatus(previous => ({ ...previous, count: remaining.length })); setSelected(null); editor.commands.focus();
       }
     };
     if (latest.current.paused) notice('paused'); else schedule(100);
@@ -275,8 +291,9 @@ export default function useInlineGrammar({ editor, api, prefs, projectId, chapte
   }, [editor, api, enabled, projectId, chapterId, language, signature]);
   useEffect(() => { runtime.current?.pause(); }, [paused]);
   useEffect(() => { runtime.current?.schedule(); }, [chapters]);
-  function actOnHint(hint, action) {
-    if (!enabled || paused || !editor || editor.isDestroyed || !aiGrammarKey.getState(editor.state)?.hints.includes(hint)) {
+  function actOnHint(selected, action) {
+    const hint = enabled && !paused && editor && !editor.isDestroyed && aiGrammarKey.getState(editor.state)?.hints.find(item => item.id === selected?.id);
+    if (!hint) {
       onNotice('This grammar hint is no longer available.'); return;
     }
     if (action === 'review') { setSelected(hint); return; }

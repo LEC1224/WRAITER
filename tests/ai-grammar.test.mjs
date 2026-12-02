@@ -102,6 +102,44 @@ test('another sentence can change while a hint stays, but its own subject or wor
   assert.equal(next.from, moved.hint.from + 7); assert.equal(next.context.text, 'She walkd home.');
 });
 
+test('consecutive AI corrections keep the other underlines actionable at their new positions', () => {
+  let state = stateFor([paragraph('The lamps is lit,, but the doors was shut. The roof leak.')]);
+  const [passage] = inlineGrammarPassages(state);
+  const findings = [['is', 'are'], [',,', ','], ['was', 'were'], ['leak', 'leaks']].map(([original, replacement]) => {
+    const start = passage.text.indexOf(original);
+    return { ...finding(original, replacement), passageId: passage.id, start, end: start + original.length };
+  });
+  const hints = inlineGrammarFindings({ findings }, passage);
+  state = state.apply(state.tr.setMeta(aiGrammarKey, hints));
+  for (const [index, shift] of [[0, 1], [1, 0]]) {
+    state = state.apply(aiGrammarTransaction(state, aiGrammarKey.getState(state).hints[0]));
+    const { hints: remaining, decorations } = aiGrammarKey.getState(state);
+    assert.deepEqual(remaining.map(h => h.id), hints.slice(index + 1).map(h => h.id));
+    for (const [i, hint] of remaining.entries()) {
+      assert.equal(hint.from, hints[index + 1 + i].from + shift);
+      assert.equal(state.doc.textBetween(hint.from, hint.to), hint.original);
+      assert.equal(decorations.find(hint.from, hint.to, spec => spec.hint.id === hint.id).length, 1);
+    }
+  }
+  const [verb] = aiGrammarKey.getState(state).hints;
+  assert.equal(verb.context.text, 'The lamps are lit, but the doors was shut.');
+  const start = state.doc.textContent.indexOf('doors') + 1;
+  const typed = state.apply(state.tr.insertText('door', start, start + 5));
+  assert.deepEqual(aiGrammarKey.getState(typed).hints.map(h => h.id), [hints[3].id]);
+  state = state.apply(aiGrammarTransaction(state, verb));
+  assert.equal(state.doc.textContent, 'The lamps are lit, but the doors were shut. The roof leak.');
+});
+
+test('a correction that joins words invalidates a hint on the newly joined fragment', () => {
+  let state = stateFor([paragraph('Some how it worked.')]);
+  const findings = [{ ...finding('Some ', 'Some'), start: 0, end: 5 }, { ...finding('how', 'who'), start: 5, end: 8 }];
+  const hints = inlineGrammarFindings({ findings }, inlineGrammarPassage(state));
+  state = state.apply(state.tr.setMeta(aiGrammarKey, hints));
+  state = state.apply(aiGrammarTransaction(state, hints[0]));
+  assert.equal(state.doc.textContent, 'Somehow it worked.');
+  assert.deepEqual(aiGrammarKey.getState(state).hints, []);
+});
+
 test('spelling follows the complete word as the same sentence changes, including in a late response', () => {
   const { state, hint } = publishFinding(stateFor([paragraph('She saw “hinjt” here.')]), 0, 'hinjt', 'hint', 'spelling');
   const tr = state.tr.insertText('They', 1, 4);
@@ -156,6 +194,7 @@ test('paragraph splits, joins and unsupported nodes discard only grammatically a
   assert.equal(mapGrammarHint(fragments.hint, fragments.state.tr.join(fragments.state.doc.child(0).nodeSize)), null);
   assert.equal(mapGrammarHint(original.hint, original.state.tr.setBlockType(1, 1, schema.nodes.codeBlock)), null);
   assert.equal(mapGrammarHint(original.hint, original.state.tr.addMark(original.hint.from, original.hint.to, schema.marks.trackedChange.create({ id: 'new', kind: 'delete' }))), null);
+  assert.equal(mapGrammarHint(original.hint, original.state.tr.addMark(1, 4, schema.marks.trackedChange.create({ id: 'subject', kind: 'delete' }))), null);
   assert.equal(mapGrammarHint(original.hint, original.state.tr.addMark(original.hint.from, original.hint.to, schema.marks.italic.create())), original.hint, 'Formatting alone does not change grammar');
 });
 
@@ -194,13 +233,19 @@ test('accepting a hint retains formatting and comments and is a separate undo st
   assert(undo(state, tr => { state = state.apply(tr); })); assert.equal(state.doc.textContent, 'She walkd home.');
 });
 
-test('accepting a hint respects text tracking instead of silently rewriting it', () => {
-  let state = stateFor([paragraph('She walkd home.')]);
-  const hints = inlineGrammarFindings({ findings: [finding()] }, inlineGrammarPassage(state));
+test('tracked AI corrections leave unmarked neighbors actionable without sending pending revisions', () => {
+  let state = stateFor([paragraph('She walkd home and her boots was wet.')]);
+  const passage = inlineGrammarPassage(state), start = passage.text.indexOf('was');
+  const hints = inlineGrammarFindings({ findings: [finding(), { ...finding('was', 'were'), start, end: start + 3 }] }, passage);
   state = state.apply(state.tr.setMeta(aiGrammarKey, hints).setMeta(trackModeKey, true));
   state = state.apply(aiGrammarTransaction(state, hints[0]));
+  const [neighbor] = aiGrammarKey.getState(state).hints;
+  assert.equal(neighbor.id, hints[1].id);
+  assert.deepEqual(inlineGrammarPassages(state), []);
+  state = state.apply(aiGrammarTransaction(state, neighbor));
+  assert.deepEqual(aiGrammarKey.getState(state).hints, []);
   const changes = []; state.doc.descendants(node => { if (node.isText) for (const mark of node.marks) if (mark.type.name === 'trackedChange') changes.push([node.text, mark.attrs.kind]); });
-  assert.deepEqual(changes, [['walkd', 'delete'], ['walked', 'insert']]);
+  assert.deepEqual(changes, [['walkd', 'delete'], ['walked', 'insert'], ['was', 'delete'], ['were', 'insert']]);
 });
 
 test('sentence-wide corrections retain unchanged mixed formatting and exact comment boundaries', () => {
