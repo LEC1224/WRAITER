@@ -163,7 +163,9 @@ function parseProofreadResult(raw, input, { strictLocation = false, errorsOnly =
     const edit = errorsOnly && (category === 'spelling' || category === 'wrong-word-typo')
       ? pinpointSpelling(passage.text, start, value.original, value.replacement)
       : { start, original: value.original, replacement: value.replacement };
-    candidates.push({ passageId: passage.id, ...edit, end: edit.start + edit.original.length, severity, category, reason, order: passage.order });
+    const issue = errorsOnly && Number.isInteger(value.issue) && value.issue >= 1 && value.issue <= 48 ? value.issue : undefined;
+    candidates.push({ passageId: passage.id, ...edit, end: edit.start + edit.original.length, severity, category, reason, order: passage.order,
+      ...(issue !== undefined && { issue }) });
   }
   const rank = { definite: 0, likely: 1, optional: 2 };
   candidates.sort((a, b) => a.order - b.order || a.start - b.start || rank[a.severity] - rank[b.severity] || (a.end - a.start) - (b.end - b.start));

@@ -10,14 +10,16 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
   const output = path.join(root, 'test-output'); await fs.mkdir(output, { recursive: true });
   const profile = await fs.mkdtemp(path.join(output, 'ai-grammar-ui-'));
   const now = new Date().toISOString();
+  const linkedSentence = 'I did not went home on the night';
   const project = { format: 'wraiter', version: 1, id: 'grammar-ui', title: 'Private title', language: 'en-US', documentStyle: { fontFamily: 'Cambria', fontSize: 12, lineHeight: 1.5 }, notes: 'Private notes', style: '', references: [], snapshots: [], comments: [{ id: 'c1', chapterId: 'first', text: 'Private comment', quote: 'walkd', createdAt: now, updatedAt: now, resolved: false }], chapters: [
     { id: 'first', title: 'First', content: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'She ' }, { type: 'text', text: 'walkd', marks: [{ type: 'italic' }, { type: 'commentAnchor', attrs: { id: 'c1' } }] }, { type: 'text', text: ' home.' }] }] } },
     { id: 'second', title: 'Second', content: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'A quiet morning.' }] }] } },
     { id: 'third', title: 'Third', content: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'They ' }, { type: 'text', text: 'walk', marks: [{ type: 'italic' }] }, { type: 'text', text: 'd daily.' }] }] } },
     { id: 'fourth', title: 'Fourth', content: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'The the lmap blinked..' }] }] } },
-    { id: 'fifth', title: 'Fifth', content: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Neither the handwritten notes in the blue folder nor the letter on the desk were legible.' }] }] } }
+    { id: 'fifth', title: 'Fifth', content: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Neither the handwritten notes in the blue folder nor the letter on the desk were legible.' }] }] } },
+    { id: 'sixth', title: 'Sixth', content: { type: 'doc', content: Array.from({ length: 2 }, () => ({ type: 'paragraph', content: [{ type: 'text', text: linkedSentence }] })) } }
   ] };
-  let requests = 0, promptLog = [];
+  let requests = 0, promptLog = [], releaseRecheck;
   const server = http.createServer(async (req, res) => {
     res.setHeader('content-type', 'application/json');
     if (req.method === 'GET') { res.end(JSON.stringify({ data: [{ id: 'mock-proofread' }] })); return; }
@@ -29,6 +31,11 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
     const passages = JSON.parse(prompt.slice(prompt.indexOf(marker) + marker.length)); requests++; promptLog.push(prompt);
     const findings = [];
     for (const passage of passages) {
+      if (passage.text === linkedSentence) {
+        for (const [original, replacement] of [['did', ''], ['went', 'go'], ['on', 'in']]) {
+          findings.push({ passageId: passage.id, start: passage.text.indexOf(original), original, replacement, category: 'grammar', severity: 'definite' });
+        }
+      }
       const start = passage.text.indexOf('walkd');
       if (start >= 0) findings.push({ passageId: passage.id, start, end: start + 5, original: 'walkd', replacement: 'walked', severity: 'definite', category: 'spelling', reason: 'The past tense of “walk” ends in “-ed”.' });
       if (passage.text.includes('lmap')) {
@@ -38,7 +45,9 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
       }
       if (passage.text.endsWith('desk were legible.')) findings.push({ passageId: passage.id, start: 0, end: passage.text.length, original: passage.text, replacement: passage.text.replace('were legible.', 'was legible.'), severity: 'likely', category: 'agreement-tense', reason: 'The nearer subject, “letter”, is singular.' });
     }
-    if (!res.destroyed) res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ findings }) } }] }));
+    const reply = () => { if (!res.destroyed && !res.writableEnded) res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ findings }) } }] })); };
+    if (passages.some(p => p.text === linkedSentence.replace('went', 'go'))) releaseRecheck = reply;
+    else reply();
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const baseUrl = `http://127.0.0.1:${server.address().port}/v1`;
@@ -197,6 +206,29 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
     assert.match(await popover.locator('ins').innerText(), /^Neither the handwritten notes.*desk was legible\.$/);
     assert.match(await editor.innerText(), /were legible\.$/, 'A shortened preview opens full review before changing the document');
     await popover.getByRole('button', { name: 'Close suggestion' }).click();
+    await page.getByRole('button', { name: /Sixth/ }).first().click(); await editor.click();
+    const first = editor.locator('p').nth(0).locator('.ai-grammar-hint'), second = editor.locator('p').nth(1).locator('.ai-grammar-hint');
+    const went = first.filter({ hasText: /^went$/ }), on = first.filter({ hasText: /^on$/ });
+    await went.waitFor();
+    assert.deepEqual(await first.allTextContents(), ['did', 'went', 'on']);
+    const onId = await on.getAttribute('data-ai-grammar-id');
+    assert.equal(quickFix(await menuAt(went)), 'AI grammar: went → go');
+    await choose('apply-grammar-hint');
+    await page.waitForFunction(() => document.querySelector('.manuscript p')?.textContent === 'I did not go home on the night');
+    assert.deepEqual(await first.allTextContents(), ['on'], 'Applying the verb immediately clears the related auxiliary');
+    assert.deepEqual(await second.allTextContents(), ['did', 'went', 'on'], 'An identical occurrence in another paragraph is independent');
+    assert.equal(await on.getAttribute('data-ai-grammar-id'), onId);
+    const deadline = Date.now() + 10000;
+    while (!releaseRecheck && Date.now() < deadline) await pause(40);
+    assert.ok(releaseRecheck, 'The provider is holding the recheck of the revised sentence');
+    assert.equal(quickFix(await menuAt(on)), 'AI grammar: on → in');
+    releaseRecheck(); await waitForChecks();
+    assert.equal(await on.getAttribute('data-ai-grammar-id'), onId, 'The independent preposition survives an incomplete recheck');
+    await menuAt(on); await choose('apply-grammar-hint');
+    await page.waitForFunction(() => document.querySelector('.manuscript p')?.textContent === 'I did not go home in the night');
+    await second.filter({ hasText: /^did$/ }).click();
+    await popover.getByRole('button', { name: 'Ignore' }).click();
+    assert.deepEqual(await second.allTextContents(), ['went', 'on'], 'Ignoring one alternative leaves the other available');
     await page.getByRole('button', { name: /Fourth/ }).first().click(); await editor.click(); await hint.filter({ hasText: 'lmap' }).hover({ timeout: 12000 }); await tip.waitFor();
     await setEnabled(false); await tip.waitFor({ state: 'hidden' }); assert.equal(await hint.count(), 0);
     const atOptOut = requests; await editor.locator('.local-grammar-hint').first().hover(); await pause(500);
@@ -209,5 +241,5 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
       return { selection: ed?.state.selection.toJSON(), focused: ed?.isFocused, status: document.querySelector('.ai-grammar-status')?.textContent };
     }).catch(() => null);
     console.error('Grammar test state:', { state, requests }); throw error;
-  } finally { await app?.close().catch(() => {}); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
+  } finally { releaseRecheck?.(); await app?.close().catch(() => {}); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

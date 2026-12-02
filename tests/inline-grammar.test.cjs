@@ -105,6 +105,20 @@ test('guided local checks request findings directly and size the output window f
   assert.deepEqual(item.properties.passageId.enum, ['p1']);
   assert.deepEqual(item.properties.severity.enum, ['definite', 'likely']);
   assert.ok(!item.properties.category.enum.includes('phrasing') && !item.required.includes('context'));
+  assert.ok(item.required.includes('issue'));
+});
+
+test('issue numbers identify alternatives within each passage and missing metadata uses corroborated auxiliary evidence', async () => {
+  const passages = [{ id: 'a', text: 'I did not went home on the night' }, { id: 'b', text: 'did not saw this.' }];
+  const candidates = [
+    ['a', 'did', '', undefined], ['a', 'went', 'go', undefined], ['a', 'on', 'in', 1],
+    ['b', 'did', 'Did', 1], ['b', 'saw', 'see', undefined]
+  ].map(([passageId, original, replacement, issue]) => ({ passageId, original, replacement, issue, category: 'grammar', severity: 'definite',
+    start: passages.find(p => p.id === passageId).text.indexOf(original) }));
+  const result = await runInlineProofread({ generateStructured: async () => JSON.stringify({ findings: candidates }) }, {}, '', { ...request(), passages });
+  assert.deepEqual(result.findings.map(item => item.related), [
+    [{ offset: 8, original: 'went' }], [{ offset: -8, original: 'did' }], [], [], undefined
+  ]);
 });
 
 test('sentence quotes and single-letter spelling fixes underline precisely the changed word', async () => {

@@ -5,6 +5,7 @@ import { history, undo } from '@tiptap/pm/history';
 import { editorialSchema as schema } from '../electron/editor-schema.mjs';
 import { AIGrammar, aiGrammarKey, aiHintKind, inlineGrammarPassage, inlineGrammarPassages, inlineGrammarFindings, grammarContext, mapGrammarHint, grammarHintForMenu, grammarMenuPreview, aiGrammarTransaction, outsideCheckedPassages } from '../src/ai-grammar.js';
 import { trackedEditor, trackModeKey } from '../src/tracked-editor.js';
+import inline from '../electron/inline-grammar.cjs';
 
 const plugins = () => [...AIGrammar.config.addProseMirrorPlugins(), ...trackedEditor(() => {}).config.addProseMirrorPlugins(), history()];
 const stateFor = content => EditorState.create({ schema, doc: schema.nodeFromJSON({ type: 'doc', content }), plugins: plugins() });
@@ -138,6 +139,26 @@ test('a correction that joins words invalidates a hint on the newly joined fragm
   state = state.apply(aiGrammarTransaction(state, hints[0]));
   assert.equal(state.doc.textContent, 'Somehow it worked.');
   assert.deepEqual(aiGrammarKey.getState(state).hints, []);
+});
+
+test('alternative fixes target the same occurrence even after an independent edit between them', async () => {
+  let state = stateFor([paragraph('The keys near smal doors is missing.')]);
+  const [p] = inlineGrammarPassages(state);
+  const findings = [['keys', 'key', 1], ['smal', 'small', 2], ['is', 'are', 1]].map(([original, replacement, issue]) => ({
+    passageId: p.id, start: p.text.indexOf(original), original, replacement, issue, category: 'grammar', severity: 'definite'
+  }));
+  const result = await inline.runInlineProofread({ generateStructured: async () => JSON.stringify({ findings }) }, {}, '',
+    { id: 'check-1', projectId: 'test', scope: 'selection', language: 'en-US', passages: [p] });
+  const hints = inlineGrammarFindings(result, p);
+  state = state.apply(state.tr.setMeta(aiGrammarKey, hints));
+  state = state.apply(aiGrammarTransaction(state, hints[1]));
+  const [noun, verb] = aiGrammarKey.getState(state).hints;
+  assert.deepEqual([noun.id, verb.id], [hints[0].id, hints[2].id]);
+  assert.equal(verb.from, hints[2].from + 1);
+  for (const alternative of [noun, verb]) {
+    const corrected = state.apply(aiGrammarTransaction(state, alternative));
+    assert.deepEqual(aiGrammarKey.getState(corrected).hints, []);
+  }
 });
 
 test('spelling follows the complete word as the same sentence changes, including in a late response', () => {

@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { Mapping } from '@tiptap/pm/transform';
-import { aiGrammarKey, appliedAIGrammarHint, inlineGrammarPassages, inlineGrammarFindings, mapGrammarHint, aiGrammarTransaction, outsideCheckedPassages } from './ai-grammar.js';
+import { aiGrammarKey, appliedAIGrammarHint, inlineGrammarPassages, inlineGrammarFindings, mapGrammarHint, aiGrammarTransaction, outsideCheckedPassages, touchesGrammarIssue } from './ai-grammar.js';
 import { readParsedDocument } from './document-cache.js';
 
 const errorText = error => String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 const hintKey = h => JSON.stringify([h.from, h.to, h.original, h.replacement]);
+const sameRelated = (a, b) => a === b || (a && b && a.length === b.length &&
+  a.every((peer, i) => peer.offset === b[i].offset && peer.original === b[i].original));
 
 // Sample the writing pane when choosing a request. Scrolling during a slow
 // response changes the next batch without moving the caret or cancelling work.
@@ -77,7 +79,9 @@ export default function useInlineGrammar({ editor, api, prefs, projectId, chapte
         if (hidden.has(key) || (result.length && hint.from < result.at(-1).to)) continue;
         const retained = existing.get(key);
         if (!retained) result.push(hint);
-        else if (retained.reason === hint.reason && retained.category === hint.category && retained.severity === hint.severity && retained.needsConfirmation === hint.needsConfirmation) result.push(retained);
+        else if (retained.reason === hint.reason && retained.category === hint.category && retained.severity === hint.severity &&
+          retained.needsConfirmation === hint.needsConfirmation && retained.issueCheck === hint.issueCheck &&
+          sameRelated(retained.related, hint.related)) result.push(retained);
         else result.push({ ...hint, id: retained.id });
       }
       if (previous.length !== result.length || result.some((hint, i) => hint !== previous[i]))
@@ -129,8 +133,8 @@ export default function useInlineGrammar({ editor, api, prefs, projectId, chapte
         if (hint.needsConfirmation && entry?.checked) continue;
         const start = hint.from - passage.from, end = hint.to - passage.from;
         if (entry?.findings.some(item => item.start < end && start < item.end)) continue;
-        const { original, replacement, category, severity, reason, needsConfirmation } = hint;
-        cacheFindings(key, [...(entry?.findings || []), { start, end, original, replacement, category, severity, reason, needsConfirmation }], !!entry?.checked);
+        const { original, replacement, category, severity, reason, needsConfirmation, related, issueCheck } = hint;
+        cacheFindings(key, [...(entry?.findings || []), { start, end, original, replacement, category, severity, reason, needsConfirmation, related, issueCheck }], !!entry?.checked);
       }
     }
     function refresh(all) {
@@ -224,7 +228,7 @@ export default function useInlineGrammar({ editor, api, prefs, projectId, chapte
           if (source.id === chapterId) {
             const mapped = { before: source.doc, doc: editor.state.doc, docChanged: source.doc !== editor.state.doc, mapping: request.mapping };
             for (const hint of hintsFor(passage, findings)) {
-              if (request.appliedRanges.some(range => hint.from < range.to && range.from < hint.to)) continue;
+              if (touchesGrammarIssue(hint, request.appliedRanges)) continue;
               const current = mapGrammarHint(hint, mapped);
               if (current) accepted.push(current);
             }
@@ -255,8 +259,10 @@ export default function useInlineGrammar({ editor, api, prefs, projectId, chapte
             // Some fixes only add text beside the original. A reply for the
             // older document must not offer that same occurrence again.
             const toRequest = active.mapping.invert();
-            const from = toRequest.map(applied.from, 1), to = toRequest.map(applied.to, -1);
-            if (from < to) active.appliedRanges.push({ from, to });
+            for (const range of applied.ranges) {
+              const from = toRequest.map(range.from, 1), to = toRequest.map(range.to, -1);
+              if (from < to) active.appliedRanges.push({ from, to });
+            }
           }
           active.mapping.appendMapping(tr.mapping);
         }

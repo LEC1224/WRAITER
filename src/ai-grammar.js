@@ -147,17 +147,55 @@ export function grammarContext(doc, from, to, blocks, word = false) {
   return context;
 }
 
+function issueRanges(hint) {
+  const ranges = [{ from: hint.from, to: hint.to }];
+  for (const peer of hint.related || []) {
+    const from = hint.from + peer.offset;
+    ranges.push({ from, to: from + peer.original.length });
+  }
+  return ranges;
+}
+
+export function touchesGrammarIssue(hint, ranges) {
+  if (!ranges.length) return false;
+  const intersects = (from, to) => ranges.some(range => from < range.to && range.from < to);
+  return intersects(hint.from, hint.to) || !!hint.related?.some(peer => {
+    const from = hint.from + peer.offset;
+    return intersects(from, from + peer.original.length);
+  });
+}
+
+function mapRelated(hint, tr, mappedStart, blocks) {
+  let related = hint.related;
+  if (!related?.length) return related;
+  for (const [index, peer] of hint.related.entries()) {
+    const start = hint.from + peer.offset;
+    const from = tr.mapping.mapResult(start, 1), to = tr.mapping.mapResult(start + peer.original.length, -1);
+    if (from.deletedAcross || to.deletedAcross || to.pos - from.pos !== peer.original.length) return null;
+    const context = grammarContext(tr.doc, from.pos, to.pos, blocks);
+    if (!context || context.text.slice(from.pos - context.from, to.pos - context.from) !== peer.original) return null;
+    const offset = from.pos - mappedStart;
+    if (offset !== peer.offset) {
+      if (related === hint.related) related = related.slice();
+      related[index] = { ...peer, offset };
+    }
+  }
+  return related;
+}
+
 // A result is attached to its original occurrence, never found again by text search.
 export function mapGrammarHint(hint, tr, blocks) {
   if (!hint || !tr.docChanged) return hint;
   const applied = tr.getMeta?.(appliedAIGrammarHint);
-  if (applied && hint.from < applied.to && applied.from < hint.to) return null;
+  if (applied && touchesGrammarIssue(hint, applied.ranges)) return null;
   const context = hint.context || grammarContext(tr.before, hint.from, hint.to);
   if (!context) return null;
   const from = tr.mapping.mapResult(hint.from, 1), to = tr.mapping.mapResult(hint.to, -1);
   if (from.deletedAcross || to.deletedAcross || from.pos >= to.pos) return null;
   const next = grammarContext(tr.doc, from.pos, to.pos, blocks, context.word);
   if (!next || next.text.slice(from.pos - next.from, to.pos - next.from) !== hint.original) return null;
+  const related = mapRelated(hint, tr, from.pos, blocks);
+  if (related === null) return null;
   const start = tr.mapping.mapResult(context.from, 1), end = tr.mapping.mapResult(context.to, -1);
   if (start.deletedAcross || end.deletedAcross || next.from !== start.pos || next.to !== end.pos || next.text !== context.text || next.revisions !== context.revisions) {
     // A reviewed correction can change the sentence around another target.
@@ -165,9 +203,11 @@ export function mapGrammarHint(hint, tr, blocks) {
     if (!applied || context.word ||
         insideWord(context.text, hint.from - context.from) !== insideWord(next.text, from.pos - next.from) ||
         insideWord(context.text, hint.to - context.from) !== insideWord(next.text, to.pos - next.from)) return null;
-    return { ...hint, from: from.pos, to: to.pos, context: next, needsConfirmation: true };
+    const checkedTogether = applied.issueCheck && applied.issueCheck === hint.issueCheck && (hint.related !== undefined || applied.ranges.length > 1);
+    return { ...hint, from: from.pos, to: to.pos, context: next, related, needsConfirmation: hint.needsConfirmation || !checkedTogether };
   }
-  return from.pos === hint.from && to.pos === hint.to && next.from === context.from && next.to === context.to ? hint : { ...hint, from: from.pos, to: to.pos, context: next };
+  return from.pos === hint.from && to.pos === hint.to && next.from === context.from && next.to === context.to && related === hint.related
+    ? hint : { ...hint, from: from.pos, to: to.pos, context: next, related };
 }
 
 // Collect without moving the caret. Long paragraphs are split only at sentence
@@ -231,11 +271,16 @@ export function inlineGrammarFindings(result, passage) {
     if (typeof item.original !== 'string' || passage.text.slice(item.start, item.end) !== item.original || typeof item.replacement !== 'string' || item.replacement.length > 4000 || /[\r\n\0]/.test(item.replacement) || item.original === item.replacement) continue;
     if (hints.some(hint => passage.from + item.start < hint.to && passage.from + item.end > hint.from)) continue;
     const word = item.category === 'spelling' && spellingWord(passage.text, item.start, item.end, passage.from);
+    const related = Array.isArray(item.related) && item.related.length < 48 && item.related.every(peer => {
+      if (!Number.isInteger(peer?.offset) || typeof peer.original !== 'string' || !peer.original) return false;
+      const start = item.start + peer.offset;
+      return start >= 0 && (start >= item.end || start + peer.original.length <= item.start) && passage.text.startsWith(peer.original, start);
+    }) ? item.related : undefined;
     // A moved finding must not collide with a new finding at its old position.
     hints.push({ id: `ai-${++findingSequence}`, from: passage.from + item.start, to: passage.from + item.end,
       original: item.original, replacement: item.replacement, reason: typeof item.reason === 'string' ? item.reason.trim().slice(0, 800) : '', category: item.category, severity: item.severity,
       context: word || contextInText(passage.text, sentences ??= sentenceRanges(passage.text), item.start, item.end, passage.from),
-      needsConfirmation: !!item.needsConfirmation });
+      needsConfirmation: !!item.needsConfirmation, related, issueCheck: item.issueCheck });
   }
   return hints;
 }
@@ -271,7 +316,8 @@ export function grammarMenuPreview({ original, replacement }) {
 
 export function aiGrammarTransaction(state, hint) {
   if (!hint || !aiGrammarKey.getState(state)?.hints.includes(hint) || hint.to > state.doc.content.size || state.doc.textBetween(hint.from, hint.to, '', '\n') !== hint.original) throw new Error('This passage changed. Wait for a fresh grammar check.');
-  return grammarCorrectionTransaction(state, hint, `Apply AI ${aiHintKind(hint.category)} hint`).setMeta(appliedAIGrammarHint, hint);
+  return grammarCorrectionTransaction(state, hint, `Apply AI ${aiHintKind(hint.category)} hint`).setMeta(appliedAIGrammarHint,
+    { ranges: issueRanges(hint), issueCheck: hint.related && hint.issueCheck });
 }
 
 // Both local and AI suggestions must preserve marks, comments, tracked edits
