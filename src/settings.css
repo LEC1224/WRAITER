@@ -100,6 +100,8 @@
 .settings-conflicts span { white-space: pre-line; max-height: 5rem; overflow: auto; }
 .preferences-panel [id^="setting-"] { scroll-margin-block: 10px; }
 .preferences-panel [tabindex="-1"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.preferences-panel .typing-replacement { align-items: baseline; }
+.typing-replacement small { display: block; color: var(--muted); font-size: 12px; font-variant-ligatures: none; }
 .preferences-dialog > .connection-status { flex: none; margin: 7px 18px; }
 .preferences-dialog > .modal-footer { flex: none; margin: 0; padding: 12px 20px; border-top: 1px solid var(--line); }
 .settings-save-state { align-self: center; margin-inline-end: auto; font-size: 13px; color: var(--muted); }

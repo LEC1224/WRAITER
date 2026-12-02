@@ -10,6 +10,7 @@ import { readCloudDocument } from './vault-client.js';
 import { createBrowserGrammar } from './browser-grammar.js';
 
 import { connectionTasks, credentialChanges } from '../connection-settings.js';
+import { migrateSmartPunctuation, typingReplacementDefaults } from '../settings-catalog.js';
 
 const TASKS = connectionTasks.map(([id]) => id);
 const PROVIDERS = new Set(['openai', 'anthropic', 'compatible']);
@@ -31,7 +32,7 @@ function cleanSettings(value) {
 export function createBrowserAdapter({ user, vaultKey, sessionTag = getRequestSession(), settings = {}, onLibrary, onChanged, onError }) {
   if (!vaultKey) throw new Error('Unlock your documents before opening the editor.');
   const request = (path, options = {}) => accountRequest(path, { ...options, expectedUser: user.id, expectedSession: sessionTag });
-  let prefs = { ...defaults, ...settings, setupComplete: true, tutorialComplete: true, distribution: 'web' };
+  let prefs = { ...defaults, ...typingReplacementDefaults, ...migrateSmartPunctuation(settings), setupComplete: true, tutorialComplete: true, distribution: 'web' };
   if (!PROVIDERS.has(prefs.provider)) prefs = { ...prefs, provider: 'openai', baseUrl: defaults.baseUrl, model: '', enabled: false, taskProfiles: {} };
   let activeId = null, order = [], commands = new Set(), cancelled = new Map(), pendingOpen = new Map(), saveCurrent = null;
   const entries = new Map(), keys = new Map();
@@ -239,7 +240,7 @@ export function createBrowserAdapter({ user, vaultKey, sessionTag = getRequestSe
       return queueSettings(async () => {
         // The nested dictionary manager writes immediately. Keep its latest state.
         const { personalDictionary: _savedWords, ...editable } = update;
-        const clean = cleanSettings(editable);
+        const clean = cleanSettings(migrateSmartPunctuation(editable));
         const next = { ...prefs, ...clean, setupComplete: true, tutorialComplete: true, distribution: 'web' };
         if (clean.taskProfiles) {
           next.taskProfiles = { ...prefs.taskProfiles };

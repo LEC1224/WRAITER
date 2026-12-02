@@ -12,6 +12,22 @@ export const settingsSections = [
   { id: 'logging', label: 'Logging', group: 'Advanced', desktop: true }
 ];
 
+export const typingReplacements = [
+  { id: 'smartQuotes', label: 'Smart quotes', example: `"It's time" becomes “It’s time”.`, aliases: 'curly quotation marks apostrophes' },
+  { id: 'smartEllipses', label: 'Ellipses', example: 'Three periods (...) become an ellipsis (…).', aliases: 'dots' },
+  { id: 'smartEmDashes', label: 'Em dashes', example: 'Three hyphens (---) become an em dash (—).', aliases: 'emdash' },
+  { id: 'smartEnDashes', label: 'En dashes', example: 'Two hyphens (--) become an en dash (–).', aliases: 'endash ranges' },
+  { id: 'smartFractions', label: 'Common fractions', example: 'Type 1/2, 1/4 or 3/4 on its own, then press Space for ½, ¼ or ¾.', aliases: 'half quarter quarters' }
+];
+
+export const typingReplacementDefaults = Object.fromEntries(typingReplacements.map(({ id }) => [id, false]));
+
+export function migrateSmartPunctuation(settings) {
+  if (!Object.hasOwn(settings, 'smartPunctuation')) return settings;
+  const { smartPunctuation, ...individual } = settings;
+  return { smartQuotes: smartPunctuation, smartEllipses: smartPunctuation, smartEmDashes: smartPunctuation, ...individual };
+}
+
 const entries = [
   ['general', 'startup', 'When WRAITER starts', 'startup launch restore open project tabs recent unnamed drafts', 'desktop'],
   ['general', 'goal', 'Session word target', 'daily goal count'],
@@ -20,7 +36,7 @@ const entries = [
   ['appearance', 'measure', 'Text column width', 'measure page margins'],
   ['appearance', 'pageMode', 'Document view', 'continuous divided pages breaks'],
   ['appearance', 'showFormattingMarks', 'Formatting marks', 'show spaces tabs paragraph symbols invisible whitespace'],
-  ['typing', 'smartPunctuation', 'Smart punctuation', 'quotes em dashes ellipses autocorrect'],
+  ...typingReplacements.map(({ id, label, example, aliases }) => ['typing', id, label, `smart punctuation autoformat autocorrect replace as you type ${example} ${aliases}`]),
   ['typing', 'substitutions', 'Text substitutions', 'expansion abbreviation trigger replacement autocorrect'],
   ['grammar', 'spellcheck', 'Underline spelling mistakes', 'spellcheck misspelled words'],
   ['grammar', 'localGrammar', 'Local grammar hints', 'offline English Swedish agreement punctuation'],

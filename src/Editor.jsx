@@ -6,7 +6,7 @@ import { TextSelection } from '@tiptap/pm/state';
 
 import Placeholder from '@tiptap/extension-placeholder';
 import { GhostText, SearchHighlight, FormattingMarks, formattingMarksKey, ghostKey } from './extensions.js';
-import { smartPunctuation, textSubstitution } from './typing.js';
+import { textSubstitution, typingReplacement } from './typing.js';
 import { LocalGrammar, grammarKey } from './local-grammar.js';
 import { AIGrammar } from './ai-grammar.js';
 import { DEFAULT_HOTKEYS, shortcutFromEvent } from './hotkeys.js';
@@ -49,6 +49,7 @@ export default function ManuscriptEditor({ chapter, prefs, tracking, layoutSigna
   const toolbarFrame = useRef(0);
   const selectionBoundary = useRef(true);
   const pointerFocus = useRef(false);
+  const typedEnDashEnd = useRef(null);
   const initialContent = useRef(chapter.content), editorInstance = useRef(null);
   callbacks.current = { onReady, onChange, onSelection, onAction, onNotice, canImportImages, prefs };
   // The editor owns its live document. Parent snapshots change on every edit;
@@ -115,6 +116,7 @@ export default function ManuscriptEditor({ chapter, prefs, tracking, layoutSigna
         return false;
       },
       handleDOMEvents: {
+        blur() { typedEnDashEnd.current = null; return false; },
         pointerdown(view) { pointerFocus.current = !view.hasFocus(); return false; },
         pointerup() { pointerFocus.current = false; return false; },
         pointercancel() { pointerFocus.current = false; return false; },
@@ -145,7 +147,8 @@ export default function ManuscriptEditor({ chapter, prefs, tracking, layoutSigna
         const position = view.state.doc.resolve(from);
         if (!position.parent.isTextblock || position.parent.type.spec.code) return false;
         const before = position.parent.textBetween(Math.max(0, position.parentOffset - 81), position.parentOffset, '', '\ufffc');
-        const change = textSubstitution(before, text, callbacks.current.prefs.substitutions) || (callbacks.current.prefs.smartPunctuation ? smartPunctuation(before, text) : null);
+        const typingPrefs = callbacks.current.prefs;
+        const change = textSubstitution(before, text, typingPrefs.substitutions) || typingReplacement(before, text, typingPrefs, typedEnDashEnd.current === from);
         if (!change) return false;
         // A replacement must not erase mixed formatting or comment anchors.
         let firstMarks = null, uniform = true;
@@ -155,7 +158,10 @@ export default function ManuscriptEditor({ chapter, prefs, tracking, layoutSigna
           else if (!Mark.sameSet(firstMarks, node.marks)) uniform = false;
         });
         if (!uniform) return false;
-        view.dispatch(view.state.tr.insertText(change.text, from - change.remove, to));
+        const tr = view.state.tr.insertText(change.text, from - change.remove, to);
+        view.dispatch(tr);
+        // Only a freshly converted pair of hyphens can take a third hyphen.
+        if (change.text === '–') typedEnDashEnd.current = tr.selection.from;
         return true;
       }
     },
@@ -172,7 +178,8 @@ export default function ManuscriptEditor({ chapter, prefs, tracking, layoutSigna
       if (!transaction?.docChanged) selectionBoundary.current = true;
       callbacks.current.onSelection(editor.state.selection);
     },
-    onTransaction: () => {
+    onTransaction: ({ transaction }) => {
+      if (transaction.docChanged || transaction.selectionSet || transaction.storedMarksSet) typedEnDashEnd.current = null;
       if (!toolbarFrame.current) toolbarFrame.current = requestAnimationFrame(() => { toolbarFrame.current = 0; callbacks.current.onAction('toolbar-refresh'); });
     }
   }), [prefs.spellcheck, prefs.language]);

@@ -1,12 +1,21 @@
-// Return a single insertion or replacement for optional, local typography.
-// Existing text is never rewritten in bulk and undo remains an ordinary edit.
-export function smartPunctuation(before, text) {
-  if (text === '-' && before.endsWith('-')) return { remove: 1, text: '—' };
-  if (text === '.' && before.endsWith('..')) return { remove: 2, text: '…' };
-  if (text === '"' || text === "'") {
+const fractions = { '1/2': '½', '1/4': '¼', '3/4': '¾' };
+
+// Each rule acts on a single keystroke at the caret.
+export function typingReplacement(before, text, prefs, continuesEnDash = false) {
+  if (text === '-') {
+    if (prefs.smartEmDashes && before.endsWith('--')) return { remove: 2, text: '—' };
+    if (prefs.smartEmDashes && continuesEnDash && before.endsWith('–')) return { remove: 1, text: '—' };
+    if (prefs.smartEnDashes && before.endsWith('-')) return { remove: 1, text: '–' };
+  }
+  if (prefs.smartEllipses && text === '.' && before.endsWith('..')) return { remove: 2, text: '…' };
+  if (prefs.smartQuotes && (text === '"' || text === "'")) {
     const previous = before.at(-1) || '';
     const opening = !previous || /[\s([{\u2014]/u.test(previous);
     return { remove: 0, text: text === '"' ? (opening ? '“' : '”') : (opening ? '‘' : '’') };
+  }
+  if (prefs.smartFractions && text === ' ') {
+    const fraction = before.match(/(?:^|[\s([{"'“‘])(1\/2|1\/4|3\/4)$/u)?.[1];
+    if (fraction) return { remove: fraction.length, text: fractions[fraction] + text };
   }
   return null;
 }

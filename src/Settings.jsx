@@ -7,7 +7,7 @@ import LocalModels from './LocalModels.jsx';
 import PersonalDictionary from './PersonalDictionary.jsx';
 import SettingsNavigation from './SettingsNavigation.jsx';
 import GrammarPackSettings from './GrammarPackSettings.jsx';
-import { availableSettingsSections, numberIssue, numericSettings } from './settings-catalog.js';
+import { availableSettingsSections, numberIssue, numericSettings, typingReplacements } from './settings-catalog.js';
 import { connectionTasks as TASKS, settingsDraftChanges } from './connection-settings.js';
 import './settings.css';
 
@@ -225,8 +225,12 @@ export default function Settings({ initialTab, initialTask, prefs, updatePrefs, 
         <p className="small-muted">AI hints use a broken wave, red for spelling and blue for grammar. Hover for the explanation or click to apply or ignore the suggestion. Enable AI and choose a model under Connections → Proofreading review.</p>
       </>}
       {tab === 'typing' && <>
-        <label className="check-label"><input id="setting-smartPunctuation" type="checkbox" checked={!!draft.smartPunctuation} onChange={event => set('smartPunctuation', event.target.checked)} />Use smart quotes, em dashes and ellipses while typing</label>
-        <p className="small-muted">Smart punctuation changes only newly typed characters and is off by default.</p>
+        <h3>Replace as you type</h3>
+        {typingReplacements.map(({ id, label, example }) => <label key={id} className="check-label typing-replacement">
+          <input id={`setting-${id}`} type="checkbox" aria-labelledby={`label-${id}`} aria-describedby={`example-${id}`}
+            checked={!!draft[id]} onChange={event => set(id, event.target.checked)} />
+          <span><span id={`label-${id}`}>{label}</span><small id={`example-${id}`}>{example}</small></span>
+        </label>)}
         <h3>Text substitutions</h3><p className="small-muted">Type a trigger followed by a space to expand it. Triggers are case-sensitive. {isWeb ? 'Your account settings store these rules.' : 'Rules stay on this computer.'} Text with mixed formatting keeps its original wording.</p>
         {(draft.substitutions || []).map((rule, index) => <div className="form-grid" key={index}><label>Trigger<input className="field-input" aria-label={`Substitution ${index + 1} trigger`} maxLength="80" value={rule.from} onChange={event => set('substitutions', draft.substitutions.map((item, i) => i === index ? { ...item, from: event.target.value } : item))} /></label><label>Replacement<input className="field-input" aria-label={`Substitution ${index + 1} replacement`} maxLength="500" value={rule.to} onChange={event => set('substitutions', draft.substitutions.map((item, i) => i === index ? { ...item, to: event.target.value } : item))} /></label><button type="button" className="secondary-button" onClick={() => set('substitutions', draft.substitutions.filter((_, i) => i !== index))}>Remove</button></div>)}
         <button id="setting-substitutions" type="button" className="secondary-button" disabled={(draft.substitutions || []).length >= 100} onClick={() => set('substitutions', [...(draft.substitutions || []), { from: '', to: '' }])} title="Add a shortcut that expands into your chosen text while typing.">Add text substitution</button>
