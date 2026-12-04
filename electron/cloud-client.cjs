@@ -3,6 +3,7 @@ const path = require('node:path');
 const { randomUUID, createHash } = require('node:crypto');
 const { atomicWrite, validateProject } = require('./core.cjs');
 const { requireSecureStorage } = require('./secure-storage.cjs');
+const { browserLogin } = require('./social-login.cjs');
 const vaultCrypto = import('../src/cloud-vault.js');
 const vaultModule = import('../src/vault-access.js');
 
@@ -17,9 +18,9 @@ const documentId = value => {
 // The browser never receives the device token. Only an encrypted token is kept
 // on disk, and requests can only go to the first-party HTTPS service.
 class CloudClient {
-  constructor(directory, { safeStorage, fetch: request = globalThis.fetch } = {}) {
+  constructor(directory, { safeStorage, openExternal, fetch: request = globalThis.fetch } = {}) {
     this.filename = path.join(directory, 'cloud-account.json'); this.safeStorage = safeStorage;
-    this.fetch = request; this.state = null; this.matchesPassword = null; this.clearUnlocked();
+    this.fetch = request; this.openExternal = openExternal; this.socialPending = null; this.state = null; this.matchesPassword = null; this.clearUnlocked();
   }
   clearUnlocked() { this.vaultKey = null; this.vaultUserId = null; this.vaultFingerprint = null; this.migration = null; this.access = null; }
   async lockVault(preserveRemembered = false) {
@@ -70,19 +71,46 @@ class CloudClient {
     try { return { ...(await this.request('/api/auth/me')), connected: true, origin: CLOUD_ORIGIN, vault: await this.vaultStatus() }; }
     catch (error) { if (error.code === 401) return { connected: false, origin: CLOUD_ORIGIN, message: 'Your cloud sign-in expired. Sign in again.' }; throw error; }
   }
+  cancelSocial() { this.socialPending?.abort(new Error('Desktop sign-in cancelled.')); }
+  async socialStart({ provider, intent = 'signin' }, serialize = action => action()) {
+    if (!['google', 'microsoft', 'facebook', 'github'].includes(provider) || !['signin','link','reauth'].includes(intent)) throw new Error('Choose an available sign-in method.');
+    requireSecureStorage(this.safeStorage);
+    this.cancelSocial();
+    const controller = new AbortController(); this.socialPending = controller;
+    try {
+      const initial = await this.load();
+      const options = intent === 'signin' ? { anonymous: true } : { expectedUserId: initial?.userId, expectedToken: initial?.token };
+      const proof = await browserLogin({
+        signal: controller.signal, open: this.openExternal, origin: CLOUD_ORIGIN,
+        start: values => this.request('/api/social/native/start', { ...options, method: 'POST', body: { provider, intent, ...values } })
+      });
+      return await serialize(async () => {
+        controller.signal.throwIfAborted();
+        if ((await this.load())?.token !== initial?.token) throw new Error('Your WRAITER account changed. Start sign-in again.');
+        const result = await this.request('/api/social/native/redeem', { ...options, method: 'POST', body: proof });
+        controller.signal.throwIfAborted();
+        return intent === 'signin' ? this.acceptLogin(result) : { ok: true };
+      });
+    } finally { if (this.socialPending === controller) this.socialPending = null; }
+  }
   async login({ email, password } = {}) {
+    this.cancelSocial();
     if (typeof email !== 'string' || typeof password !== 'string' || email.length > 320 || password.length > 1024) throw new Error('Enter your email and password.');
     requireSecureStorage(this.safeStorage);
     const result = await this.request('/api/auth/login', { method: 'POST', anonymous: true, body: { email, password, device: true } });
+    return this.acceptLogin(result, password);
+  }
+  async acceptLogin(result, password) {
     if (typeof result.token !== 'string' || !result.user?.id) throw new Error('The cloud server did not return a device sign-in.');
     const old = await this.load().catch(() => null);
     this.clearUnlocked();
     await this.persist({ token: result.token, userId: result.user.id, links: old?.userId === result.user.id ? old.links || {} : {}, ...(old?.userId === result.user.id && old.keyCache?.privateVault ? { keyCache: old.keyCache } : {}) });
-    this.matchesPassword = await (await vaultModule).loginPasswordCheck(password);
-    await this.prepareAccountVault(password);
+    this.matchesPassword = password ? await (await vaultModule).loginPasswordCheck(password) : null;
+    if (password) await this.prepareAccountVault(password);
     return this.status();
   }
   async logout() {
+    this.cancelSocial();
     try { const state = await this.load().catch(() => null); if (state?.token) await this.request('/api/auth/logout', { method: 'POST', body: {}, expectedUserId: state.userId, expectedToken: state.token }); }
     finally { this.clearUnlocked(); this.matchesPassword = null; this.state = null; await fs.rm(this.filename, { force: true }); }
     return { connected: false, origin: CLOUD_ORIGIN };

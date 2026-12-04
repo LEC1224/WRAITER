@@ -5,6 +5,7 @@ const { pipeline } = require('node:stream/promises');
 const { Store, CloudError, encryptedInput } = require('./store.cjs');
 const auth = require('./auth.cjs');
 const mail = require('./mail.cjs');
+const { socialLogin, requireRecent } = require('./social-login.cjs');
 const { siteOrigins } = require('./site-origins.cjs');
 const { storageChanges } = require('./storage-changes.cjs');
 const { deviceApprovals } = require('./device-approvals.cjs');
@@ -26,12 +27,13 @@ function createApplication(options = {}) {
   function limited(key,max,time) { if (store.limited(key,max,time)) throw new CloudError(429,'Too many requests. Please try again later.'); }
   function cookie(response,value,age = 14 * 86400) { response.setHeader('Set-Cookie',`${cookieName}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${age}${secure ? '; Secure' : ''}`); }
   const sessionCacheTag = hash => auth.digest('wraiter-vault-cache:'+hash);
-  function issueSession(response,user,device = false) { const value = auth.token(),hash=auth.digest(value); store.addSession(hash,user.id,Date.now() + (device ? 30 : 14) * 24 * HOUR,device ? 'device' : 'web'); if (!device) cookie(response,value); return { ...store.account(user),sessionCacheTag:sessionCacheTag(hash),...(device ? {token:value} : {}) }; }
+  function issueSession(response,user,device = false,provider = 'password') { const value = auth.token(),hash=auth.digest(value); store.addSession(hash,user.id,Date.now() + (device ? 30 : 14) * 24 * HOUR,device ? 'device' : 'web',provider); if (!device) cookie(response,value); return { ...store.account(user),sessionCacheTag:sessionCacheTag(hash),...(device ? {token:value} : {}) }; }
   function session(request,requireVerified = true) { const bearer = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(request.headers.authorization || ''); const match = String(request.headers.cookie || '').split(';').map(x=>x.trim()).find(x=>x.startsWith(cookieName+'=')); const value = bearer?.[1] || match?.slice(cookieName.length+1),hash=value && auth.digest(value); const user = hash && store.session(hash); if (!user) throw new CloudError(401,'Sign in to your WRAITER account.','AUTH_REQUIRED'); if (request.headers['x-wraiter-user'] !== undefined && request.headers['x-wraiter-user'] !== user.id) throw new CloudError(409,'Your account changed in another tab. Sign in again.','ACCOUNT_CHANGED'); if (request.headers['x-wraiter-session'] !== undefined && request.headers['x-wraiter-session'] !== sessionCacheTag(hash)) throw new CloudError(409,'Your account session changed. Sign in again.','ACCOUNT_CHANGED'); if (requireVerified && !user.verified) throw new CloudError(403,'Confirm your email before opening your cloud library.','EMAIL_UNVERIFIED'); return {user,hash}; }
   async function body(request,limit = 100 * 1024 * 1024) { if (!String(request.headers['content-type'] || '').startsWith('application/json')) throw new CloudError(415,'Send application/json.'); if (Number(request.headers['content-length']) > limit) throw new CloudError(413,'The request is too large.'); const chunks = []; let bytes=0; for await (const chunk of request) { bytes += chunk.length; if (bytes>limit) throw new CloudError(413,'The request is too large.'); chunks.push(chunk); } try { const value = JSON.parse(Buffer.concat(chunks).toString('utf8')); if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(); return value; } catch { throw new CloudError(400,'Invalid JSON request.'); } }
   async function authenticatedBody(request,user,limit) { const input=await body(request,limit); const current=session(request).user; if(current.id!==user.id) throw new CloudError(409,'Your account changed in another tab. Sign in again.','ACCOUNT_CHANGED'); return input; }
   function json(response,value,status = 200) { response.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'}); response.end(JSON.stringify(value)); }
   async function emailLink(user,kind,site) { const value=auth.token(); store.createToken(user.id,kind,auth.digest(value),Date.now()+(kind==='verify'?24*HOUR:0.5*HOUR)); const link=`${site.origin}/${kind === 'verify' ? 'verify' : 'reset'}#token=${value}`; await sendMail(user.email,kind,link,site.mail); }
+  const social = socialLogin({ env, network: options.socialFetch, store, secure, session, issueSession, body, json, limited, sendMail, passwordWork });
   async function api(request,response,url,site) {
     const method=request.method, route=url.pathname, ip = env.WRAITER_TRUST_PROXY === '1' && request.headers['cf-connecting-ip'] || request.socket.remoteAddress;
     const emailConfigured = Boolean(options.sendMail) || mail.configured(site.mail);
@@ -40,6 +42,7 @@ function createApplication(options = {}) {
       if (request.headers['x-wraiter-request'] !== '1') throw new CloudError(403,'The request needs a WRAITER security header.');
       if (request.headers.origin && request.headers.origin !== site.origin || request.headers['sec-fetch-site']==='cross-site') throw new CloudError(403,'This request did not come from WRAITER.');
     }
+    if (route.startsWith('/api/social/')) return social(request,response,url,site,ip,emailConfigured);
     if (route.startsWith('/api/suggestion-relay/') && method === 'POST') {
       suggestions.requireRelay(request);
       if (route === '/api/suggestion-relay/poll') return json(response, await suggestions.poll(await body(request,256*1024), response));
@@ -61,7 +64,7 @@ function createApplication(options = {}) {
       if (action==='login') {
         limited('login-ip:'+ip,20,15*60000); const address=auth.email(input.email); limited('login-mail:'+auth.digest(address),12,15*60000);
         const user=store.user(address);
-        const valid=await passwordWork(()=>auth.checkPassword(input.password,user?.password_hash || 'scrypt$131072$8$1$00000000000000000000000000000000$'+ '00'.repeat(64)));
+        const valid=await passwordWork(()=>auth.checkPassword(input.password,(user?.password_hash !== 'social-only' && user?.password_hash) || 'scrypt$131072$8$1$00000000000000000000000000000000$'+ '00'.repeat(64)));
         // Password verification yields while scrypt runs. A reset must also
         // invalidate sign-ins that started before its credential/session change.
         const current=user && store.userById(user.id);
@@ -140,8 +143,8 @@ function createApplication(options = {}) {
       limited('password-change:'+user.id,6,15*60000);
       const input=await authenticatedBody(request,user,16*1024);
       auth.validatePassword(input.newPassword);
-      const valid=await passwordWork(()=>auth.checkPassword(input.currentPassword,user.password_hash));
-      if (!valid) throw new CloudError(403,'Enter your current account password to change it.');
+      if (user.password_hash === 'social-only') requireRecent(session(request).user);
+      else if (!await passwordWork(()=>auth.checkPassword(input.currentPassword,user.password_hash))) throw new CloudError(403,'Enter your current account password to change it.');
       const hash=await passwordWork(()=>auth.hashPassword(input.newPassword));
       const current=session(request),value=auth.token(),newHash=auth.digest(value),device=current.user.session_kind==='device';
       const result=store.changePassword(user.id,{sessionHash:current.hash,expectedPasswordHash:user.password_hash,newPasswordHash:hash,vault:input.vault,baseRevision:input.baseRevision,newSession:{hash:newHash,expires:Date.now()+(device?30:14)*24*HOUR,kind:device?'device':'web'}});
@@ -150,7 +153,10 @@ function createApplication(options = {}) {
     }
     if (route==='/api/account' && method==='DELETE') {
       const input=await authenticatedBody(request,user,8192);
-      if (!await passwordWork(()=>auth.checkPassword(input.password,user.password_hash))) throw new CloudError(403,'Enter your current password to delete your account.');
+      if (user.password_hash === 'social-only') {
+        requireRecent(session(request).user);
+        if (input.confirmDelete !== true) throw new CloudError(400,'Confirm permanent account deletion.');
+      } else if (!await passwordWork(()=>auth.checkPassword(input.password,user.password_hash))) throw new CloudError(403,'Enter your current password to delete your account.');
       // A reset, logout, or session expiry during password verification must
       // prevent an already-running request from deleting the account afterward.
       const current=session(request).user;
@@ -200,7 +206,7 @@ function createApplication(options = {}) {
     } catch(error) { if(response.headersSent) { response.destroy(); return; } const status=error.status || (/document|chapter|format|history|reference|Invalid|damaged|preview supports/i.test(error.message)?400:500); if(status===500) console.error(JSON.stringify({event:'request-error',code:error.code||error.name})); json(response,{error:status===500?'The request could not be completed. Please try again.':error.message,...(error.code?{code:error.code}:{})},status); }
   });
   server.requestTimeout=300000; server.headersTimeout=15000; server.keepAliveTimeout=5000; server.maxRequestsPerSocket=1000;
-  const cleanup=setInterval(()=>store.cleanup(),HOUR); cleanup.unref(); server.on('close',()=>{clearInterval(cleanup); conversions.close(); approvals.close(); suggestions.close(); if(!options.store)store.close();});
+  const cleanup=setInterval(()=>store.cleanup(),HOUR); cleanup.unref(); server.on('close',()=>{clearInterval(cleanup); social.close(); conversions.close(); approvals.close(); suggestions.close(); if(!options.store)store.close();});
   return { server,store };
 }
 if(require.main===module) { const app=createApplication(); app.server.listen(Number(process.env.PORT || 3020),process.env.HOST || '127.0.0.1',()=>console.log(JSON.stringify({event:'listening',port:app.server.address().port,version:VERSION}))); for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>app.server.close()); }

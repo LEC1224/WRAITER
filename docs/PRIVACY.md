@@ -1,6 +1,6 @@
 # WRAITER privacy and AI data
 
-Updated 1 December 2026.
+Updated 4 December 2026.
 
 This policy covers WRAITER 0.22 on Windows, macOS and Linux, and the optional browser service published by LEC1224. For private support, privacy requests or AI-content concerns, contact [carl.1224@outlook.com](mailto:carl.1224@outlook.com). Source code and public support are available at [LEC1224/WRAITER](https://github.com/LEC1224/WRAITER); the publisher's profile is [LEC1224 on GitHub](https://github.com/LEC1224).
 
@@ -12,7 +12,9 @@ Save important manuscripts as named files in a folder you control. Those files r
 
 ## Optional cloud account and documents
 
-The browser beta at [wraiter.lecani.se](https://wraiter.lecani.se) and the desktop Cloud library use a separate WRAITER email account. The publisher's server stores your email address, independently salted password hash, account settings and encrypted uploaded documents. Passwords are never stored as plaintext. Each account has a 1 GB quota, measured using the encrypted stored data. The desktop's uploads and updates are explicit; opening a cloud document makes a local copy rather than continuously synchronizing a desktop file.
+The browser beta at [wraiter.lecani.se](https://wraiter.lecani.se) and the desktop Cloud library share one WRAITER account. The publisher's server stores your email address, account settings, cloud documents in your chosen storage format and a salted password hash if you set a WRAITER password. Passwords are never stored as plaintext. Each account has a 1 GB quota, measured using the encrypted stored data. The desktop's uploads and updates are explicit; opening a cloud document makes a local copy rather than continuously synchronizing a desktop file.
+
+If you choose Google, Microsoft, Facebook or GitHub to sign in, that provider sees the WRAITER authorization request. WRAITER stores the connected provider and its account identifier. Provider passwords stay with the provider. WRAITER uses provider tokens during sign-in and discards them. Document contents, passphrases and keys stay outside this exchange. Disconnect a provider under **Sign-in methods**. Deleting your WRAITER account removes all its connections from the active database.
 
 Private encryption is the default. You can explicitly choose unencrypted cloud storage at setup or under **Document access** in an unlocked library. In that mode, signing in opens the library without a document passphrase. LEC1224's server stores titles, manuscripts and editing history in readable form. A server administrator or someone with access to the server or its backups can read them. HTTPS protects traffic in both modes, and each account can access only its own library.
 
@@ -20,7 +22,7 @@ Private encryption is the default. You can explicitly choose unencrypted cloud s
 
 The setting applies to existing and future cloud documents. Switching encryption back on protects the live library with a fresh private key. Earlier unencrypted copies can persist in backups. Local desktop manuscripts are uploaded to WRAITER Cloud only when you choose to upload them.
 
-With private encryption enabled, titles, manuscript content, notes, references, conversations and cloud editing history are encrypted on your device with AES-256-GCM. New vaults use a random document key protected by a separate passphrase (PBKDF2-SHA-256, 600,000 iterations and a random salt) and a user-held recovery key. Only the encrypted key envelopes are uploaded. Account sign-in sends the account password over HTTPS. The document passphrase and recovery key are entered locally.
+With private encryption enabled, titles, manuscript content, notes, references, conversations and cloud editing history are encrypted on your device with AES-256-GCM. New vaults use a random document key protected by a separate passphrase (PBKDF2-SHA-256, 600,000 iterations and a random salt) and a user-held recovery key. Only the encrypted key envelopes are uploaded. Email-and-password sign-in sends the WRAITER account password over HTTPS. The document passphrase and recovery key are entered locally.
 
 Choosing **Remember document access on this device** lets a signed-in user reopen a private vault after restarting or signing in again. The browser stores a wrapped document key and a nonextractable wrapping key in IndexedDB where supported. Desktop uses operating-system-protected storage. A new browser profile or the other web hostname has its own device storage. Signing out forgets that account's local key. Protect remembered devices with your operating-system login.
 

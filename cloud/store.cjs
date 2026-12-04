@@ -55,6 +55,8 @@ class Store {
     this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA secure_delete=ON;
       CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,email TEXT NOT NULL UNIQUE,password_hash TEXT NOT NULL,verified INTEGER NOT NULL DEFAULT 0,settings TEXT NOT NULL DEFAULT '{}',created_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,expires INTEGER NOT NULL,kind TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS social_identities(provider TEXT NOT NULL,issuer TEXT NOT NULL,subject TEXT NOT NULL,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,PRIMARY KEY(provider,issuer,subject),UNIQUE(user_id,provider));
+      CREATE TABLE IF NOT EXISTS session_auth(hash TEXT PRIMARY KEY REFERENCES sessions(hash) ON DELETE CASCADE,provider TEXT NOT NULL,confirmed INTEGER NOT NULL);
       CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions(expires);
       CREATE TABLE IF NOT EXISTS tokens(hash TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,kind TEXT NOT NULL,expires INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS documents(id TEXT NOT NULL,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,title TEXT NOT NULL,project TEXT NOT NULL,journal TEXT NOT NULL,revision INTEGER NOT NULL,bytes INTEGER NOT NULL,updated_at TEXT NOT NULL,sealed TEXT,PRIMARY KEY(user_id,id));
@@ -75,15 +77,21 @@ class Store {
   transaction(action) { this.db.exec('BEGIN IMMEDIATE'); try { const value = action(); this.db.exec('COMMIT'); return value; } catch (error) { this.db.exec('ROLLBACK'); throw error; } }
   user(email) { return this.db.prepare('SELECT * FROM users WHERE email=?').get(email); }
   userById(id) { return this.db.prepare('SELECT * FROM users WHERE id=?').get(id); }
-  publicUser(user) { return { id: user.id, email: user.email, verified: Boolean(user.verified), createdAt: user.created_at }; }
+  publicUser(user) { return { id: user.id, email: user.email, verified: Boolean(user.verified), createdAt: user.created_at, ...(user.password_hash === 'social-only' && { passwordless: true }) }; }
   createUser(email, passwordHash) { const user = { id: randomUUID(), email, password_hash: passwordHash, created_at: new Date().toISOString() }; this.db.prepare('INSERT INTO users(id,email,password_hash,created_at) VALUES(?,?,?,?)').run(user.id, email, passwordHash, user.created_at); return this.userById(user.id); }
   used(userId) { return this.db.prepare('SELECT COALESCE(SUM(bytes),0) AS used FROM documents WHERE user_id=?').get(userId).used + (this.db.prepare('SELECT bytes FROM vaults WHERE user_id=?').get(userId)?.bytes || 0) + Buffer.byteLength(this.userById(userId)?.settings || '{}') + this.db.prepare('SELECT COALESCE(SUM(length(vault)),0) AS bytes FROM previous_private_vaults WHERE user_id=?').get(userId).bytes; }
   account(user) { return { user: this.publicUser(user), settings: JSON.parse(user.settings), usedBytes: this.used(user.id), quotaBytes: this.quota }; }
   limited(key, maximum, milliseconds) { const now = Date.now(); return this.transaction(() => { const prior = this.db.prepare('SELECT * FROM limits WHERE key=?').get(key); if (prior && prior.expires > now && prior.count >= maximum) return true; this.db.prepare('INSERT INTO limits VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET count=excluded.count,expires=excluded.expires').run(key, prior?.expires > now ? prior.count + 1 : 1, prior?.expires > now ? prior.expires : now + milliseconds); return false; }); }
   createToken(userId, kind, hash, expires) { this.db.prepare('DELETE FROM tokens WHERE user_id=? AND kind=?').run(userId, kind); this.db.prepare('INSERT INTO tokens VALUES(?,?,?,?)').run(hash, userId, kind, expires); }
   consumeToken(hash, kind, action) { return this.transaction(() => { const token = this.db.prepare('SELECT * FROM tokens WHERE hash=? AND kind=? AND expires>?').get(hash, kind, Date.now()); if (!token) throw new CloudError(400, 'This link has expired or was already used. Request a new one.'); this.db.prepare('DELETE FROM tokens WHERE hash=?').run(hash); return action(token.user_id); }); }
-  addSession(hash, userId, expires, kind) { this.db.prepare('INSERT INTO sessions VALUES(?,?,?,?)').run(hash,userId,expires,kind); }
-  session(hash) { return this.db.prepare('SELECT u.*,s.kind AS session_kind FROM sessions s JOIN users u ON s.user_id=u.id WHERE s.hash=? AND s.expires>?').get(hash,Date.now()); }
+  addSession(hash, userId, expires, kind, provider = 'password') {
+    const write = () => {
+      this.db.prepare('INSERT INTO sessions VALUES(?,?,?,?)').run(hash,userId,expires,kind);
+      this.db.prepare('INSERT INTO session_auth VALUES(?,?,?)').run(hash,provider,Date.now());
+    };
+    if (this.db.isTransaction) write(); else this.transaction(write);
+  }
+  session(hash) { return this.db.prepare('SELECT u.*,s.kind AS session_kind,a.confirmed AS authenticated_at FROM sessions s JOIN users u ON s.user_id=u.id LEFT JOIN session_auth a ON a.hash=s.hash WHERE s.hash=? AND s.expires>?').get(hash,Date.now()); }
   deleteSession(hash) { this.db.prepare('DELETE FROM sessions WHERE hash=?').run(hash); }
   verify(userId) { this.db.prepare('UPDATE users SET verified=1 WHERE id=?').run(userId); return this.userById(userId); }
   password(userId, hash) { this.db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(hash,userId); this.db.prepare('DELETE FROM sessions WHERE user_id=?').run(userId); }

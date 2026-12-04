@@ -4,6 +4,7 @@ contextBridge.exposeInMainWorld('wraiter', {
   submitSuggestion: invoke('cloud:suggest'),
   platform: 'desktop',
   os: process.platform,
+  cloudSocialProviders: invoke('cloud:social-providers'), cloudSocialMethods: invoke('cloud:social-methods'), cloudSocialStart: invoke('cloud:social-start'), cloudSocialCancel: invoke('cloud:social-cancel'), cloudSocialUnlink: invoke('cloud:social-unlink'), cloudSocialProof: invoke('cloud:social-proof'),
   cloudStatus: invoke('cloud:status'), cloudLogin: invoke('cloud:login'), cloudLogout: invoke('cloud:logout'), cloudList: invoke('cloud:list'), cloudUpload: invoke('cloud:upload'), cloudOpen: invoke('cloud:open'),
   cloudVaultDisableEncryption: invoke('cloud:vault-disableEncryption'),
   cloudVaultStartPairing: invoke('cloud:vault-startPairing'), cloudVaultCheckPairing: invoke('cloud:vault-checkPairing'),

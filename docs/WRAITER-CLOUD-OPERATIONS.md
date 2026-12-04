@@ -19,9 +19,13 @@ Open `http://127.0.0.1:3020`. To enable registration and password reset, set a t
 
 Set `WRAITER_ORIGIN` to the site's HTTPS origin, `WRAITER_SECURE_COOKIES=1`, and `WRAITER_DATA_DIR` and `WRAITER_STATIC_DIR` to the database and built browser directories. Terminate TLS at the reverse proxy, preserve the Host header and set `WRAITER_TRUST_PROXY=1` when the service accepts traffic only from that proxy. The `/api/health` response reports service and mail readiness. A second origin can share the account store with its own assets, cookies and sender. See [alternate hostname configuration](WRAITER-CLOUD-ALTERNATE-HOST.md).
 
-For a distributable server archive, run `npm run package:cloud`. It builds the browser from the current checkout in a private staging directory and bundles that build with the server and locked SMTP dependency. Extract the archive into a fresh application directory and run `npm ci --omit=dev` there. When running directly from a checkout with SMTP, install that dependency with `npm ci --prefix cloud`.
+For a distributable server archive, run `npm run package:cloud`. It builds the browser from the current checkout in a private staging directory and bundles that build with the server and locked SMTP and identity-token dependencies. Extract the archive into a fresh application directory and run `npm ci --omit=dev` there. When running directly from a checkout with SMTP, install that dependency with `npm ci --prefix cloud`.
 
 Run `npm run verify` in the extracted directory before deploying. It starts a loopback server with a temporary database, signs in a synthetic account, checks the browser and service versions, and verifies the byte length and SHA-256 digest of every optional grammar asset over HTTP. From a source checkout, `npm run verify:cloud -- <extracted-directory>` also compares the release manifest with the source pins. Supply the protected production configuration separately for deployment.
+
+## Enable social sign-in
+
+Register Google, Microsoft, Facebook and GitHub separately and add their credentials to the protected service environment. Desktop and web share the cloud callbacks. The setup guide includes both hostnames, the exact redirect paths, the environment variables and a release check. [Social sign-in setup](../cloud/ops/SOCIAL-SIGN-IN.md)
 
 ## Roll out private document access
 

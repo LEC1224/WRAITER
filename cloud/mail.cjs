@@ -2,6 +2,10 @@ const { CloudError } = require('./store.cjs');
 const escape = value => String(value).replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 function configured(env = process.env) { return Boolean(env.WRAITER_RESEND_KEY || env.WRAITER_MAIL_RELAY_URL && env.WRAITER_MAIL_RELAY_SECRET || env.CLOUDFLARE_EMAIL_TOKEN && env.CLOUDFLARE_ACCOUNT_ID || env.WRAITER_SMTP_URL); }
 async function sendMail(to, kind, link, env = process.env) {
+  if (kind === 'social-code') return deliver({
+    from: `WRAITER <${env.WRAITER_MAIL_FROM || 'noreply@example.net'}>`, to, subject: 'Confirm your email for WRAITER',
+    text: `Your WRAITER confirmation code is ${link}. Enter it in the browser where you started signing in. The sign-in expires in ten minutes. If you did not request this code, you can ignore this email.`
+  }, env);
   const verify = kind === 'verify', subject = verify ? 'Confirm your WRAITER account' : 'Reset your WRAITER password';
   const explanation = verify ? 'Confirm your email to open your private WRAITER document library. This link expires in 24 hours.' : 'Use this link to choose a new WRAITER password. It expires in 30 minutes.';
   const text = `${subject}\n\n${explanation}\n\n${link}\n\nIf you did not request this, you can ignore this email.`;

@@ -1,0 +1,14 @@
+.social-signin { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,215px),1fr)); gap:8px; grid-column:1/-1; justify-items:center; align-items:center; margin:12px 0; }
+.social-signin > button { justify-content:center; width:min(100%,215px); min-height:40px; }
+.social-signin .social-brand { display:block; padding:0; border:0; background:transparent; cursor:pointer; }
+.social-brand img { display:block; width:100%; height:auto; }
+.social-signin > button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.social-brand:disabled { opacity:.55; cursor:default; }
+.social-signin [role] { grid-column:1/-1; }
+.social-link-help { grid-column:1/-1; margin:0; font-size:12px; line-height:1.5; color:var(--muted); }
+.social-method { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:10px 0; }
+.social-method span { flex-basis:100%; font-weight:600; }
+.social-methods label, .social-confirm label { display:grid; gap:6px; }
+.social-methods input, .social-confirm input { min-width:0; padding:8px; color:var(--text); background:var(--canvas); border:1px solid var(--line-strong); border-radius:3px; }
+.social-confirm { display:grid; gap:12px; }
+.web-delete-form input[type=checkbox], .web-locked-account input[type=checkbox] { width:auto; display:inline; }

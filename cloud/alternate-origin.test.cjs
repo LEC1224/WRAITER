@@ -36,7 +36,7 @@ test('alternate staging scans binary chunk boundaries and can retry a rejected b
   assert.deepEqual(await fs.readFile(path.join(destination, 'model.onnx')), bytes);
 });
 
-async function setup(t, alternateKey, { alternateEnabled = true } = {}) {
+async function setup(t, alternateKey, { alternateEnabled = true, social } = {}) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'wraiter-origins-'));
   const staticDir = path.join(directory, 'primary'), aliasDir = path.join(directory, 'alternate');
   await fs.mkdir(staticDir);
@@ -45,6 +45,7 @@ async function setup(t, alternateKey, { alternateEnabled = true } = {}) {
   await fs.writeFile(path.join(staticDir, 'bundle.js.map'), privateHost);
   await stageAlternateWeb(staticDir, aliasDir, primary, alternate, 'noreply@private.example');
   const env = {
+    ...social?.env,
     WRAITER_ORIGIN: primary,
     WRAITER_ALIAS_ORIGIN: alternateEnabled ? alternate : undefined,
     WRAITER_STATIC_DIR: staticDir,
@@ -53,7 +54,7 @@ async function setup(t, alternateKey, { alternateEnabled = true } = {}) {
     WRAITER_RESEND_KEY: 'mock-primary-key',
     WRAITER_ALIAS_RESEND_KEY: alternateKey
   };
-  const { server, store } = createApplication({ env });
+  const { server, store } = createApplication({ env, socialFetch: social?.network });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(async () => {
     await new Promise(resolve => server.close(resolve));
@@ -76,6 +77,35 @@ async function setup(t, alternateKey, { alternateEnabled = true } = {}) {
   }
   return { request, store };
 }
+
+test('social connections work across both hosts with separate browser cookies and GitHub callbacks', async t => {
+  const social = await require('../tests/social-provider-fixture.cjs').providerFixture();
+  const { request } = await setup(t, '', { social });
+  async function flow(host, origin, fields = {}) {
+    const start = await request(host, '/api/social/start', { origin, body: { provider: 'github' } });
+    assert.equal(start.status, 200);
+    const cookie = start.headers['set-cookie'][0];
+    assert.match(cookie, /^__Host-wraiter-social=/); assert.match(cookie, /; Secure/); assert.doesNotMatch(cookie, /Domain=/);
+    const headers = { Cookie: cookie.split(';')[0] }, url = new URL(JSON.parse(start.text).url);
+    assert.equal(url.searchParams.get('redirect_uri'), origin + '/api/social/callback/github');
+    assert.equal(url.searchParams.get('client_id'), origin === primary ? 'github-client' : 'alias_github-client');
+    const callback = new URL(social.authorize(url, fields));
+    const other = origin === primary ? alternateHost : privateHost;
+    assert.equal((await request(other, callback.pathname + callback.search, { headers })).headers.location, '/social/complete?expired');
+    await request(host, callback.pathname + callback.search, { headers });
+    const stage = JSON.parse((await request(host, '/api/social/continue', { headers })).text);
+    if (stage.stage !== 'ready') return stage;
+    const finish = await request(host, '/api/social/finish', { origin, body:{}, headers });
+    const session = finish.headers['set-cookie'][0].split(';')[0];
+    return JSON.parse((await request(host, '/api/auth/me', { headers:{ Cookie:session } })).text).user;
+  }
+  const created = await flow(privateHost,primary);
+  assert.equal(created.email,'github@gmail.com');
+  assert.equal((await flow(alternateHost,alternate)).id,created.id);
+  const unavailable = await flow(alternateHost,alternate,{ subject:'77777',email:'new@example.test' });
+  assert.equal(unavailable.stage,'error'); assert.match(unavailable.message,/creation is currently unavailable/);
+});
+
 
 test('device approval crosses the two web origins without sharing a cookie or exposing an unlock secret', async t => {
   const { request, store } = await setup(t, 'synthetic-mail-key');

@@ -324,7 +324,8 @@ app.whenReady().then(async () => {
   createWindow();
   require('./setup.cjs').registerSetup({ ipcMain: { handle }, app, dialog, shell, win: () => win, draftConnection });
   handle('boot', () => ({ ...bootResult, ...workspace.snapshot(), layout: profileLayout.view, prefs: publicPrefs(), availableSpellLanguages: win.webContents.session.availableSpellCheckerLanguages }));
-  const cloud = new CloudClient(app.getPath('userData'), { safeStorage });
+  const cloud = new CloudClient(app.getPath('userData'), { safeStorage, openExternal: url => shell.openExternal(url) });
+  app.once('before-quit', () => cloud.cancelSocial());
   handle('cloud:suggest', async (_event, input) => {
     const state = await cloud.load();
     if (!state?.token) return { signInRequired: true };
@@ -335,6 +336,12 @@ app.whenReady().then(async () => {
     } catch (error) { if (error.code === 401) return { signInRequired: true }; throw error; }
   });
   handle('cloud:status', () => cloud.status());
+  handle('cloud:social-providers', () => cloud.request('/api/social/providers', { anonymous: true }));
+  handle('cloud:social-methods', () => cloud.request('/api/social/methods'));
+  handle('cloud:social-start', (_e, input) => cloud.socialStart(input, serial));
+  handle('cloud:social-cancel', () => cloud.cancelSocial());
+  handle('cloud:social-unlink', (_e, provider) => serial(() => cloud.request('/api/social/unlink', { method: 'POST', body: { provider } })));
+  handle('cloud:social-proof', (_e, password) => serial(() => cloud.request('/api/social/password-proof', { method: 'POST', body: { password } })));
   handle('cloud:login', (_e, credentials) => serial(() => cloud.login(credentials)));
   handle('cloud:logout', () => serial(() => cloud.logout()));
   handle('cloud:list', () => cloud.list());

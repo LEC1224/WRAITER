@@ -1,17 +1,19 @@
 import React, { useState } from 'react';
+import { SignInMethods } from '../SocialSignIn.jsx';
+import { socialActions } from './social-actions.js';
 import VaultControls from '../VaultControls.jsx';
 import { request } from './api.js';
 import appIcon from '../../assets/icon.svg';
 
-function LockedAccountControls({ disabled, userId, sessionTag }) {
+function LockedAccountControls({ disabled, user, sessionTag }) {
   const [password, setPassword] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState('');
   async function remove(event) {
     event.preventDefault(); setBusy(true); setError('');
-    try { await request('/api/account', { method: 'DELETE', expectedUser: userId, expectedSession: sessionTag, body: { password } }); location.assign('/'); }
+    try { await request('/api/account', { method: 'DELETE', expectedUser: user.id, expectedSession: sessionTag, body: { password, confirmDelete: true } }); location.assign('/'); }
     catch (err) { setError(err.message); }
     finally { setBusy(false); }
   }
-  return <details className="web-locked-account"><summary>Account controls</summary><form onSubmit={remove}><p>Delete your account and its cloud documents even if you cannot unlock them. Downloaded files and browser recovery copies are separate.</p><label>Current account password<input type="password" autoComplete="current-password" required disabled={disabled || busy} value={password} onChange={event => setPassword(event.target.value)}/></label>{error && <div className="web-message error" role="alert">{error}</div>}<button className="secondary-button" disabled={disabled || busy}>Delete my account and data</button></form></details>;
+  return <details className="web-locked-account"><summary>Account controls</summary><form onSubmit={remove}><p>Delete your account and its cloud documents even if you cannot unlock them. Downloaded files and browser recovery copies are separate.</p>{user.passwordless ? <label><input type="checkbox" required/> I confirm permanent deletion of my cloud account and documents.</label> : <label>Current account password<input type="password" autoComplete="current-password" required disabled={disabled || busy} value={password} onChange={event => setPassword(event.target.value)}/></label>}{error && <div className="web-message error" role="alert">{error}</div>}<button className="secondary-button" disabled={disabled || busy}>Delete my account and data</button></form></details>;
 }
 
 export default function VaultGate({ user, state, sessionTag, actions, onSignOut, onRefresh }) {
@@ -23,7 +25,8 @@ export default function VaultGate({ user, state, sessionTag, actions, onSignOut,
     <button className="web-text-button" onClick={() => onRefresh().catch(err => setError(err.message))}>Refresh document access</button>
     <button className="web-text-button" onClick={() => onSignOut().catch(err => setError(err.message))}>Sign out</button>
     {error && <p role="alert">{error}</p>}
-    <LockedAccountControls userId={user.id} sessionTag={sessionTag}/>
+    <SignInMethods actions={socialActions}/>
+    <LockedAccountControls user={user} sessionTag={sessionTag}/>
     <a className="web-privacy-link" href="/privacy.html" target="_blank" rel="noreferrer">Privacy &amp; data</a>
   </section></main>;
 }

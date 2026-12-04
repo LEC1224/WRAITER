@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Cloud, Download, Upload, RefreshCw } from 'lucide-react';
 
+import { SocialButtons, SignInMethods } from './SocialSignIn.jsx';
 import VaultControls from './VaultControls.jsx';
 
 const size = bytes => `${((bytes || 0) / 1024 / 1024).toFixed(1)} MB`;
@@ -8,6 +9,10 @@ export default function CloudLibrary({ Modal, onClose, project, onOpen, onUpload
   const api = window.wraiter;
   const [status, setStatus] = useState(null), [library, setLibrary] = useState(null), [email, setEmail] = useState(''), [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [message, setMessage] = useState('');
+  const social = useMemo(() => ({
+    providers: api.cloudSocialProviders, methods: api.cloudSocialMethods, cancel: api.cloudSocialCancel,
+    start: (provider, intent) => api.cloudSocialStart({ provider, intent }), proof: api.cloudSocialProof, unlink: api.cloudSocialUnlink
+  }), [api]);
   const actions = useMemo(() => ({
     disableEncryption: api.cloudVaultDisableEncryption, prepare: api.cloudVaultPrepare, commit: api.cloudVaultCommit, unlock: api.cloudVaultUnlock,
     startPairing: api.cloudVaultStartPairing, checkPairing: api.cloudVaultCheckPairing,
@@ -21,10 +26,12 @@ export default function CloudLibrary({ Modal, onClose, project, onOpen, onUpload
     {!status ? <p role="status">Checking your cloud account…</p> : !status.connected ? <form className="cloud-login" onSubmit={event => { event.preventDefault(); perform(async () => { await api.cloudLogin({ email, password }); setPassword(''); await refresh(); }); }}>
       <label>Email<input className="field-input" type="email" autoComplete="username" value={email} onChange={event => setEmail(event.target.value)} required /></label>
       <label>Password<input className="field-input" type="password" autoComplete="current-password" value={password} onChange={event => setPassword(event.target.value)} required /></label>
-      <p className="small-muted">Register and confirm your email at <button type="button" className="text-button" onClick={() => api.openLink('https://wraiter.lecani.se')}>wraiter.lecani.se</button>.</p>
+      <p className="small-muted">To create an account with a WRAITER password, register at <button type="button" className="text-button" onClick={() => api.openLink('https://wraiter.lecani.se')}>wraiter.lecani.se</button>.</p>
       <button className="primary-button" disabled={busy}>Sign in</button>
+      <SocialButtons actions={social} disabled={busy} onSignedIn={refresh}/>
     </form> : <>
       <div className="cloud-account-row"><div><Cloud size={18} /><strong>{status.user?.email}</strong><small>{size(library?.usedBytes ?? status.usedBytes)} of 1 GB used</small></div><button className="secondary-button" disabled={busy} onClick={() => perform(refresh)}><RefreshCw size={14} />Refresh</button><button className="secondary-button" disabled={busy} onClick={() => perform(signOut)}>Sign out</button></div>
+      <SignInMethods actions={social}/>
       {!status.vault?.unlocked ? <VaultControls key={status.user.id + ':' + status.vault.revision} version={status.vault.version} hasRecovery={status.vault.canUseRecoveryKey} unlocked={false} actions={actions} onDone={refresh}/> : <>
         <details className="cloud-vault-settings"><summary>Document access</summary>
           <VaultControls key={status.vault.version} version={status.vault.version} hasRecovery={status.vault.canUseRecoveryKey} unlocked actions={actions} onDone={refresh} rememberDefault={status.vault.remembered}/>

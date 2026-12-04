@@ -4,7 +4,11 @@
 
 Open [wraiter.lecani.se](https://wraiter.lecani.se), create an email account and confirm the email. Account passwords require at least 10 characters with letters and numbers. Capitals and symbols are optional.
 
-Sign in with your account email and password. Private encryption is selected by default. When creating a private cloud library, choose a separate document passphrase and save the recovery key before opening your documents. On another device, sign in and enter the document passphrase or recovery key. Select **Remember document access on this device** on a personal device to reopen your library after signing in. Signing out forgets that device's saved key.
+Sign in with your WRAITER email and password or choose an available Google, Microsoft, Facebook or GitHub button. The desktop app opens your browser and returns you to the Cloud library. A new account may ask for an email address and a WRAITER confirmation code.
+
+If you already use WRAITER, sign in the usual way first. Open **Sign-in methods** in web account options or the desktop Cloud library and choose **Connect** for each provider you want to use. If prompted, confirm your current sign-in first. The same connections work across both web hostnames and the desktop app wherever that provider is enabled.
+
+Private encryption is selected by default. When creating a private cloud library, choose a separate document passphrase and save the recovery key before opening your documents. On another device, sign in and enter the document passphrase or recovery key. Select **Remember document access on this device** on a personal device to reopen your library after signing in. Signing out forgets that device's saved key.
 
 To use your cloud library without a document passphrase, select **Use unencrypted storage…** during setup, or **Document access → Turn off cloud encryption…** in an unlocked library. Read the notice and select **Store my cloud documents unencrypted**. This changes every cloud document on both WRAITER sites. A fresh device can open the library after signing in. Your local desktop manuscripts are uploaded only when you choose to upload them.
 

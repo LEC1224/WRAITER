@@ -14,6 +14,7 @@ async function main() {
   assert.ok(manifest.wraiterGrammar?.files?.length, 'Missing the release grammar manifest.');
   const mailPath = path.relative(directory, release.resolve('nodemailer'));
   assert.equal(mailPath.split(path.sep)[0], 'node_modules', 'Install mail dependencies in the extracted release.');
+  assert.equal(path.relative(directory, release.resolve('jose')).split(path.sep)[0], 'node_modules', 'Install identity-token verification in the extracted release.');
   const { createApplication } = release('./cloud/server.cjs');
   const { hashPassword } = release('./cloud/auth.cjs');
   const { path: grammarPackPath, files: grammarPackFiles } = manifest.wraiterGrammar;
@@ -23,6 +24,7 @@ async function main() {
   try {
     await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
     const request = (url, options) => fetch('http://127.0.0.1:' + server.address().port + url, options);
+    assert.deepEqual(await (await request('/api/social/providers')).json(), { providers: [] });
     const health = await (await request('/api/health')).json();
     assert.deepEqual(health, { ok: true, version: manifest.version, emailConfigured: false });
     const html = await (await request('/')).text();

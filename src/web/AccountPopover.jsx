@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { LogOut } from 'lucide-react';
 import { formatBytes } from './api.js';
+import { SignInMethods } from '../SocialSignIn.jsx';
+import { socialActions } from './social-actions.js';
 import PasswordChange from './PasswordChange.jsx';
 import VaultControls from '../VaultControls.jsx';
 
@@ -37,12 +39,13 @@ export default function AccountPopover({ account, used, quota, documentKey, acce
     <details className="cloud-vault-settings"><summary>Document access</summary>
       <VaultControls key={access.state.vault?.version} version={access.state.vault?.version} hasRecovery={Boolean(access.state.vault?.recovery)} unlocked actions={access} rememberDefault={remember}/>
     </details>
+    <SignInMethods actions={socialActions}/>
     <PasswordChange unencrypted={access.state.vault?.version === 4} user={account.user} sessionTag={account.sessionCacheTag} documentKey={documentKey} onChanged={onPasswordChange}/>
     <a href="/privacy.html" target="_blank" rel="noreferrer">Privacy &amp; data</a>
     <button className="web-delete-account" aria-expanded={confirmDelete} onClick={() => setConfirmDelete(value => !value)}>Delete account…</button>
     {confirmDelete && <form className="web-delete-form" onSubmit={submitDelete}>
       <p>This permanently deletes your cloud account, documents and settings. Download your documents first.</p>
-      <label>Current password<input name="password" type="password" autoComplete="current-password" required/></label>
+      {account.user.passwordless ? <label><input type="checkbox" required/> I confirm permanent deletion of my cloud account and documents.</label> : <label>Current password<input name="password" type="password" autoComplete="current-password" required/></label>}
       <button disabled={busy}>Delete my account and data</button>
     </form>}
     <small>AI requests use your own provider’s API key and billing. Keys stay in this browser session.</small>
