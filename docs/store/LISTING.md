@@ -22,7 +22,7 @@ When you connect AI, WRAITER uses live generative AI to offer continuations, alt
 
 Choose Codex, Claude Code, API connections or local models. Give the assistant your writing-voice instructions and enabled references. Cloud requests send the relevant writing to your chosen provider. Private notes and passage comments are excluded from AI prompts, and assistant chats are excluded from manuscript exports.
 
-The application stores manuscripts, preferences, conversations and recovery history on your computer. Using the optional Cloud library also stores an encrypted cloud copy. Save important drafts as named files and keep your own backups. Help → Privacy and AI data explains processing, and Help → Report an AI concern provides a way to contact the publisher about inappropriate output.
+The application stores manuscripts, preferences, conversations and recovery history on your computer. Uploading a draft to the optional Cloud library uses the storage mode you choose. Private libraries encrypt drafts on your device. If you choose unencrypted storage, the server operator can read the uploaded drafts. Save important drafts as named files and keep your own backups. Help → Privacy and AI data explains processing, and Help → Report an AI concern provides a way to contact the publisher about inappropriate output.
 
 WRAITER is free to download. AI subscriptions and credits are separate. WRAITER supports basic text revisions, plain-text footnotes and endnotes, and page headers. It may simplify complex Word or LibreOffice formatting, fields and advanced page layouts. Review the compatibility notice and keep your originals. This package supports Windows desktop on x64 Intel and AMD computers.
 
@@ -36,7 +36,7 @@ WRAITER is free to download. AI subscriptions and credits are separate. WRAITER 
 - Local recovery and editing history; optional Git version checkpoints.
 - WRAITER, DOCX, ODT, Markdown, text and HTML documents; PDF/EPUB export.
 - Optional AI continuations, rephrasing, translation, correction and proofreading.
-- Optional AI grammar underlines with hover explanations and right-click corrections.
+- Optional AI grammar underlines with five sensitivity levels, correction choices and remembered dismissals.
 - Project assistant with writing-voice instructions and enabled references.
 - AI off by default, suggestion previews, cancellation and undo.
 
@@ -71,23 +71,16 @@ Use [images/AppTile300.png](images/AppTile300.png) as the optional 300 × 300 ap
 
 ## What's new
 
-WRAITER 0.22.0 — new since 0.20.0
+WRAITER 0.23.0
 
-- Edit drafts side by side in resizable panes. Drag formatted text between them and restore your layout on restart.
-- Search the Git history map by passage, inspect edits and merge branches manually or with AI.
-- Upload drafts to an optional 1 GB encrypted cloud library. Edit in a desktop or mobile browser, recover offline edits and download drafts with their histories as a ZIP. WRAITER also runs on macOS and Linux.
-- Offline grammar adds Swedish rules and an English neural model (optional in browsers). Check spelling in 15 languages, compare verb tenses in chapter review and save words and grammar exceptions to your dictionary.
-- Opt-in AI proofreading checks every chapter, visible text first. Hover over a hint for an explanation or right-click for a correction.
-- Find commands with Ctrl+Shift+P. Search Settings, keep unsaved changes and hide unused AI models or the word goal.
-- Rename, duplicate or delete chapters in the outline. Save, export or open a file’s folder from its tab.
-- Reload external edits or locate moved files. Failed autosaves retry once. Replace All is faster across chapters.
-- Use a grid to size tables and merge or split cells. Pin text and highlight colors. Highlights stay readable in exports.
-- Exports remember settings, offer a reset and show save, copy or print options by format. Copy rich text for DeviantArt Literature.
-- Report bugs or request features in the app, with optional logs and crash reports.
+- Choose from five sensitivity levels for inline AI grammar hints. Applying a correction clears alternatives for the same error and leaves nearby suggestions available. WRAITER remembers ignored wording when you edit and reopen a manuscript.
+- Turn smart quotes, ellipses, em dashes, en dashes and common fractions on or off individually.
+- Connect an available Google, Facebook or GitHub sign-in method to your existing Cloud account. A private library still asks for document access on a new device.
+- Protect your Cloud library with a separate document passphrase and recovery key. An unlocked device can approve a new one. You can also choose unencrypted Cloud storage if you want access immediately after sign-in. Local desktop manuscripts stay on your computer until you upload them.
 
 ## Notes for certification — private reviewer field
 
-WRAITER is an English-language Electron desktop writing app, version 0.22.0, MSIX version 1.22.0.0. Ordinary writing, named saves, recovery, editing history, import, export and offline grammar work without an account. The optional WRAITER Cloud library requires a separate account and stores encrypted manuscript copies. The desktop editor can be reviewed offline using synthetic text. There are no in-app purchases.
+WRAITER is an English-language Electron desktop writing app, version 0.23.0, MSIX version 1.23.0.0. Ordinary writing, named saves, recovery, editing history, import, export and offline grammar work without an account. The optional WRAITER Cloud library requires a separate account. Writers can protect uploads with a document passphrase or explicitly choose unencrypted storage. The desktop editor can be reviewed offline using synthetic text. There are no in-app purchases.
 
 Basic test:
 
@@ -116,7 +109,6 @@ Keep this capability in the manifest: it is required for the packaged full-trust
 
 - The privacy URL is published and verified publicly accessible. Enter it and the actual support/contact fields above.
 - Use Base price **Free**, check all market overrides and leave paid price schedules unset. Confirm accurate age ratings, live-AI disclosure and account verification. Payout/tax setup is deferred until paid sales.
-- Review the current Partner Center draft and select the new 0.22.0 / 1.22.0.0 package. The 4 November status recorded 0.17.0 live and a draft for 0.20.2.
+- Review the current Partner Center draft and select the new 0.23.0 / 1.23.0.0 package. The 4 November status recorded 0.17.0 live and a draft for 0.20.2.
 - Check that reviewer steps match the current UI and that a genuine AI route is testable on a clean PC. Provide approved test access if requested.
 - For a limited Store installation test, distribute the update to a tester group through a package flight. [Store handoff](../MICROSOFT-STORE.md)
-- Source and listing assets accompany the GitHub 0.22.0 release. Partner Center handles submission separately.

@@ -1,14 +1,14 @@
 # WRAITER Microsoft Store submission
 
-Prepared 1 December 2026 for WRAITER **0.22.0**, Store package **1.22.0.0**. The MSIX uses the identity reserved in Partner Center. The 4 November handoff recorded version 0.17.0 live and Submission 2 drafted for 0.20.2. Check the current submission in Partner Center before uploading this update.
+Prepared 4 December 2026 for WRAITER **0.23.0**, Store package **1.23.0.0**. The MSIX uses the identity reserved in Partner Center. The 4 November handoff recorded version 0.17.0 live and Submission 2 drafted for 0.20.2. Check the current submission in Partner Center before uploading this update.
 
 ## Files ready to use
 
 | Item | Location |
 | --- | --- |
-| Upload package | [Download the 0.22.0 MSIX](https://github.com/LEC1224/WRAITER/releases/download/v0.22.0/WRAITER-0.22.0-Store-x64.msix) or use `release/store/v0.22.0-native-final/WRAITER-0.22.0-Store-x64.msix` |
-| Package validation and SHA-256 | `release/store/v0.22.0-native-final/STORE-PACKAGE-RESULTS.json` |
-| SDK packaging and validation log | `release/store/v0.22.0-native-final/MAKEAPPX.log` |
+| Upload package | `release/store/v0.23.0/WRAITER-0.23.0-Store-x64.msix` |
+| Package validation and SHA-256 | `release/store/v0.23.0/STORE-PACKAGE-RESULTS.json` |
+| SDK packaging and validation log | `release/store/v0.23.0/MAKEAPPX.log` |
 | Listing text and reviewer instructions | [store/LISTING.md](store/LISTING.md) |
 | Six app screenshots and 300 × 300 tile | [Store images](store/images/) |
 | Privacy policy, also accessible inside the app | [PRIVACY.md](PRIVACY.md) |
@@ -20,12 +20,10 @@ This unsigned MSIX is intended for **Partner Center upload**. Microsoft supplies
 
 1. Check account verification and confirm the existing **Free** base price, market overrides and scheduled prices for this update. [Microsoft payout requirements](https://learn.microsoft.com/en-us/partner-center/account-settings/set-up-your-payout-account).
 2. Enter the published privacy URL **https://github.com/LEC1224/WRAITER/blob/main/docs/PRIVACY.md** in Partner Center. The policy was published to `main` on 15 October 2026 and verified accessible without signing in, with contents identical to `docs/PRIVACY.md`. A custom domain is unnecessary.
-3. Open the current draft or create an update. Upload the **0.22.0** MSIX above, wait for validation and check that **1.22.0.0** is selected before submitting. Future package changes need a new version; a pricing or listing change alone does not require rebuilding the MSIX.
+3. Open the current draft or create an update. Upload the **0.23.0** MSIX above, wait for validation and check that **1.23.0.0** is selected before submitting. Future package changes need a new version; a pricing or listing change alone does not require rebuilding the MSIX.
 4. Complete **Properties**, **Age ratings**, **Store listings**, **Pricing and availability** and **Submission options** using the prepared listing. Declare optional live generative AI accurately. Enter support email **carl.1224@outlook.com**, website **https://github.com/LEC1224**, support URL **https://github.com/LEC1224/WRAITER/issues**, and the live privacy URL.
 5. To test the update with selected accounts through the Store, create a **package flight** from the app overview, select the tester group and upload the same MSIX. A flight distributes the update to that group while other users continue receiving the published version. [Microsoft package flights](https://learn.microsoft.com/en-us/windows/apps/publish/package-flights).
 6. The reviewer notes and capability explanation are in the listing file. After approval, install through the Store on a clean consumer PC, perform the checks below and run WACK. Resolve failures before broader distribution. Once a product has been submitted as Public, Microsoft does not allow switching it back to Private. [Visibility rules](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msix/visibility-options).
-
-The privacy policy is published on GitHub. Source, listing assets and the unsigned MSIX are also included with the GitHub 0.22.0 release. GitHub publication does not upload or submit a Partner Center draft.
 
 ## Price and product settings
 
@@ -49,7 +47,7 @@ Do not provide personal provider credentials to reviewers. The listing includes 
 
 Use a spare PC or an isolated Windows test account with no earlier WRAITER installation. Save real writing outside the test first. These checks concern the Store-installed package, not `win-unpacked/WRAITER.exe`:
 
-- Install and launch from the Store and Start menu using an ordinary Windows account. Confirm **WRAITER 0.22.0**, Store package **1.22.0.0**, and the privacy/reporting menus after this update is approved.
+- Install and launch from the Store and Start menu using an ordinary Windows account. Confirm **WRAITER 0.23.0**, Store package **1.23.0.0**, and the privacy/reporting menus after this update is approved.
 - Choose **Set up later**, end the walkthrough, write a made-up manuscript, save it to a named file, close and reopen. Writing, undo, recovery, import and export should work without AI accounts or Git.
 - Double-click a `.wraiter` file in a path containing spaces and Swedish characters. Confirm it opens in the running app, including when setup or Settings is open. Set the Windows default app through **Open with** if needed; the manifest does not force the user's default choice.
 - Test DOCX/ODT import and saveback with ordinary sample documents, then PDF/EPUB export. Check both a 960 × 650 app window and a larger window.
@@ -86,7 +84,8 @@ Upload the unsigned MSIX to the matching GitHub release draft and use the SHA-25
 
 ```powershell
 $sha = (Get-FileHash -LiteralPath $storePackage -Algorithm SHA256).Hash
-gh workflow run store-release.yml --ref v0.22.0 -f tag=v0.22.0 -f sha256=$sha -f wack=true
+$releaseTag = 'v' + (Get-Content .\package.json -Raw | ConvertFrom-Json).version
+gh workflow run store-release.yml --ref $releaseTag -f tag=$releaseTag -f sha256=$sha -f wack=true
 ```
 
 The runner checks the download, signs a disposable copy with a one-day local certificate, registers it through Windows, activates it by its application ID and checks the running process's package identity. The workflow retains its activation report and any Windows App Certification Kit XML for seven days. The source MSIX remains the unsigned upload. The default image is Windows 11 ARM with x64 emulation. Pass `-f runner=windows-2025` for the x64 image or `-f wack=false` to run package activation alone. Partner Center handles Microsoft Store certification.
