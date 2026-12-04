@@ -6,6 +6,7 @@ const { Store, CloudError, encryptedInput } = require('./store.cjs');
 const auth = require('./auth.cjs');
 const mail = require('./mail.cjs');
 const { siteOrigins } = require('./site-origins.cjs');
+const { deviceApprovals } = require('./device-approvals.cjs');
 const { createSuggestions } = require('./suggestions.cjs');
 const { version: VERSION } = require('../package.json');
 const HOUR = 3600000;
@@ -17,6 +18,7 @@ function createApplication(options = {}) {
   const secure = env.WRAITER_SECURE_COOKIES !== '0', cookieName = secure ? '__Host-wraiter' : 'wraiter';
   const sendMail = options.sendMail || mail.sendMail;
   const suggestions = createSuggestions({ store, env, selectSite, deliver: options.deliverSuggestionMail, pollMs: options.suggestionPollMs });
+  const approvals = deviceApprovals(store);
   let hashing = 0;
   async function passwordWork(action) { if (hashing >= 3) throw new CloudError(429,'Too many sign-in requests. Please try again shortly.'); hashing++; try { return await action(); } finally { hashing--; } }
   function limited(key,max,time) { if (store.limited(key,max,time)) throw new CloudError(429,'Too many requests. Please try again later.'); }
@@ -77,6 +79,26 @@ function createApplication(options = {}) {
     }
     if (route==='/api/auth/me' && method==='GET') { const current=session(request,false); return json(response,{...store.account(current.user),sessionCacheTag:sessionCacheTag(current.hash)}); }
     const {user}=session(request); limited('api-user:'+user.id,2000,60000);
+    if (route === '/api/device-approvals' && method === 'POST') {
+      limited('device-approval-start:' + user.id, 12, 10 * 60000);
+      const input = await authenticatedBody(request, user, 1024);
+      return json(response, approvals.start(user.id, session(request).hash, input), 201);
+    }
+    const approval = /^\/api\/device-approvals\/([0-9a-f]{64})(\/recipient)?$/.exec(route);
+    if (approval) {
+      const id = approval[1];
+      if (approval[2]) {
+        if (method !== 'GET') throw new CloudError(405,'Use GET to check the requesting device.');
+        return json(response, approvals.recipient(user.id, session(request).hash, id));
+      }
+      if (method === 'GET') return json(response, approvals.read(user.id, session(request).hash, id));
+      if (method === 'DELETE') return json(response, approvals.cancel(user.id, session(request).hash, id));
+      if (method === 'PUT') {
+        limited('device-approval-confirm:' + user.id, 30, 10 * 60000);
+        const input = await authenticatedBody(request, user, 1024);
+        return json(response, approvals.approve(user.id, session(request).hash, id, input));
+      }
+    }
     if (route === '/api/suggestions' && method === 'POST') {
       limited('suggestions:'+user.id,12,HOUR);
       return json(response, suggestions.submit(user,site,await authenticatedBody(request,user,640*1024)),201);
@@ -152,7 +174,7 @@ function createApplication(options = {}) {
     } catch(error) { if(response.headersSent) { response.destroy(); return; } const status=error.status || (/document|chapter|format|history|reference|Invalid|damaged|preview supports/i.test(error.message)?400:500); if(status===500) console.error(JSON.stringify({event:'request-error',code:error.code||error.name})); json(response,{error:status===500?'The request could not be completed. Please try again.':error.message,...(error.code?{code:error.code}:{})},status); }
   });
   server.requestTimeout=300000; server.headersTimeout=15000; server.keepAliveTimeout=5000; server.maxRequestsPerSocket=1000;
-  const cleanup=setInterval(()=>store.cleanup(),HOUR); cleanup.unref(); server.on('close',()=>{clearInterval(cleanup); suggestions.close(); if(!options.store)store.close();});
+  const cleanup=setInterval(()=>store.cleanup(),HOUR); cleanup.unref(); server.on('close',()=>{clearInterval(cleanup); approvals.close(); suggestions.close(); if(!options.store)store.close();});
   return { server,store };
 }
 if(require.main===module) { const app=createApplication(); app.server.listen(Number(process.env.PORT || 3020),process.env.HOST || '127.0.0.1',()=>console.log(JSON.stringify({event:'listening',port:app.server.address().port,version:VERSION}))); for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>app.server.close()); }

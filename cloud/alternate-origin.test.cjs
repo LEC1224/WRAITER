@@ -59,10 +59,10 @@ async function setup(t, alternateKey, { alternateEnabled = true } = {}) {
     await new Promise(resolve => server.close(resolve));
     await fs.rm(directory, { recursive: true, force: true });
   });
-  function request(host, pathname, { origin, body, headers = {} } = {}) {
+  function request(host, pathname, { origin, body, headers = {}, method = body ? 'POST' : 'GET' } = {}) {
     return new Promise((resolve, reject) => {
       const req = http.request({
-        hostname: '127.0.0.1', port: server.address().port, path: pathname, method: body ? 'POST' : 'GET',
+        hostname: '127.0.0.1', port: server.address().port, path: pathname, method,
         headers: { Host: host, 'X-Wraiter-Request': '1', ...(origin ? { Origin: origin } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers }
       }, res => {
         let text = '';
@@ -76,6 +76,33 @@ async function setup(t, alternateKey, { alternateEnabled = true } = {}) {
   }
   return { request, store };
 }
+
+test('device approval crosses the two web origins without sharing a cookie or exposing an unlock secret', async t => {
+  const { request, store } = await setup(t, 'synthetic-mail-key');
+  const { token, digest } = require('./auth.cjs');
+  const crypto = await import('../src/cloud-vault.js');
+  const user = store.createUser('pair@example.test', 'unused-test-hash'); store.verify(user.id);
+  const created = await crypto.preparePrivateVault(user.id, 'private cross-origin passphrase');
+  const state = store.saveVault(user.id, { vault: created.vault, baseRevision: 0 });
+  function client(host, origin) {
+    const value = token();
+    store.addSession(digest(value), user.id, Date.now() + 600000, 'web');
+    return (path, method, body) => request(host, path, { method, origin, body, headers: { Cookie: '__Host-wraiter=' + value, 'X-Wraiter-Vault-Version': '3' } });
+  }
+  const newDevice = client(alternateHost, alternate), trusted = client(privateHost, primary);
+  const code = crypto.newApprovalCode(), target = await crypto.deviceTransfer(user.id, state, code);
+  const from = await crypto.deviceTransfer(user.id, JSON.parse((await trusted('/api/vault', 'GET')).text), code);
+  const receiver = await target.receiver();
+  const route = '/api/device-approvals/' + target.id;
+  assert.equal((await newDevice('/api/device-approvals', 'POST', { id: target.id, revision: state.revision, recipient: receiver.recipient })).status, 201);
+  assert.equal((await trusted(route, 'GET')).status, 404);
+  const { recipient } = JSON.parse((await trusted(route + '/recipient', 'GET')).text);
+  assert.equal((await trusted(route, 'PUT', { revision: state.revision, envelope: await from.seal(created.key, recipient) })).status, 200);
+  const reply = JSON.parse((await newDevice(route, 'GET')).text);
+  await crypto.verifyVaultKey(user.id, state.vault, await receiver.open(reply.envelope));
+  assert.equal((await newDevice(route, 'DELETE')).status, 200);
+  assert.equal((await newDevice(route, 'GET')).status, 404);
+});
 
 test('alternate entry serves its own assets and cannot use the original mail configuration', async t => {
   const { request, store } = await setup(t);

@@ -52,6 +52,7 @@ const { typingReplacements } = require('../src/settings-catalog.js');
     await page.route('https://api.openai.com/v1/models', route => route.fulfill({ json: { data: [{ id: 'synthetic-cloud' }] } }));
     await page.route('https://api.openai.com/v1/responses', async route => { aiRequests.push({ body: route.request().postDataJSON(), headers: route.request().headers() }); await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ output: [{ content: [{ type: 'output_text', text: 'A bird began to sing.' }] }] }) }); });
     await page.goto(`http://127.0.0.1:${server.address().port}/web.html`, { timeout: 20000, waitUntil: 'domcontentloaded' });
+    await page.getByLabel('Remember document access on this device').check();
     await page.locator('input[name=password]').fill(password); await page.getByRole('button', { name: 'Unlock documents', exact: true }).click();
     console.log('page loaded'); await page.locator('.web-doc-open').filter({ hasText: 'Mobile cloud test' }).click(); console.log('document opened');
     const editor = page.locator('.manuscript[contenteditable="true"]'); await editor.waitFor();

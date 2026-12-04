@@ -131,7 +131,7 @@ function Root() {
     if (epoch !== sessionEpoch.current || currentAccount.current?.user.id !== data.user.id) return;
     currentAccount.current = data; setAccount(data); setRequestUser(data.user.id); setRequestSession(data.sessionCacheTag);
     remembered.current = remember;
-    try { await rememberSessionKey(data, state, key, remember); } catch { if (epoch === sessionEpoch.current) setNotice('This browser could not remember document access. Sign in again after reloading.'); }
+    try { await rememberSessionKey(data, state, key, remember); } catch { if (epoch === sessionEpoch.current) setNotice('This browser could not save your device preference. You may need to unlock your documents again after reloading.'); }
     if (epoch !== sessionEpoch.current || currentAccount.current?.user.id !== data.user.id) return;
     await unlockDocuments(key);
     if (epoch !== sessionEpoch.current) return;
@@ -185,7 +185,8 @@ function Root() {
           return;
         }
         remembered.current = remember;
-        await rememberSessionKey(data, saved, key, remember);
+        try { await rememberSessionKey(data, saved, key, remember); }
+        catch { if (access.isCurrent()) setNotice('Document passphrase saved. This browser could not save your device preference.'); }
         if (access.isCurrent()) setAccount({ ...data });
       }
     });

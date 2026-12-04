@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { ApproveDevice, RequestApproval } from './DeviceApproval.jsx';
 import './vault-controls.css';
 
 export default function VaultControls({ version, unlocked, hasRecovery, actions, onDone, rememberDefault = false }) {
@@ -36,6 +37,8 @@ export default function VaultControls({ version, unlocked, hasRecovery, actions,
       }
     });
   }
+  if (version === 3 && !unlocked && mode === 'request') return <RequestApproval actions={actions} remember={remember} setRemember={setRemember} onDone={onDone} onBack={() => select('home')}/>;
+  if (version === 3 && unlocked && mode === 'approve') return <ApproveDevice actions={actions} onBack={() => select('home')}/>;
   const editing = configuring || !unlocked;
   return <div className="vault-controls">
     {editing ? <form onSubmit={submit}>
@@ -58,6 +61,7 @@ export default function VaultControls({ version, unlocked, hasRecovery, actions,
       </>}
       {(draft || (unlocked && configuring)) && <button className="secondary-button" disabled={busy} type="button" onClick={() => select(unlocked ? 'home' : 'setup')}>Back</button>}
     </form> : <button className="secondary-button" onClick={() => select('change')}>{version === 3 ? 'Set a new document passphrase' : 'Upgrade document protection'}</button>}
+    {version === 3 && !configuring && <button className="secondary-button" disabled={busy} onClick={() => select(unlocked ? 'approve' : 'request')}>{unlocked ? 'Approve a device' : 'Approve from another device'}</button>}
     {error && <p role="alert" className="vault-error">{error}</p>}
     {message && <p role="status">{message}</p>}
   </div>;

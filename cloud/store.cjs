@@ -92,6 +92,7 @@ class Store {
       if (baseRevision !== (existing?.revision || 0)) throw new CloudError(409,'Your document vault changed on another device. Reload and unlock its current version before trying again.','VAULT_CONFLICT');
       const prior = existing && JSON.parse(existing.vault);
       if (prior?.version === 3 && (vault.version !== 3 || JSON.stringify(vault.keyCheck) !== JSON.stringify(prior.keyCheck))) throw new CloudError(409,'This library already uses a private document key. Update WRAITER and unlock the existing vault.','VAULT_CONFLICT');
+      if (vault.version === 3 && prior?.recovery && JSON.stringify(vault.recovery) !== JSON.stringify(prior.recovery)) throw new CloudError(409,'Keep the existing recovery key when updating this vault.','VAULT_CONFLICT');
       if (this.used(userId) - (existing?.bytes || 0) + bytes > this.quota) throw new CloudError(413,'Your 1 GB cloud storage is full. Download or remove documents to make space.','QUOTA_EXCEEDED');
       this.db.prepare('INSERT INTO vaults(user_id,vault,revision,bytes,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET vault=excluded.vault,revision=excluded.revision,bytes=excluded.bytes,updated_at=excluded.updated_at').run(userId,json,(existing?.revision || 0)+1,bytes,new Date().toISOString());
       return this.vault(userId);

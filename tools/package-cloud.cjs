@@ -9,7 +9,7 @@ const JSZip = require('jszip');
 
 const root = path.resolve(__dirname, '..');
 const cloud = path.join(root, 'cloud');
-const runtimeFiles = ['server.cjs', 'store.cjs', 'base64.mjs', 'auth.cjs', 'mail.cjs', 'site-origins.cjs', 'suggestions.cjs', 'backup.cjs'];
+const runtimeFiles = ['server.cjs', 'store.cjs', 'device-approvals.cjs', 'base64.mjs', 'auth.cjs', 'mail.cjs', 'site-origins.cjs', 'suggestions.cjs', 'backup.cjs'];
 const ignored = new Set(['config', 'data', 'node_modules']);
 
 async function copyPublicTree(source, destination) {

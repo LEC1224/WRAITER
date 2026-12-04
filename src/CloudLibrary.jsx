@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Cloud, Download, Upload, RefreshCw } from 'lucide-react';
 
 import VaultControls from './VaultControls.jsx';
@@ -8,7 +8,11 @@ export default function CloudLibrary({ Modal, onClose, project, onOpen, onUpload
   const api = window.wraiter;
   const [status, setStatus] = useState(null), [library, setLibrary] = useState(null), [email, setEmail] = useState(''), [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [message, setMessage] = useState('');
-  const actions = { prepare: api.cloudVaultPrepare, commit: api.cloudVaultCommit, unlock: api.cloudVaultUnlock };
+  const actions = useMemo(() => ({
+    prepare: api.cloudVaultPrepare, commit: api.cloudVaultCommit, unlock: api.cloudVaultUnlock,
+    startPairing: api.cloudVaultStartPairing, checkPairing: api.cloudVaultCheckPairing,
+    cancelPairing: api.cloudVaultCancelPairing, approveDevice: api.cloudVaultApproveDevice
+  }), [api]);
   async function refresh() { const next = await api.cloudStatus(); setStatus(next); setLibrary(next.connected && next.vault?.unlocked ? await api.cloudList() : null); }
   useEffect(() => { refresh().catch(error => setError(error.message)); }, []);
   async function perform(action) { setBusy(true); setError(''); setMessage(''); try { await action(); } catch (error) { setError(String(error.message || error)); } finally { setBusy(false); } }

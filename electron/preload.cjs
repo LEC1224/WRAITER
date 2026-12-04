@@ -5,6 +5,8 @@ contextBridge.exposeInMainWorld('wraiter', {
   platform: 'desktop',
   os: process.platform,
   cloudStatus: invoke('cloud:status'), cloudLogin: invoke('cloud:login'), cloudLogout: invoke('cloud:logout'), cloudList: invoke('cloud:list'), cloudUpload: invoke('cloud:upload'), cloudOpen: invoke('cloud:open'),
+  cloudVaultStartPairing: invoke('cloud:vault-startPairing'), cloudVaultCheckPairing: invoke('cloud:vault-checkPairing'),
+  cloudVaultCancelPairing: invoke('cloud:vault-cancelPairing'), cloudVaultApproveDevice: invoke('cloud:vault-approveDevice'),
   cloudVaultStatus: invoke('cloud:vault-status'), cloudVaultPrepare: invoke('cloud:vault-prepare'), cloudVaultCommit: invoke('cloud:vault-commit'), cloudVaultUnlock: invoke('cloud:vault-unlock'), cloudVaultLock: invoke('cloud:vault-lock'), cloudVaultMigrate: invoke('cloud:vault-migrate'),
   reviewMenuState: state => ipcRenderer.send('review:state', state),
   diagnosticsStatus: invoke('diagnostics:status'), openLogFolder: invoke('diagnostics:open-folder'), openCrashDumpFolder: invoke('diagnostics:open-crash-folder'),

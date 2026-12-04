@@ -23,6 +23,12 @@ For a distributable server archive, run `npm run package:cloud`. It builds the b
 
 Run `npm run verify` in the extracted directory before deploying. It starts a loopback server with a temporary database, signs in a synthetic account, checks the browser and service versions, and verifies the byte length and SHA-256 digest of every optional grammar asset over HTTP. From a source checkout, `npm run verify:cloud -- <extracted-directory>` also compares the release manifest with the source pins. Supply the protected production configuration separately for deployment.
 
+## Roll out private document access
+
+Deploy the matching cloud server and browser build on both hostnames before distributing the new desktop client. Both sites share each account's vault. Existing libraries keep their current format until the writer chooses **Document access → Upgrade document protection**. After upgrading, the writer needs a desktop or web client that supports private vaults. The upgrade also preserves access through any existing recovery key.
+
+Both hostnames must use the same running cloud service for cross-site device approval. It holds each encrypted approval in memory for up to five minutes. After a restart, the writer can request a new code. See the [privacy guide](PRIVACY.md) for what an upgrade means for older backups.
+
 ## Windows deployment example
 
 The included PowerShell helpers use dedicated directories under `%ProgramData%\WRAITER`. The startup helper expects the application under `cloud`, browser assets in `cloud\dist-web`, and private settings in `cloud\config\server.env`. The proxy directories are `proxy` and `proxy-alternate`. Store operator-only staging and rollback files under `operator`. Give the operator, Administrators and SYSTEM access to that staging directory before placing credentials there.

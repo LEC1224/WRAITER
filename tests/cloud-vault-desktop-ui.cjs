@@ -3,9 +3,10 @@ const { _electron } = require('playwright');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { Store } = require('../cloud/store.cjs');
-const { createApplication } = require('../cloud/server.cjs');
-const auth = require('../cloud/auth.cjs');
+const service = process.env.WRAITER_CLOUD_TEST_ROOT || path.resolve(__dirname, '../cloud');
+const { Store } = require(path.join(service, 'store.cjs'));
+const { createApplication } = require(path.join(service, 'server.cjs'));
+const auth = require(path.join(service, 'auth.cjs'));
 const root = path.resolve(__dirname, '..'), output = path.join(root, 'test-output');
 
 (async () => {
@@ -20,16 +21,18 @@ const root = path.resolve(__dirname, '..'), output = path.join(root, 'test-outpu
   const earlierProject = { format: 'wraiter', version: 1, id: earlierId, title: 'Earlier encrypted manuscript', language: 'en-US', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), chapters: [{ id: 'earlier-chapter', title: 'Earlier chapter', content: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: earlierMarker }] }] } }], references: [], notes: '', style: '', snapshots: [], chats: [] };
   const earlierSealed = await crypto.sealDocument(earlier.key, earlierUser.id, earlierId, { project: earlierProject, journal: [] });
   store.save(earlierUser.id, earlierId, { sealed: earlierSealed }, true);
-  const { server } = createApplication({ store, env: { WRAITER_ORIGIN: 'http://127.0.0.1', WRAITER_SECURE_COOKIES: '0' } });
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const port = Number(process.env.WRAITER_DEVICE_TEST_PORT || 3053);
+  const { server } = createApplication({ store, env: { WRAITER_ORIGIN: 'http://127.0.0.1:' + port, WRAITER_SECURE_COOKIES: '0', WRAITER_STATIC_DIR: process.env.WRAITER_WEB_TEST_DIST } });
+  await new Promise((resolve, reject) => server.once('error', reject).listen(port, '127.0.0.1', resolve));
   const baseURL = `http://127.0.0.1:${server.address().port}`, env = { ...process.env, WRAITER_USER_DATA: profile }; delete env.ELECTRON_RUN_AS_NODE;
-  const build = path.resolve(root, process.env.WRAITER_EDITOR_DIST || 'tmp/cloud-vault-desktop-build');
+  const build = process.env.WRAITER_EDITOR_DIST && path.resolve(root, process.env.WRAITER_EDITOR_DIST);
   const executable = process.env.WRAITER_EXECUTABLE && path.resolve(process.env.WRAITER_EXECUTABLE);
   let app, page; const errors = [];
   async function stop() { await app?.evaluate(({ app }) => app.exit(0)).catch(() => {}); await app?.close().catch(() => {}); app = null; }
   async function launch() {
     app = await _electron.launch({ ...(executable ? { executablePath: executable, args: [] } : { args: [root] }), env, timeout: 60000 });
     const page = await app.firstWindow(); page.setDefaultTimeout(20000); page.on('pageerror', error => errors.push(error.message));
+    if (!executable) await page.waitForURL(/\/dist\/index\.html$/, { waitUntil: 'load' });
     await app.evaluate(async ({ BrowserWindow, app }, input) => {
       const clientPath = process.getBuiltinModule('node:path').join(app.getAppPath(), 'electron/cloud-client.cjs');
       const require = process.getBuiltinModule('node:module').createRequire(clientPath);
@@ -37,16 +40,16 @@ const root = path.resolve(__dirname, '..'), output = path.join(root, 'test-outpu
       globalThis.__vaultTestWire = [];
       CloudClient.prototype.request = function (...args) {
         this.fetch = async (url, init) => {
-          if (init.body && !url.endsWith('/auth/login')) globalThis.__vaultTestWire.push(init.body);
+          if (!url.endsWith('/auth/login')) globalThis.__vaultTestWire.push(url, init.body || '');
           return network(input.baseURL + url.slice(CLOUD_ORIGIN.length), init);
         };
         return originalRequest.apply(this, args);
       };
       // A packaged check must exercise its actual bundled UI. Source checks can
       // use the isolated Vite test build without touching dist or app sources.
-      if (!app.isPackaged) await BrowserWindow.getAllWindows()[0].loadFile(input.index);
+      if (!app.isPackaged && input.index) await BrowserWindow.getAllWindows()[0].loadFile(input.index);
       const win = BrowserWindow.getAllWindows()[0]; win.show(); win.focus();
-    }, { baseURL, index: path.join(build, 'index.html') });
+    }, { baseURL, index: build && path.join(build, 'index.html') });
     assert.equal(await app.evaluate(({ app }) => app.isPackaged), Boolean(executable));
     return page;
   }
@@ -87,6 +90,9 @@ const root = path.resolve(__dirname, '..'), output = path.join(root, 'test-outpu
     await dialog.waitFor({ state: 'detached' }); assert.ok((await editor.innerText()).includes(marker));
     await page.getByRole('button', { name: 'Cloud library', exact: true }).click();
     await dialog.getByRole('button', { name: 'Open local copy', exact: true }).waitFor();
+    const privateValues = await require('./device-approval-ui.cjs').pairDesktopAndWeb({
+      dialog, user, origin: baseURL, password: 'synthetic123', marker, store, id: rows[0].id, recoveryKey
+    });
     await page.screenshot({ path: path.join(directory, 'encrypted-cloud-library.png') });
     await dialog.getByRole('button', { name: 'Sign out', exact: true }).click();
     await dialog.getByRole('button', { name: 'Sign in', exact: true }).waitFor();
@@ -112,11 +118,12 @@ const root = path.resolve(__dirname, '..'), output = path.join(root, 'test-outpu
     await page.getByRole('button', { name: 'Cloud library', exact: true }).click();
     await dialog.getByRole('button', { name: 'Open local copy', exact: true }).waitFor();
     wire.push(...await app.evaluate(() => globalThis.__vaultTestWire));
+    assert.ok(privateValues.every(secret => wire.every(item => !item.includes(secret))));
     assert.equal(wire.some(text => text.includes(recoveryKey) || text.includes('a new separate test phrase') || text.includes('desktop private test passphrase') || text.includes(earlierSecret) || text.includes(earlier.recoveryKey) || text.includes(marker) || text.includes(earlierMarker)), false);
     await dialog.getByRole('button', { name: 'Sign out', exact: true }).click();
     await dialog.getByRole('button', { name: 'Sign in', exact: true }).waitFor(); await assert.rejects(fs.access(path.join(profile, 'cloud-account.json')));
     assert.deepEqual(errors, []);
-    const report = { directory, executable: executable || null, packaged: await app.evaluate(({ app }) => app.isPackaged), version: await app.evaluate(({ app }) => app.getVersion()), checks: ['Private vault creation shows the recovery key before committing the new passphrase.', 'Upload sends encrypted content; opening decrypts into a separate local draft.', 'Restart restores the OS-protected device key and opens encrypted documents without another prompt.', 'Explicit legacy upgrade preserves recovery, history and document ciphertext.', 'Document secrets and manuscript are absent from network bodies.', 'Sign-out removes saved device credentials and locks the vault.'], errors };
+    const report = { directory, executable: executable || null, packaged: await app.evaluate(({ app }) => app.isPackaged), version: await app.evaluate(({ app }) => app.getVersion()), checks: ['Private vault creation shows the recovery key before committing the new passphrase.', 'Upload sends encrypted content; opening decrypts into a separate local draft.', 'Restart restores the OS-protected device key and opens encrypted documents without another prompt.', 'Explicit legacy upgrade preserves recovery, history and document ciphertext.', 'Desktop approves a browser by QR image; the recovered browser resets the passphrase and approves desktop by code.', 'Device codes, recovery key, document key and manuscript are absent from API URLs and request bodies.', 'Sign-out removes saved device credentials and locks the vault.'], errors };
     await fs.writeFile(path.join(output, 'cloud-vault-desktop-ui-report.json'), JSON.stringify(report, null, 2)); console.log(JSON.stringify(report, null, 2));
   } catch (error) { await page?.screenshot({ path: path.join(directory, 'failure.png') }).catch(() => {}); throw error; }
   finally { await stop(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); store.close(); }

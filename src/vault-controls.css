@@ -6,6 +6,9 @@
 .vault-controls .vault-remember { display: flex; align-items: center; gap: .5rem; }
 .vault-controls .vault-remember input { width: auto; margin: 0; }
 .vault-controls button { justify-content: center; }
+.vault-qr { display: block; width: min(184px, 100%); height: auto; margin: .25rem auto; }
+.vault-controls .vault-code { font-family: ui-monospace, monospace; font-size: .9rem; }
+.vault-controls input[type=file] { max-width: 100%; }
 .vault-error { color: var(--danger, #ac3434); }
 .cloud-vault-settings { margin: .75rem 0; }
 .cloud-vault-settings > summary { cursor: pointer; font-weight: 600; }

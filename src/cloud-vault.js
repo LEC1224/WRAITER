@@ -204,6 +204,68 @@ export async function bindVaultToAccount(userId, vault, key, password) {
   return accountWrappedVault(userId, key, password, vault.recovery);
 }
 
+// The new device gives this 128-bit secret directly to the unlocked device.
+// Only the independently derived request identifier is used in HTTP requests.
+const approvalHex = bytes => Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+
+export function newApprovalCode() {
+  const secret = webCrypto().getRandomValues(new Uint8Array(16));
+  try { return approvalHex(secret).toUpperCase().match(/.{4}/g).join('-'); }
+  finally { secret.fill(0); }
+}
+
+export async function deviceTransfer(userId, state, code) {
+  const vault = state?.vault;
+  validateVault(vault);
+  if (vault.version !== 3 || !Number.isSafeInteger(state.revision) || state.revision < 1) fail('Upgrade document protection on an unlocked device first.');
+  if (typeof code !== 'string' || code.length > 100) fail('Enter the complete approval code from the new device.');
+  const compact = code.replace(/[\s-]/g, '');
+  if (!/^[\da-f]{32}$/i.test(compact)) fail('Enter the complete approval code from the new device.');
+  const secret = Uint8Array.from(compact.match(/../g), pair => parseInt(pair, 16));
+  const context = encoder.encode(JSON.stringify(['WRAITER-DEVICE-APPROVAL', 1, identifier(userId), state.revision, vault.keyCheck.iv, vault.keyCheck.ciphertext]));
+  let seed;
+  try { seed = await webCrypto().subtle.importKey('raw', secret, 'HKDF', false, ['deriveKey', 'deriveBits']); }
+  finally { secret.fill(0); }
+  const parameters = label => ({ name: 'HKDF', hash: 'SHA-256', salt: context, info: encoder.encode(label) });
+  const [locator, wrappingKey] = await Promise.all([
+    webCrypto().subtle.deriveBits(parameters('request identifier'), seed, 256),
+    webCrypto().subtle.deriveKey(parameters('document key transfer'), seed, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'])
+  ]);
+  const id = approvalHex(new Uint8Array(locator));
+  const oaep = { name: 'RSA-OAEP', hash: 'SHA-256' };
+  const transport = { name: 'RSA-OAEP', label: aad(userId, id, 'approved-device-recipient') };
+  return {
+    id,
+    async receiver() {
+      const pair = await webCrypto().subtle.generateKey({
+        ...oaep, modulusLength: 3072, publicExponent: new Uint8Array([1, 0, 1])
+      }, false, ['wrapKey', 'unwrapKey']);
+      const publicKey = new Uint8Array(await webCrypto().subtle.exportKey('spki', pair.publicKey));
+      const recipient = await encrypt(wrappingKey, userId, id, 'requesting-device-public-key', publicKey);
+      return {
+        recipient,
+        async open(envelope) {
+          const wrapped = await decrypt(wrappingKey, userId, id, 'approved-device-key', envelope, 400);
+          const key = await webCrypto().subtle.unwrapKey('raw', wrapped, pair.privateKey, transport, 'AES-GCM', true, ['encrypt', 'decrypt']);
+          await verifyVaultKey(userId, vault, key);
+          return key;
+        }
+      };
+    },
+    async seal(key, recipient) {
+      await verifyVaultKey(userId, vault, key);
+      if (canonicalBase64Length(recipient?.ciphertext, 400, 560) < 0) fail('Invalid requesting device key.');
+      // Authenticate the recipient with the out-of-band code before wrapping
+      // any document key. Only the requesting device holds the RSA private key.
+      const spki = await decrypt(wrappingKey, userId, id, 'requesting-device-public-key', recipient);
+      const publicKey = await webCrypto().subtle.importKey('spki', spki, oaep, false, ['wrapKey']);
+      if (publicKey.algorithm.modulusLength !== 3072 || approvalHex(publicKey.algorithm.publicExponent) !== '010001') fail('Invalid requesting device key.');
+      const wrapped = await webCrypto().subtle.wrapKey('raw', key, publicKey, transport);
+      return encrypt(wrappingKey, userId, id, 'approved-device-key', new Uint8Array(wrapped));
+    }
+  };
+}
+
 export async function sealDocument(key, userId, id, { project, journal = [] }) {
   identifier(userId); identifier(id);
   if (!project || typeof project !== 'object' || Array.isArray(project) || !Array.isArray(journal)) fail('A document and its editing history are required.');

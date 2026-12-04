@@ -8,6 +8,7 @@ const vaultModule = import('../src/vault-access.js');
 
 const CLOUD_ORIGIN = 'https://wraiter.lecani.se';
 const digest = value => createHash('sha256').update(String(value)).digest('hex');
+const vaultIdentity = vault => vault && digest(JSON.stringify(vault.version === 3 ? vault.keyCheck : vault));
 const documentId = value => {
   if (typeof value !== 'string' || !/^[a-zA-Z0-9_-]{1,200}$/.test(value)) throw new Error('Invalid cloud document.');
   return encodeURIComponent(value);
@@ -90,9 +91,10 @@ class CloudClient {
     const state = await this.load(), result = await this.request('/api/vault', { expectedUserId: state?.userId, expectedToken: state?.token });
     await this.sameAccount(state);
     const fingerprint = result.vault && digest(JSON.stringify(result.vault));
-    if (this.vaultKey && (this.vaultUserId !== state.userId || this.vaultFingerprint !== fingerprint)) this.clearUnlocked();
+    const identity = vaultIdentity(result.vault);
+    if (this.vaultKey && (this.vaultUserId !== state.userId || this.vaultFingerprint !== identity)) this.clearUnlocked();
     const cache = state.keyCache;
-    const remembered = result.vault?.version === 3 && cache?.privateVault === digest(JSON.stringify(result.vault.keyCheck));
+    const remembered = result.vault?.version === 3 && cache?.privateVault === identity;
     if (!this.vaultKey && cache?.userId === state.userId && (remembered || (cache.session === digest(state.token) && cache.vault === fingerprint))) {
       const raw = Buffer.from(state.keyCache.key, 'base64');
       try {
@@ -100,7 +102,7 @@ class CloudClient {
         const key = await globalThis.crypto.subtle.importKey('raw', raw, 'AES-GCM', true, ['encrypt', 'decrypt']);
         if (result.vault.version === 3) await (await vaultCrypto).verifyVaultKey(state.userId, result.vault, key);
         await this.sameAccount(state); this.vaultKey = key;
-        this.vaultUserId = state.userId; this.vaultFingerprint = fingerprint;
+        this.vaultUserId = state.userId; this.vaultFingerprint = identity;
       } catch (error) { await this.sameAccount(state); await this.lockVault(); }
       finally { raw.fill(0); }
     }
@@ -132,7 +134,7 @@ class CloudClient {
     const raw = new Uint8Array(await globalThis.crypto.subtle.exportKey('raw', key));
     try {
       await this.sameAccount(state); const latest = await this.load();
-      await this.persist({ ...latest, keyCache: { userId: state.userId, ...(vault.version === 3 ? { privateVault: digest(JSON.stringify(vault.keyCheck)) } : {}), session: digest(state.token), vault: digest(JSON.stringify(vault)), key: Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength).toString('base64') } });
+      await this.persist({ ...latest, keyCache: { userId: state.userId, ...(vault.version === 3 ? { privateVault: vaultIdentity(vault) } : {}), session: digest(state.token), vault: digest(JSON.stringify(vault)), key: Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength).toString('base64') } });
     } finally { raw.fill(0); }
   }
   async installVaultKey(state, vault, key, remember) {
@@ -140,7 +142,7 @@ class CloudClient {
     if (remember) await this.cacheVaultKey(state, vault, key);
     else if (this.state.keyCache) { const { keyCache, ...rest } = this.state; await this.persist(rest); }
     await this.sameAccount(state);
-    this.vaultKey = key; this.vaultUserId = state.userId; this.vaultFingerprint = digest(JSON.stringify(vault));
+    this.vaultKey = key; this.vaultUserId = state.userId; this.vaultFingerprint = vaultIdentity(vault);
     try { await this.migrateLegacy(); }
     catch (error) { this.migration = { migrated: 0, failures: [{ message: error.message }] }; }
   }
