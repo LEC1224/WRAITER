@@ -5,7 +5,7 @@ const { launchBrowser } = require('./browser-launch.cjs');
 
 (async () => {
   const origin = process.env.WRAITER_SMOKE_ORIGIN || 'https://wraiter.lecani.se';
-  const output = path.resolve(__dirname, '../test-output/web-cloud/production'); fs.mkdirSync(output, { recursive: true });
+  const output = path.resolve(__dirname, '../test-output/web-cloud/production', new URL(origin).hostname); fs.mkdirSync(output, { recursive: true });
   const browser = await launchBrowser();
   const context = await browser.newContext({ viewport: { width: 1440, height: 960 } });
   const page = await context.newPage(), errors = [], mutations = [], checks = [], responses = [];
@@ -17,8 +17,15 @@ const { launchBrowser } = require('./browser-launch.cjs');
   try {
     const landing = await page.goto(origin, { waitUntil: 'networkidle' }); assert.equal(landing.status(), 200); assert.equal(new URL(page.url()).protocol, 'https:');
     await page.getByRole('button', { name: 'Sign in', exact: true }).waitFor();
-    await page.getByText('Documents and titles are encrypted on your device before upload. Signing in also opens your documents.', { exact: true }).waitFor();
-    assert.doesNotMatch(await page.locator('body').innerText(), /separate document passphrase|Save your recovery key|Set up document encryption/);
+    await page.getByText('Your cloud documents are encrypted by default. You can choose unencrypted storage in Document access.', { exact: true }).waitFor();
+    const listing = await context.request.get(origin + '/api/social/providers');
+    assert.equal(listing.status(), 200);
+    const { providers } = await listing.json();
+    for (const { id, name } of providers) {
+      assert.ok(['google', 'facebook', 'github'].includes(id));
+      await page.getByRole('button', { name: 'Sign in with ' + name, exact: true }).waitFor();
+    }
+    assert.equal(await page.getByRole('button', { name: /^Sign in with / }).count(), providers.length);
     assert.equal(await page.locator('input[name=email]').getAttribute('type'), 'email'); assert.equal(await page.locator('input[name=password]').getAttribute('type'), 'password');
     await page.getByRole('button', { name: 'Forgot your password?', exact: true }).waitFor(); await page.getByRole('button', { name: 'Resend confirmation email', exact: true }).waitFor(); await noOverflow('desktop login'); await shot('login-desktop'); checks.push('Desktop login, password reset and confirmation resend discoverable');
     await page.getByRole('button', { name: 'Create an account', exact: true }).click(); await page.getByRole('button', { name: 'Create account', exact: true }).waitFor();
@@ -32,11 +39,11 @@ const { launchBrowser } = require('./browser-launch.cjs');
     await page.getByRole('button', { name: 'Create an account', exact: true }).click(); await page.getByRole('button', { name: 'Create account', exact: true }).waitFor(); await noOverflow('mobile registration'); await shot('register-mobile');
     await page.setViewportSize({ width: 320, height: 568 }); await noOverflow('small phone registration'); await page.locator('input[name=password-confirmation]').focus(); await shot('register-small-phone');
     await page.goto(origin + '/privacy.html', { waitUntil: 'networkidle' }); await page.getByRole('heading', { name: 'Your writing and your data', exact: true }).waitFor();
-    const privacy = await page.locator('body').innerText(); for (const phrase of ['backup drive', 'salted account password hash', '1 GB', '64 MB', 'current browser session', 'Account deletion', 'AES-GCM', 'recovery key', 'directly from your browser', 'decrypted documents', 'historical database pages']) assert.ok(privacy.includes(phrase), 'Privacy contains ' + phrase);
+    const privacy = await page.locator('body').innerText(); for (const phrase of ['backup drive', 'salted WRAITER password hash', '1 GB', '64 MB', 'current browser session', 'Account deletion', 'unencrypted', 'AES-GCM', 'recovery key', 'directly from your browser', 'decrypted documents', 'historical database pages']) assert.ok(privacy.includes(phrase), 'Privacy contains ' + phrase);
     await noOverflow('mobile privacy'); await shot('privacy-mobile'); checks.push('Privacy describes client encryption, recovery loss, historical plaintext, direct own AI, decrypted ZIP, backup and deletion');
     const healthResponse = await context.request.get(origin + '/api/health'); assert.equal(healthResponse.status(), 200); const health = await healthResponse.json(); assert.equal(health.ok, true); assert.equal(health.version, require('../package.json').version); checks.push('Public health endpoint returns healthy current release');
     assert.deepEqual(errors, []); assert.deepEqual(mutations, []); assert.deepEqual(responses, []);
-    const report = { checkedAt: new Date().toISOString(), origin, browser: 'Microsoft Edge via Playwright', result: 'pass', checks, health, mutationRequests: mutations, unexpectedResponses: responses, pageErrors: errors, limitations: ['No account registration, email sending, login, document write or AI generation was performed against production.', 'On-device iOS/Android keyboard behavior was covered by local browser emulation, not physical devices.'] };
+    const report = { checkedAt: new Date().toISOString(), origin, browser: 'Microsoft Edge via Playwright', result: 'pass', checks, health, configuredProviders: providers.map(p => p.id), mutationRequests: mutations, unexpectedResponses: responses, pageErrors: errors, limitations: ['No account registration, email sending, login, document write or AI generation was performed against production.', 'On-device iOS/Android keyboard behavior was covered by local browser emulation, not physical devices.'] };
     fs.writeFileSync(path.join(output, 'smoke-report.json'), JSON.stringify(report, null, 2)); console.log(JSON.stringify(report, null, 2));
   } catch (error) { await shot('smoke-failure').catch(() => {}); fs.writeFileSync(path.join(output, 'smoke-failure.json'), JSON.stringify({ error: error.message, errors, mutations, responses, checks }, null, 2)); throw error; }
   finally { await browser.close(); }
