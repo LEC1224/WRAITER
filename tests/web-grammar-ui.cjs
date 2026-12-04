@@ -52,6 +52,16 @@ const { hashPassword } = require('../cloud/auth.cjs');
     await page.getByRole('button', { name: 'New document', exact: true }).first().click();
     await page.getByRole('textbox', { name: 'Manuscript editor' }).waitFor();
     const projectId = await page.evaluate(() => window.wraiter.currentProject().id);
+    await settings();
+    const slider = page.getByRole('slider', { name: 'AI grammar sensitivity' });
+    assert.equal(await slider.getAttribute('aria-valuetext'), 'Normal');
+    for (const [index, label] of ['Freedom writing', 'Leasured', 'Normal', 'Strict', 'Locked'].entries()) {
+      await slider.press(index === 0 ? 'Home' : 'ArrowRight');
+      assert.equal(await slider.getAttribute('aria-valuetext'), label);
+    }
+    await page.getByRole('button', { name: 'Save settings', exact: true }).click();
+    await slider.waitFor({ state: 'hidden' });
+    assert.equal(JSON.parse(server.store.userById(user.id).settings).aiGrammarLevel, 'locked');
     await settings(); await pack.getByRole('button', { name: /Download English grammar/ }).waitFor();
     assert.deepEqual(await check(), [[]]);
     assert.equal(downloads.length, 0, 'Opening a manuscript and Settings must not download the optional pack');
@@ -97,7 +107,9 @@ const { hashPassword } = require('../cloud/auth.cjs');
     verify(await check());
     await context.setOffline(false);
     assert.equal(downloads.length, count, 'The installed model works after reload and without network');
-    await settings(); await pack.getByRole('button', { name: 'Remove English grammar' }).click();
+    await settings();
+    assert.equal(await slider.getAttribute('aria-valuetext'), 'Locked');
+    await pack.getByRole('button', { name: 'Remove English grammar' }).click();
     await pack.getByRole('button', { name: /Download English grammar/ }).waitFor();
     assert.equal(await page.evaluate(name => caches.has(name), grammarPackCache), false);
     assert.deepEqual(await check(), [[]]);

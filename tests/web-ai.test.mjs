@@ -79,6 +79,22 @@ test('proofreading and inline grammar share validated findings while inline requ
   assert.ok(calls[0].init.body.includes('PRIVATE_VOICE')); assert.ok(!calls[1].init.body.includes('PRIVATE_')); assert.ok(calls.every(call => call.url === 'https://api.openai.com/v1/responses'));
 });
 
+test('browser inline proofreading uses each chosen sensitivity when requesting and displaying findings', async () => {
+  const request = { id: 'sensitivity', projectId: 'draft', scope: 'selection', language: 'en-US', passages: [{ id: 'p', text: 'They did a decision.' }] };
+  const phrasing = { passageId: 'p', start: 5, original: 'did a decision', replacement: 'made a decision', severity: 'definite', category: 'phrasing', reason: 'Standard usage.' };
+  const prompts = [];
+  await withFetch(async (_url, init) => {
+    prompts.push(JSON.parse(init.body).instructions);
+    return result(JSON.stringify({ findings: [phrasing] }));
+  }, async () => {
+    for (const [level, label] of [['freedom', 'Freedom writing'], ['leasured', 'Leasured'], ['normal', 'Normal'], ['strict', 'Strict'], ['locked', 'Locked']]) {
+      const reply = await runBrowserAI('inline', { settings: { ...settings, aiGrammarLevel: level }, apiKey: key, request }, signal());
+      assert.ok(prompts.at(-1).includes('Sensitivity: ' + label + '.'));
+      assert.deepEqual(reply.findings.map(item => item.replacement), level === 'locked' ? ['made a decision'] : []);
+    }
+  });
+});
+
 test('browser agent stages document edits locally with native-compatible fingerprints and no private notes', async () => {
   const original = project(), calls = [], replies = [JSON.stringify({ message: 'Removing repeated spaces.', done: false, tools: [{ name: 'normalize_spaces', arguments: {} }] }), JSON.stringify({ message: 'Removed repeated spaces.', done: true, tools: [] })];
   const responses = replies.map(result), originalBuffer = globalThis.Buffer; let edited;
