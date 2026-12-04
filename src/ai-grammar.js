@@ -152,6 +152,28 @@ export function grammarContext(doc, from, to, blocks, word = false) {
   return context;
 }
 
+const dismissalWords = /[\p{L}\p{M}\p{N}\p{Pc}]+(?:[-'’‐‑][\p{L}\p{M}\p{N}\p{Pc}]+)*/gu;
+const horizontalSpace = /^[\t\p{Zs}]*$/u;
+
+// "Despite → Despite Ben" and "having → Ben having" insert a subject in the
+// same gap. Compare whole tokens so "him having" cannot split the h in having.
+function wordInsertionAnchor(text, offset, original, replacement) {
+  const tokens = value => value.match(/[\p{L}\p{M}\p{N}\p{Pc}]+|\s+|./gsu) || [];
+  const before = tokens(original), after = tokens(replacement);
+  const { prefix, suffix } = unchangedAffixes(before, after);
+  if (prefix + suffix !== before.length) return null;
+  const gap = offset + before.slice(0, prefix).join('').length;
+  let left;
+  for (const word of text.matchAll(dismissalWords)) {
+    const from = word.index, to = from + word[0].length;
+    if (to <= gap) { left = { from, to }; continue; }
+    if (from < gap) return null;
+    if (horizontalSpace.test(text.slice(gap, from))) return { from, to, kind: 'insert-words-before' };
+    break;
+  }
+  return left && horizontalSpace.test(text.slice(left.to, gap)) ? { ...left, kind: 'insert-words-after' } : null;
+}
+
 // Use the words actually being corrected. A model may underline a verb on
 // one check and quote its entire sentence or propose a different verb next time.
 function dismissalAnchor(block, hint, language) {
@@ -170,7 +192,7 @@ function dismissalAnchor(block, hint, language) {
   const insertion = from === to, change = from;
   const extendsWord = insertion && /^[\p{L}\p{M}\p{N}]+$/u.test(inserted);
   let kind = 'wording';
-  for (const word of text.matchAll(/[\p{L}\p{M}\p{N}\p{Pc}]+(?:[-'’‐‑][\p{L}\p{M}\p{N}\p{Pc}]+)*/gu)) {
+  for (const word of text.matchAll(dismissalWords)) {
     const start = word.index, end = start + word[0].length;
     if (start > to) break;
     if (insertion) {
@@ -194,9 +216,41 @@ function dismissalAnchor(block, hint, language) {
       kind = 'before:' + inserted;
     }
   }
-  const identity = JSON.stringify([language, kind, text.slice(from, to)]);
-  const key = bytesToHex(sha256(utf8ToBytes(identity)));
-  return { from, to, mark: block.node.type.schema.marks.aiGrammarIgnore.create({ key }) };
+  const markFor = (kind, source) => {
+    const key = bytesToHex(sha256(utf8ToBytes(JSON.stringify([language, kind, source]))));
+    return block.node.type.schema.marks.aiGrammarIgnore.create({ key });
+  };
+  const anchorFor = (from, to, kind) => ({ from, to, mark: markFor(kind, text.slice(from, to)) });
+  const legacy = anchorFor(from, to, kind);
+  let anchor = legacy;
+  let quotePosition = from;
+  const gap = insertion && /\s/u.test(inserted) && /[\p{L}\p{N}]/u.test(inserted) &&
+    wordInsertionAnchor(text, offset, original, replacement);
+  if (gap) {
+    anchor = anchorFor(gap.from, gap.to, gap.kind);
+    // 0.23.0 saved either the literal insertion or (for "him having") a
+    // wording change inside the adjacent word. Read both old mark shapes.
+    anchor.legacy = [legacy, anchorFor(gap.from, gap.to, 'wording')];
+    quotePosition = gap.kind === 'insert-words-before' ? gap.from : gap.to;
+  } else if (kind === 'wording') {
+    anchor = anchorFor(from, to, 'replace-wording');
+    anchor.legacy = [legacy];
+  }
+  // A recheck may rewrite the rejected subject instead of inserting it.
+  // Match that quote at the same edit position so another gap stays actionable.
+  if (/[\p{L}\p{N}]/u.test(removed + inserted))
+    anchor.quoteMark = markFor('quote:' + aiHintKind(hint.category), [original, quotePosition - offset]);
+  return anchor;
+}
+
+function hasDismissal(block, anchor) {
+  let covered = true, sameQuote = !!anchor.quoteMark;
+  block.node.nodesBetween(anchor.from, anchor.to, child => {
+    if (!child.isInline) return;
+    if (!anchor.mark.isInSet(child.marks)) covered = false;
+    if (sameQuote && !anchor.quoteMark.isInSet(child.marks)) sameQuote = false;
+  });
+  return covered || sameQuote;
 }
 
 export function withoutDismissedAIHints(doc, hints, language) {
@@ -205,12 +259,7 @@ export function withoutDismissedAIHints(doc, hints, language) {
     const block = hintBlock(doc, hint.from, hint.to, blocks);
     if (!block || !paragraphData(block.node).hasDismissals) return true;
     const anchor = dismissalAnchor(block, hint, language);
-    if (!anchor) return true;
-    let covered = true;
-    block.node.nodesBetween(anchor.from, anchor.to, child => {
-      if (child.isInline && !anchor.mark.isInSet(child.marks)) covered = false;
-    });
-    return !covered;
+    return !anchor || !(hasDismissal(block, anchor) || anchor.legacy?.some(old => hasDismissal(block, old)));
   });
 }
 
@@ -219,10 +268,13 @@ export function ignoreAIGrammarTransaction(state, hint, language) {
   const block = hint && hints?.includes(hint) && hintBlock(state.doc, hint.from, hint.to);
   const anchor = block && dismissalAnchor(block, hint, language);
   if (!anchor) throw new Error('This passage changed. Wait for a fresh grammar check.');
+  const marks = anchor.quoteMark ? [anchor.mark, anchor.quoteMark] : [anchor.mark];
   block.node.nodesBetween(anchor.from, anchor.to, child => {
-    if (child.isInline && child.marks.length >= 64 && !anchor.mark.isInSet(child.marks)) throw new Error('This passage has reached the limit for overlapping annotations.');
+    if (child.isInline && child.marks.length + marks.filter(mark => !mark.isInSet(child.marks)).length > 64)
+      throw new Error('This passage has reached the limit for overlapping annotations.');
   });
-  const tr = state.tr.addMark(block.start + anchor.from, block.start + anchor.to, anchor.mark);
+  const tr = state.tr;
+  for (const mark of marks) tr.addMark(block.start + anchor.from, block.start + anchor.to, mark);
   return trackedReviewTransaction(closeHistory(tr)).setMeta(aiGrammarKey, hints.filter(item => item !== hint))
     .setMeta(ignoredAIGrammarHint, true).setMeta('historyLabel', 'Ignore AI grammar suggestion');
 }

@@ -6,6 +6,8 @@ const path = require('node:path');
 
 const root = path.resolve(__dirname, '..');
 const sentence = 'They was here.';
+const typoSentence = 'Despite having suspected a trick with her camoflague, the eyes was bright.';
+const corrected = typoSentence.replace('camoflague', 'camouflage');
 
 async function until(check, message) {
   const deadline = Date.now() + 20000;
@@ -21,7 +23,7 @@ async function until(check, message) {
   await fs.mkdir(output, { recursive: true });
   const profile = await fs.mkdtemp(path.join(output, 'ai-grammar-ignore-'));
   const seed = path.join(profile, 'Draft.txt'), file = path.join(profile, 'Repeated passages.odt');
-  await fs.writeFile(seed, sentence + '\n\n' + sentence);
+  await fs.writeFile(seed, [sentence, sentence, typoSentence].join('\n\n'));
   let wideQuotes = false;
   const checked = [], errors = [];
   const server = http.createServer(async (req, res) => {
@@ -35,6 +37,15 @@ async function until(check, message) {
     const findings = [];
     for (const { id, text } of passages) {
       checked.push(text);
+      if (text.startsWith('Despite ')) {
+        const phrase = 'having suspected';
+        findings.push({ passageId: id, start: text.indexOf(phrase), original: phrase,
+          replacement: (text === typoSentence ? 'him ' : 'Ben ') + phrase, severity: 'definite', category: 'grammar' });
+        const verb = 'was';
+        findings.push({ passageId: id, start: text.indexOf(verb), original: verb,
+          replacement: 'were', severity: 'definite', category: 'agreement-tense' });
+        continue;
+      }
       const verb = text.match(/\b(was|waz)\b/u)?.[0];
       if (!verb) continue;
       const original = wideQuotes ? text : verb;
@@ -47,7 +58,7 @@ async function until(check, message) {
   const baseUrl = 'http://127.0.0.1:' + server.address().port + '/v1';
   const connection = { provider: 'compatible', baseUrl, model: 'proofreader' };
   await fs.writeFile(path.join(profile, 'settings.json'), JSON.stringify({ ...connection, taskProfiles: { proofread: connection },
-    setupComplete: true, tutorialComplete: true, enabled: true, aiGrammar: true, localGrammar: false, continuous: false, spellcheck: false }));
+    setupComplete: true, tutorialComplete: true, enabled: true, aiGrammar: true, localGrammar: false, continuous: false, spellcheck: true }));
   const env = { ...process.env, WRAITER_USER_DATA: profile };
   delete env.ELECTRON_RUN_AS_NODE;
   const executablePath = process.env.WRAITER_EXECUTABLE;
@@ -98,6 +109,24 @@ async function until(check, message) {
     await command('redo');
     await hints(passages.first()).first().waitFor({ state: 'hidden' });
 
+    const example = () => editor.locator('p').filter({ hasText: 'Despite having suspected' });
+    const subject = () => hints(example()).filter({ hasText: 'having suspected' });
+    await subject().click();
+    await page.getByRole('button', { name: 'Ignore', exact: true }).click();
+    await subject().waitFor({ state: 'hidden' });
+    await app.evaluate(({ Menu }) => { Menu.prototype.popup = function () { global.spellingMenu = this; }; });
+    const typo = example().locator('.local-spelling-hint').filter({ hasText: /^camoflague$/ });
+    await typo.click({ button: 'right', timeout: 45000 });
+    await until(() => app.evaluate(({ BrowserWindow }) => {
+      const fix = global.spellingMenu?.items.find(item => item.label === 'Local spelling: camoflague → camouflage');
+      if (!fix?.enabled) return false;
+      fix.click(undefined, BrowserWindow.getAllWindows()[0], {});
+      return true;
+    }), 'The spelling menu did not offer camouflage.');
+    await until(() => checked.includes(corrected), 'Correcting the spelling did not trigger a fresh AI check.');
+    await ready();
+    assert.deepEqual(await hints(example()).allTextContents(), ['was'], 'Correcting camouflage must not revive the dismissed subject insertion.');
+
     wideQuotes = true;
     await editor.evaluate(el => el.editor.view.dispatch(el.editor.state.tr.insertText(' still', 9)));
     await until(() => checked.includes('They was still here.'), 'The edited sentence was not checked.');
@@ -113,6 +142,7 @@ async function until(check, message) {
     await until(() => checked.includes('They was still here.'), 'Reopening did not start a fresh check.');
     await hints(passages.last()).first().waitFor(); await ready();
     assert.equal(await hints(passages.first()).count(), 0, 'The dismissed occurrence returned after a fresh launch.');
+    assert.deepEqual(await hints(example()).allTextContents(), ['was'], 'The dismissed subject insertion returned after reopening the ODT.');
     await editor.evaluate(el => el.editor.view.dispatch(el.editor.state.tr.insertText('waz', 6, 9)));
     await hints(passages.first()).first().waitFor(); await ready();
     assert.ok(checked.includes('They waz still here.'), 'A new error in the original location can be checked.');

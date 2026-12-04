@@ -102,6 +102,52 @@ test('independent insertions remain available beside ignored wording and a corre
   assert.equal(replacement.state.apply(aiGrammarTransaction(replacement.state, replacement.hint)).doc.textContent, 'She ran.');
 });
 
+test('ignoring a missing subject follows its occurrence when the proofreader changes its quote or proposed subject', () => {
+  const line = 'Despite having suspected a trick with her camoflague, Ben waited.';
+  let state = stateFor([paragraph(line), paragraph(line)]);
+  const ignored = publishFinding(state, 0, 'having suspected', 'Ben having suspected');
+  state = ignored.state.apply(ignoreAIGrammarTransaction(ignored.state, ignored.hint, 'en-US'));
+  const typo = publishFinding(state, 0, 'camoflague', 'camouflage', 'spelling');
+  state = typo.state.apply(aiGrammarTransaction(typo.state, typo.hint));
+  state = stateFor(state.doc.toJSON().content);
+
+  const visible = (original, replacement, index = 0, category = 'grammar') => {
+    const { hint } = publishFinding(state, index, original, replacement, category);
+    return withoutDismissedAIHints(state.doc, [hint], 'en-US').length > 0;
+  };
+  for (const [original, replacement] of [
+    ['having suspected', 'Ben having suspected'], ['having suspected', 'him having suspected'],
+    ['having suspected', 'Ben had suspected'], ['Despite', 'Despite Ben'],
+    ['Despite having', 'Despite the man having']
+  ]) assert.equal(visible(original, replacement), false, replacement);
+  assert.equal(visible('having suspected', 'having suspects'), true, 'An independent change to the other word in the same quote');
+  assert.equal(visible('having suspected', 'having already suspected'), true, 'An insertion at a different gap in the same quote');
+  assert.equal(visible('having suspected', 'having, suspected'), true, 'Punctuation remains reviewable');
+  assert.equal(visible('having', 'halving', 0, 'spelling'), true, 'Spelling at the anchor remains reviewable');
+  assert.equal(visible('having suspected', 'Ben having suspected', 1), true, 'The same wording at another occurrence');
+
+  const lastWord = publishFinding(state, 0, 'waited', 'had waited');
+  state = lastWord.state.apply(ignoreAIGrammarTransaction(lastWord.state, lastWord.hint, 'en-US'));
+  assert.equal(visible('waited', 'waited up'), true, 'An addition after the same word is a different gap');
+
+  const spelling = publishFinding(state, 1, 'having', 'halving', 'spelling');
+  state = spelling.state.apply(ignoreAIGrammarTransaction(spelling.state, spelling.hint, 'en-US'));
+  assert.equal(visible('having suspected', 'him having suspected', 1), true, 'Ignoring spelling still allows a missing subject');
+});
+
+test('a subject insertion ignored in 0.23.0 is still dismissed when the manuscript is reopened', () => {
+  // Saved keys for "Ben having suspected" and "him having suspected" respectively.
+  for (const key of ['731366323a5de7fbf11e6e9e923624dc22107ca93da60b61be3d05d72abfe81f', '6f145a5127d7919da2aaef5cbb31f50bff3e815726e34dd3f60385d3a76b4181']) {
+    const mark = { type: 'aiGrammarIgnore', attrs: { key } };
+    const state = stateFor([{ type: 'paragraph', content: [
+      { type: 'text', text: 'Despite ' }, { type: 'text', text: 'having', marks: [mark] }, { type: 'text', text: ' suspected a trick.' }
+    ] }]);
+    const { hint } = publishFinding(state, 0, 'having suspected', 'Ben having suspected');
+    assert.deepEqual(withoutDismissedAIHints(state.doc, [hint], 'en-US'), []);
+    assert.deepEqual(withoutDismissedAIHints(state.doc, [hint], 'sv-SE'), [hint]);
+  }
+});
+
 test('Ignore saves under track changes, validates as editable data, and leaves publication content and native fingerprints intact', () => {
   let state = stateFor([paragraph('She walkd home.', [{ type: 'italic' }, { type: 'commentAnchor', attrs: { id: 'existing' } }])]);
   const project = { format: 'wraiter', version: 1, id: 'example', title: 'Draft', chapters: [{ id: 'one', title: '', content: state.doc.toJSON() }] };
