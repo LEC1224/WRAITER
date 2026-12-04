@@ -2,11 +2,11 @@
 // locally and never downloads a runtime, dictionaries, rules or manuscript data.
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const https = require('node:https');
 const crypto = require('node:crypto');
 const JSZip = require('jszip');
 const tar = require('tar');
 const { developmentGrammarDirectory, javaExecutable } = require('../electron/offline-grammar.cjs');
+const { download } = require('./offline-grammar-download.cjs');
 const { matchesFile, writeIfChanged } = require('./verified-dependency.cjs');
 const root = path.resolve(__dirname, '..');
 const recipe = require('./local-grammar/dependencies.json');
@@ -14,25 +14,6 @@ const hunspellChecksums = require('./local-grammar/hunspell-checksums.json');
 const base = path.join(root, 'build', 'offline-grammar');
 const cache = path.join(base, 'cache');
 const hash = value => crypto.createHash('sha256').update(value).digest('hex');
-
-async function download(url, redirects = 0) {
-  if (redirects > 8 || !url.startsWith('https://')) throw new Error('Invalid dependency download redirect.');
-  return new Promise((resolve, reject) => {
-    const request = https.get(url, { headers: { 'User-Agent': 'WRAITER-local-grammar-build' } }, response => {
-      if ([301, 302, 303, 307, 308].includes(response.statusCode)) {
-        response.resume();
-        return resolve(download(new URL(response.headers.location, url).href, redirects + 1));
-      }
-      if (response.statusCode !== 200) { response.resume(); return reject(new Error(`Dependency download failed (${response.statusCode}).`)); }
-      const chunks = []; let length = 0;
-      response.on('data', chunk => { length += chunk.length; if (length > 180 * 1024 * 1024) request.destroy(new Error('Dependency download is too large.')); else chunks.push(chunk); });
-      response.on('end', () => resolve(Buffer.concat(chunks)));
-      response.on('error', reject);
-    });
-    request.setTimeout(120000, () => request.destroy(new Error('Dependency download timed out.')));
-    request.on('error', reject);
-  });
-}
 
 function validateFile(name) {
   if (typeof name !== 'string' || !/^[A-Za-z0-9._+-]+$/.test(name) || name === '.' || name === '..') throw new Error('Invalid dependency filename.');
@@ -172,7 +153,7 @@ async function prepare({ platform = process.platform, arch = process.arch } = {}
   await fs.mkdir(cache, { recursive: true });
   await fs.mkdir(payload, { recursive: true });
   const jars = recipe.artifacts.map(item => ({ ...item, url: mavenUrl(item) }));
-  await pool([...jars, ...recipe.sources], 6, async item => {
+  await pool([...jars, ...recipe.sources], 3, async item => {
     validateFile(item.file);
     const isJar = jars.includes(item);
     const directory = path.join(payload, isJar ? 'lib' : 'sources');

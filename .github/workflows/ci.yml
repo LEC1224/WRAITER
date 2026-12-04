@@ -31,6 +31,11 @@ jobs:
       - name: Install Chromium for browser checks
         if: runner.os != 'Windows'
         run: npx playwright install chromium --only-shell
+      - name: Cache pinned offline grammar downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/offline-grammar/cache
+          key: offline-grammar-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/local-grammar/dependencies.json', 'tools/local-grammar/hunspell-checksums.json') }}
       - name: Prepare offline engines and build the frontend
         run: npm run build
       - name: Unit and integration checks with synthetic fixtures
