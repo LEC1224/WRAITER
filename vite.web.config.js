@@ -2,7 +2,7 @@ import { defineConfig, normalizePath } from 'vite';
 import react from '@vitejs/plugin-react';
 import metadata from './package.json' with { type: 'json' };
 import { resolve } from 'node:path';
-import { copyFileSync, mkdirSync, cpSync } from 'node:fs';
+import { copyFileSync, mkdirSync, cpSync, readFileSync } from 'node:fs';
 import webGrammarPack from './tools/web-grammar-pack.mjs';
 import privacyPolicy from './tools/privacy-policy.mjs';
 function webEntry() {
@@ -11,9 +11,13 @@ function webEntry() {
     name: 'web-entry',
     configResolved(resolved) { config = resolved; },
     configureServer(server) {
-      server.middlewares.use((request, _response, next) => {
+      server.middlewares.use((request, response, next) => {
         const url = new URL(request.url, 'http://localhost');
         if (/^\/(?:verify\/?|reset\/?)?$/.test(url.pathname)) request.url = '/web.html' + url.search;
+        if (url.pathname === '/third-party-notices.txt' && ['GET', 'HEAD'].includes(request.method)) {
+          response.setHeader('Content-Type', 'text/plain; charset=utf-8');
+          return response.end(request.method === 'HEAD' ? undefined : readFileSync('THIRD-PARTY-NOTICES.md'));
+        }
         if (url.pathname === '/privacy.html') request.url = '/src/web/privacy.html' + url.search;
         next();
       });
@@ -22,6 +26,7 @@ function webEntry() {
       if (config.command !== 'build') return;
       const outputDir = config.build.outDir;
       copyFileSync(resolve(outputDir, 'web.html'), resolve(outputDir, 'index.html'));
+      copyFileSync('THIRD-PARTY-NOTICES.md', resolve(outputDir, 'third-party-notices.txt'));
       copyFileSync('src/web/privacy.html', resolve(outputDir, 'privacy.html'));
       mkdirSync(resolve(outputDir, 'assets'), { recursive: true });
       copyFileSync('assets/icon.png', resolve(outputDir, 'assets/icon.png'));

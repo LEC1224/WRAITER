@@ -32,6 +32,10 @@ async function main() {
     assert.ok(html.includes(`name="wraiter-release" content="${manifest.version}"`), 'Browser and service versions differ.');
     assert.ok(entry, 'The HTML entry must load the browser application.');
     assert.equal((await request(new URL(entry, origin).pathname, { method: 'HEAD' })).status, 200);
+    const notices = await request('/third-party-notices.txt');
+    assert.equal(notices.status, 200);
+    assert.doesNotMatch(notices.headers.get('cache-control') || '', /immutable/);
+    assert.equal(await notices.text(), await fs.readFile(path.join(directory, 'THIRD-PARTY-NOTICES.md'), 'utf8'));
     const email = 'reader@example.test', password = 'Synthetic writing test 2026';
     const user = store.createUser(email, await hashPassword(password));
     store.verify(user.id);

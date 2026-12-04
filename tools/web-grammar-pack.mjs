@@ -22,7 +22,7 @@ async function resources() {
   const names = [...metadata.files.filter(file => file.name !== 'README.md').map(file => file.name),
     'MODEL-CARD.md', 'Apache-2.0.txt', 'RoBERTa-MIT.txt', 'NEURAL-NOTICE.txt'];
   return new Map([...names.map(name => [name, path.join(modelDir, name)]),
-    [metadata.wasm.name, wasm], ['THIRD-PARTY-NOTICES.txt', path.join(root, 'THIRD-PARTY-NOTICES.md')]]);
+    [metadata.wasm.name, wasm]]);
 }
 
 export default function webGrammarPack() {
