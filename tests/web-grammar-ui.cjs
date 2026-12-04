@@ -17,6 +17,7 @@ const { hashPassword } = require('../cloud/auth.cjs');
   try {
     const user = server.store.createUser('grammar@example.test', await hashPassword('syntheticpassword2026'));
     server.store.verify(user.id);
+    await require('./vault-fixture.cjs').seedAccountVault(server.store, user.id, 'syntheticpassword2026');
     await new Promise(resolve => server.server.listen(port, '127.0.0.1', resolve));
     context = await launchBrowserProfile(path.join(data, 'browser'), { viewport: { width: 390, height: 844 } });
     const page = await context.newPage();

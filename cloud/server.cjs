@@ -111,7 +111,11 @@ function createApplication(options = {}) {
       store.removeAccount(current.id); cookie(response,'',0); return json(response,{deleted:true});
     }
     if (route==='/api/settings') { if(method==='GET') return json(response,JSON.parse(user.settings)); if(method==='PUT') { const input=await authenticatedBody(request,user,256*1024); return json(response,store.settings(user.id,input.settings || input)); } }
-    if (route==='/api/vault') { if(method==='GET') return json(response,store.vault(user.id)); if(method==='PUT') return json(response,store.saveVault(user.id,await authenticatedBody(request,user,16*1024))); }
+    if (route==='/api/vault') { if(method==='GET') {
+      const state = store.vault(user.id);
+      if (state.vault?.version === 3 && request.headers['x-wraiter-vault-version'] !== '3') throw new CloudError(426,'Update the WRAITER desktop app or reload the web editor to open this private vault.','CLIENT_UPGRADE_REQUIRED');
+      return json(response,state);
+    } if(method==='PUT') return json(response,store.saveVault(user.id,await authenticatedBody(request,user,16*1024))); }
     if (route==='/api/thesaurus' && method==='POST') throw new CloudError(410,'Thesaurus lookup now runs on your device so selected words stay private. Reload WRAITER or install the updated desktop app.','CLIENT_UPGRADE_REQUIRED');
     if (route==='/api/documents') { if(method==='GET') return json(response,store.list(user.id)); if(method==='POST') { const input=await authenticatedBody(request,user); encryptedInput(input); if (typeof input.id !== 'string') throw new CloudError(400,'An encrypted document identifier is required.'); return json(response,store.save(user.id,input.id,input,true),201); } }
     const documentMatch=/^\/api\/documents\/([A-Za-z0-9_-]{1,200})$/.exec(route);

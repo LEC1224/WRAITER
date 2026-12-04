@@ -4,6 +4,7 @@ const { randomUUID, createHash } = require('node:crypto');
 const { atomicWrite, validateProject } = require('./core.cjs');
 const { requireSecureStorage } = require('./secure-storage.cjs');
 const vaultCrypto = import('../src/cloud-vault.js');
+const vaultModule = import('../src/vault-access.js');
 
 const CLOUD_ORIGIN = 'https://wraiter.lecani.se';
 const digest = value => createHash('sha256').update(String(value)).digest('hex');
@@ -17,13 +18,13 @@ const documentId = value => {
 class CloudClient {
   constructor(directory, { safeStorage, fetch: request = globalThis.fetch } = {}) {
     this.filename = path.join(directory, 'cloud-account.json'); this.safeStorage = safeStorage;
-    this.fetch = request; this.state = null; this.pendingAccountPassword = null; this.clearUnlocked();
+    this.fetch = request; this.state = null; this.matchesPassword = null; this.clearUnlocked();
   }
-  clearUnlocked() { this.vaultKey = null; this.vaultUserId = null; this.vaultFingerprint = null; this.migration = null; }
-  async lockVault() {
-    this.clearUnlocked(); this.pendingAccountPassword = null;
+  clearUnlocked() { this.vaultKey = null; this.vaultUserId = null; this.vaultFingerprint = null; this.migration = null; this.access = null; }
+  async lockVault(preserveRemembered = false) {
+    this.clearUnlocked();
     const state = await this.load();
-    if (state?.keyCache) {
+    if (state?.keyCache && !(preserveRemembered && state.keyCache.privateVault)) {
       const { keyCache, ...withoutCache } = state;
       try { await this.persist(withoutCache); }
       catch (error) { this.state = null; await fs.rm(this.filename, { force: true }); throw error; }
@@ -51,13 +52,13 @@ class CloudClient {
     if (expectedToken && state?.token !== expectedToken) throw new Error('Your cloud sign-in changed. Try again from its current session.');
     const response = await this.fetch(CLOUD_ORIGIN + route, {
       method, redirect: 'error', signal: AbortSignal.timeout(120000),
-      headers: { 'X-Wraiter-Request': '1', ...(body ? { 'Content-Type': 'application/json' } : {}), ...(state?.token ? { Authorization: `Bearer ${state.token}` } : {}) },
+      headers: { 'X-Wraiter-Request': '1', 'X-Wraiter-Vault-Version': '3', ...(body ? { 'Content-Type': 'application/json' } : {}), ...(state?.token ? { Authorization: `Bearer ${state.token}` } : {}), ...(expectedUserId ? { 'X-Wraiter-User': expectedUserId } : {}) },
       ...(body ? { body: JSON.stringify(body) } : {})
     });
     const result = await response.json().catch(() => ({}));
     if (!response.ok) {
-      if (response.status === 401 && !anonymous && this.state?.token === state.token) await this.lockVault();
-      const error = new Error(response.status === 409 ? 'This cloud document changed on another device. Open its current cloud copy, or upload this draft as a new document to preserve both.' : String(result.error || result.message || `Cloud request failed (${response.status}).`));
+      if (response.status === 401 && !anonymous && this.state?.token === state.token) await this.lockVault(true);
+      const error = new Error(response.status === 409 && route.startsWith('/api/documents') ? 'This cloud document changed on another device. Open its current cloud copy, or upload this draft as a new document to preserve both.' : String(result.error || result.message || `Cloud request failed (${response.status}).`));
       error.code = response.status; throw error;
     }
     return result;
@@ -75,37 +76,52 @@ class CloudClient {
     if (typeof result.token !== 'string' || !result.user?.id) throw new Error('The cloud server did not return a device sign-in.');
     const old = await this.load().catch(() => null);
     this.clearUnlocked();
-    await this.persist({ token: result.token, userId: result.user.id, links: old?.userId === result.user.id ? old.links || {} : {} });
-    this.pendingAccountPassword = password;
+    await this.persist({ token: result.token, userId: result.user.id, links: old?.userId === result.user.id ? old.links || {} : {}, ...(old?.userId === result.user.id && old.keyCache?.privateVault ? { keyCache: old.keyCache } : {}) });
+    this.matchesPassword = await (await vaultModule).loginPasswordCheck(password);
     await this.prepareAccountVault(password);
     return this.status();
   }
   async logout() {
     try { const state = await this.load().catch(() => null); if (state?.token) await this.request('/api/auth/logout', { method: 'POST', body: {}, expectedUserId: state.userId, expectedToken: state.token }); }
-    finally { this.clearUnlocked(); this.pendingAccountPassword = null; this.state = null; await fs.rm(this.filename, { force: true }); }
+    finally { this.clearUnlocked(); this.matchesPassword = null; this.state = null; await fs.rm(this.filename, { force: true }); }
     return { connected: false, origin: CLOUD_ORIGIN };
   }
   async vaultStatus() {
     const state = await this.load(), result = await this.request('/api/vault', { expectedUserId: state?.userId, expectedToken: state?.token });
     await this.sameAccount(state);
     const fingerprint = result.vault && digest(JSON.stringify(result.vault));
-    if (this.vaultKey && (this.vaultUserId !== state.userId || this.vaultFingerprint !== fingerprint)) await this.lockVault();
-    if (!this.vaultKey && result.vault?.version === 2 && state.keyCache?.userId === state.userId && state.keyCache.session === digest(state.token) && state.keyCache.vault === fingerprint) {
+    if (this.vaultKey && (this.vaultUserId !== state.userId || this.vaultFingerprint !== fingerprint)) this.clearUnlocked();
+    const cache = state.keyCache;
+    const remembered = result.vault?.version === 3 && cache?.privateVault === digest(JSON.stringify(result.vault.keyCheck));
+    if (!this.vaultKey && cache?.userId === state.userId && (remembered || (cache.session === digest(state.token) && cache.vault === fingerprint))) {
       const raw = Buffer.from(state.keyCache.key, 'base64');
       try {
         if (raw.length !== 32) throw new Error('Invalid cached document key.');
         const key = await globalThis.crypto.subtle.importKey('raw', raw, 'AES-GCM', true, ['encrypt', 'decrypt']);
+        if (result.vault.version === 3) await (await vaultCrypto).verifyVaultKey(state.userId, result.vault, key);
         await this.sameAccount(state); this.vaultKey = key;
         this.vaultUserId = state.userId; this.vaultFingerprint = fingerprint;
       } catch (error) { await this.sameAccount(state); await this.lockVault(); }
       finally { raw.fill(0); }
     }
-    return { exists: Boolean(result.vault), version: result.vault?.version, unlocked: Boolean(this.vaultKey && this.vaultUserId === state.userId), revision: result.revision, legacyDocuments: result.legacyDocuments || 0, migration: this.migration, needsLegacyMigration: result.vault?.version === 1, canUseRecoveryKey: Boolean(result.vault?.recovery), needsAccountPassword: !this.pendingAccountPassword };
+    if (!this.access || this.access.state.revision !== result.revision || JSON.stringify(this.access.state.vault) !== JSON.stringify(result.vault)) {
+      const { VaultAccess } = await vaultModule;
+      await this.sameAccount(state);
+      const access = new VaultAccess({
+        userId: state.userId, state: result, matchesPassword: this.matchesPassword,
+        request: (route, options) => this.request(route, { ...options, expectedUserId: state.userId, expectedToken: state.token }),
+        isCurrent: () => this.access === access && this.state?.token === state.token,
+        getKey: () => this.vaultKey,
+        install: (key, saved, remember) => this.installVaultKey(state, saved.vault, key, remember)
+      });
+      this.access = access;
+    }
+    return { remembered: Boolean(cache), exists: Boolean(result.vault), version: result.vault?.version, unlocked: Boolean(this.vaultKey && this.vaultUserId === state.userId), revision: result.revision, legacyDocuments: result.legacyDocuments || 0, migration: this.migration, needsLegacyMigration: result.vault?.version === 1, canUseRecoveryKey: Boolean(result.vault?.recovery) };
   }
   async unlocked() {
     const state = await this.load();
     if (state?.token && !this.vaultKey) await this.status();
-    if (!state?.token || !this.vaultKey || this.vaultUserId !== state.userId) throw new Error('Sign in again to unlock encrypted documents, or recover them with your earlier password.');
+    if (!state?.token || !this.vaultKey || this.vaultUserId !== state.userId) throw new Error('Open the cloud library and unlock your documents on this device.');
     return { state, key: this.vaultKey };
   }
   async sameAccount(state) {
@@ -116,54 +132,33 @@ class CloudClient {
     const raw = new Uint8Array(await globalThis.crypto.subtle.exportKey('raw', key));
     try {
       await this.sameAccount(state); const latest = await this.load();
-      await this.persist({ ...latest, keyCache: { userId: state.userId, session: digest(state.token), vault: digest(JSON.stringify(vault)), key: Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength).toString('base64') } });
+      await this.persist({ ...latest, keyCache: { userId: state.userId, ...(vault.version === 3 ? { privateVault: digest(JSON.stringify(vault.keyCheck)) } : {}), session: digest(state.token), vault: digest(JSON.stringify(vault)), key: Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength).toString('base64') } });
     } finally { raw.fill(0); }
   }
-  async installVaultKey(state, vault, key) {
-    await this.sameAccount(state); await this.cacheVaultKey(state, vault, key);
-    this.vaultKey = key; this.vaultUserId = state.userId; this.vaultFingerprint = digest(JSON.stringify(vault)); this.pendingAccountPassword = null;
+  async installVaultKey(state, vault, key, remember) {
+    await this.sameAccount(state);
+    if (remember) await this.cacheVaultKey(state, vault, key);
+    else if (this.state.keyCache) { const { keyCache, ...rest } = this.state; await this.persist(rest); }
+    await this.sameAccount(state);
+    this.vaultKey = key; this.vaultUserId = state.userId; this.vaultFingerprint = digest(JSON.stringify(vault));
     try { await this.migrateLegacy(); }
     catch (error) { this.migration = { migrated: 0, failures: [{ message: error.message }] }; }
   }
   async prepareAccountVault(password) {
-    const state = await this.load(), crypto = await vaultCrypto;
-    let current = await this.request('/api/vault', { expectedUserId: state.userId, expectedToken: state.token }), key;
-    if (!current.vault) {
-      const created = await crypto.createAccountVault(state.userId, password);
-      try { await this.request('/api/vault', { method: 'PUT', expectedUserId: state.userId, expectedToken: state.token, body: { vault: created.vault, baseRevision: current.revision } }); current.vault = created.vault; key = created.key; }
-      catch (error) { if (error.code !== 409) throw error; current = await this.request('/api/vault', { expectedUserId: state.userId, expectedToken: state.token }); }
-    }
-    if (!key) {
-      try { key = current.vault.version === 1 ? await crypto.unlockVault(state.userId, current.vault, password) : await crypto.unlockAccountVault(state.userId, current.vault, password); }
-      catch { return; } // Existing data stays intact; the UI offers one-time recovery.
-    }
-    if (current.vault.version === 1) {
-      const vault = await crypto.bindVaultToAccount(state.userId, current.vault, key, password);
-      await this.request('/api/vault', { method: 'PUT', expectedUserId: state.userId, expectedToken: state.token, body: { vault, baseRevision: current.revision } }); current.vault = vault;
-    }
-    await this.installVaultKey(state, current.vault, key);
+    const status = await this.vaultStatus();
+    if (status.unlocked || !status.exists || status.version === 3) return;
+    const access = this.access, { vault } = access.state;
+    const key = await (await vaultCrypto).unlockVault(access.userId, vault, password).catch(() => null);
+    access.checkSession();
+    if (key) await access.install(key, access.state, true);
   }
-  async recoverVault({ oldSecret, accountPassword, recovery = false } = {}) {
-    let state = await this.load(); const account = await this.request('/api/auth/me', { expectedUserId: state?.userId, expectedToken: state?.token });
-    await this.sameAccount(state);
-    const password = accountPassword || this.pendingAccountPassword;
-    if (!password) throw new Error('Enter your current account password to finish the one-time recovery.');
-    if (accountPassword) {
-      const result = await this.request('/api/auth/login', { method: 'POST', anonymous: true, body: { email: account.user.email, password, device: true } });
-      if (result.user?.id !== state.userId || typeof result.token !== 'string') throw new Error('The account changed during recovery. Sign in again.');
-      await this.sameAccount(state);
-      this.clearUnlocked(); await this.persist({ token: result.token, userId: state.userId, links: state.links || {} }); state = await this.load(); this.pendingAccountPassword = password;
-    }
-    const current = await this.request('/api/vault', { expectedUserId: state.userId, expectedToken: state.token });
-    if (!current.vault) throw new Error('No earlier encrypted documents need recovery. Sign out and sign in again.');
-    const crypto = await vaultCrypto, key = await crypto.unlockVault(state.userId, current.vault, oldSecret, { recovery });
-    const vault = await crypto.bindVaultToAccount(state.userId, current.vault, key, password);
-    await this.request('/api/vault', { method: 'PUT', expectedUserId: state.userId, expectedToken: state.token, body: { vault, baseRevision: current.revision } });
-    await this.installVaultKey(state, vault, key); return this.vaultStatus();
+  async vaultAction(action, input) {
+    // All operations use the account and revision shown by the last status
+    // check. A changed sign-in or another device's write requires a refresh.
+    const access = this.access;
+    if (!access || !access.isCurrent()) throw new Error('Refresh your cloud library to continue.');
+    return access[action](input);
   }
-  createVault() { throw new Error('Document encryption is set up automatically when you sign in. Sign out and sign in again.'); }
-  unlockVault(oldSecret, recovery = false) { return this.recoverVault({ oldSecret, recovery }); }
-  changeVaultPassphrase() { throw new Error('Documents now use your account password. Change it from account settings in WRAITER web.'); }
   async migrateLegacy() {
     const { state, key } = await this.unlocked(), crypto = await vaultCrypto;
     const listing = await this.request('/api/documents', { expectedUserId: state.userId, expectedToken: state.token }), report = { migrated: 0, failures: [] };

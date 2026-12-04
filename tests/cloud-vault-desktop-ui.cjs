@@ -58,10 +58,9 @@ const root = path.resolve(__dirname, '..'), output = path.join(root, 'test-outpu
     let dialog = page.getByRole('dialog', { name: 'WRAITER cloud library', exact: true }); await dialog.waitFor();
     await dialog.getByLabel('Email', { exact: true }).fill(user.email); await dialog.getByLabel('Password', { exact: true }).fill('synthetic123');
     await dialog.getByRole('button', { name: 'Sign in', exact: true }).click();
+    const recoveryKey = await require('./vault-fixture.cjs').setupPrivateVault(dialog, 'desktop private test passphrase');
     await dialog.getByRole('button', { name: 'Upload / update current manuscript', exact: true }).waitFor();
-    assert.equal(await dialog.getByRole('button', { name: 'Create document vault', exact: true }).count(), 0);
-    assert.equal(await dialog.getByLabel('Document passphrase', { exact: true }).count(), 0);
-    assert.equal(store.vault(user.id).vault.version, 2); assert.equal(store.vault(user.id).vault.recovery, null);
+    assert.equal(store.vault(user.id).vault.version, 3); assert.ok(store.vault(user.id).vault.recovery);
     assert.equal((await page.evaluate(() => window.wraiter.cloudStatus())).vault.unlocked, true);
     await dialog.getByRole('button', { name: 'Close dialog', exact: true }).click();
     const marker = 'A private desktop vault manuscript for the beta integration test.';
@@ -96,22 +95,28 @@ const root = path.resolve(__dirname, '..'), output = path.join(root, 'test-outpu
     // Only earlier beta accounts see the one-time conversion form.
     await dialog.getByLabel('Email', { exact: true }).fill(earlierUser.email); await dialog.getByLabel('Password', { exact: true }).fill('synthetic123');
     await dialog.getByRole('button', { name: 'Sign in', exact: true }).click();
-    await dialog.getByRole('heading', { name: 'Update earlier document encryption', exact: true }).waitFor();
-    await dialog.getByLabel('Earlier document passphrase', { exact: true }).fill(earlierSecret);
-    await dialog.getByRole('button', { name: 'Continue with automatic encryption', exact: true }).click();
+    await dialog.getByRole('heading', { name: 'Unlock documents', exact: true }).waitFor();
+    await dialog.getByLabel('Document passphrase', { exact: true }).fill(earlierSecret);
+    await dialog.getByRole('button', { name: 'Unlock documents', exact: true }).click();
     await dialog.getByRole('button', { name: 'Upload / update current manuscript', exact: true }).waitFor();
-    assert.equal(store.vault(earlierUser.id).vault.version, 2); assert.deepEqual(store.vault(earlierUser.id).vault.recovery, earlier.vault.recovery);
+    await dialog.getByText('Document access', { exact: true }).click();
+    await dialog.getByRole('button', { name: 'Upgrade document protection' }).click();
+    await dialog.getByLabel('New document passphrase', { exact: true }).fill('a new separate test phrase');
+    await dialog.getByLabel('Confirm document passphrase').fill('a new separate test phrase');
+    await dialog.getByRole('button', { name: 'Save document passphrase' }).click();
+    await dialog.getByRole('button', { name: 'Set a new document passphrase' }).waitFor();
+    assert.equal(store.vault(earlierUser.id).vault.version, 3); assert.deepEqual(store.vault(earlierUser.id).vault.recovery, earlier.vault.recovery);
     assert.deepEqual(store.document(earlierUser.id, earlierId).sealed, earlierSealed);
     await dialog.getByRole('button', { name: 'Open local copy', exact: true }).click();
     await dialog.waitFor({ state: 'detached' }); assert.ok((await editor.innerText()).includes(earlierMarker));
     await page.getByRole('button', { name: 'Cloud library', exact: true }).click();
     await dialog.getByRole('button', { name: 'Open local copy', exact: true }).waitFor();
     wire.push(...await app.evaluate(() => globalThis.__vaultTestWire));
-    assert.equal(wire.some(text => text.includes(earlierSecret) || text.includes(earlier.recoveryKey) || text.includes(marker) || text.includes(earlierMarker)), false);
+    assert.equal(wire.some(text => text.includes(recoveryKey) || text.includes('a new separate test phrase') || text.includes('desktop private test passphrase') || text.includes(earlierSecret) || text.includes(earlier.recoveryKey) || text.includes(marker) || text.includes(earlierMarker)), false);
     await dialog.getByRole('button', { name: 'Sign out', exact: true }).click();
     await dialog.getByRole('button', { name: 'Sign in', exact: true }).waitFor(); await assert.rejects(fs.access(path.join(profile, 'cloud-account.json')));
     assert.deepEqual(errors, []);
-    const report = { directory, executable: executable || null, packaged: await app.evaluate(({ app }) => app.isPackaged), version: await app.evaluate(({ app }) => app.getVersion()), checks: ['Account sign-in automatically creates and unlocks encryption without another password or recovery setup.', 'Upload sends encrypted content; opening decrypts into a separate local draft.', 'Restart restores the OS-protected device key and opens encrypted documents without another prompt.', 'Earlier beta passphrase accounts convert once, preserve recovery and open unchanged document ciphertext with the same key.', 'Document secrets and manuscript are absent from network bodies.', 'Sign-out removes saved device credentials and locks the vault.'], errors };
+    const report = { directory, executable: executable || null, packaged: await app.evaluate(({ app }) => app.isPackaged), version: await app.evaluate(({ app }) => app.getVersion()), checks: ['Private vault creation shows the recovery key before committing the new passphrase.', 'Upload sends encrypted content; opening decrypts into a separate local draft.', 'Restart restores the OS-protected device key and opens encrypted documents without another prompt.', 'Explicit legacy upgrade preserves recovery, history and document ciphertext.', 'Document secrets and manuscript are absent from network bodies.', 'Sign-out removes saved device credentials and locks the vault.'], errors };
     await fs.writeFile(path.join(output, 'cloud-vault-desktop-ui-report.json'), JSON.stringify(report, null, 2)); console.log(JSON.stringify(report, null, 2));
   } catch (error) { await page?.screenshot({ path: path.join(directory, 'failure.png') }).catch(() => {}); throw error; }
   finally { await stop(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); store.close(); }

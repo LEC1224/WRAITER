@@ -1,0 +1,12 @@
+.vault-controls { display: grid; gap: .65rem; min-width: 0; }
+.vault-controls form, .vault-controls label { display: grid; gap: .4rem; }
+.vault-controls form { gap: .75rem; }
+.vault-controls h3, .vault-controls p { margin: 0; }
+.vault-controls input:not([type=checkbox]) { box-sizing: border-box; width: 100%; min-width: 0; padding: .5rem; border: 1px solid var(--border, #a4acb5); border-radius: 4px; background: var(--surface, Canvas); color: inherit; }
+.vault-controls .vault-remember { display: flex; align-items: center; gap: .5rem; }
+.vault-controls .vault-remember input { width: auto; margin: 0; }
+.vault-controls button { justify-content: center; }
+.vault-error { color: var(--danger, #ac3434); }
+.cloud-vault-settings { margin: .75rem 0; }
+.cloud-vault-settings > summary { cursor: pointer; font-weight: 600; }
+.cloud-vault-settings[open] > summary { margin-bottom: .75rem; }

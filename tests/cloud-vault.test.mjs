@@ -112,6 +112,26 @@ test('account password changes rewrap the same key without changing document/his
   await assert.rejects(unlockAccountVault(userId, { ...next, credential: 'unknown' }, 'newaccount2'), /not supported/);
 });
 
+test('private vaults retain the document key, validate its identity, and reject credential downgrade', async () => {
+  const { createAccountVault, preparePrivateVault, verifyVaultKey, unlockVault, bindVaultToAccount } = await import('../src/cloud-vault.js');
+  const user = 'private-vault-test', password = 'legacy account password';
+  const legacy = await createAccountVault(user, password);
+  await assert.rejects(preparePrivateVault(user, password, legacy.vault, legacy.key), /different passphrase/);
+  const upgraded = await preparePrivateVault(user, 'a private document passphrase', legacy.vault, legacy.key);
+  assert.equal(upgraded.vault.version, 3);
+  assert.ok(upgraded.recoveryKey);
+  const recovered = await unlockVault(user, upgraded.vault, upgraded.recoveryKey, { recovery: true });
+  await verifyVaultKey(user, upgraded.vault, recovered);
+  const changed = await preparePrivateVault(user, 'another private passphrase', upgraded.vault, recovered);
+  assert.deepEqual(changed.vault.keyCheck, upgraded.vault.keyCheck);
+  assert.deepEqual(changed.vault.recovery, upgraded.vault.recovery);
+  await assert.rejects(unlockVault(user, changed.vault, 'a private document passphrase'), /did not unlock/);
+  await assert.rejects(bindVaultToAccount(user, changed.vault, recovered, password), /separate document passphrase/);
+  await assert.rejects(verifyVaultKey('another-account', changed.vault, recovered), /does not open/);
+  const other = await createAccountVault(user, password);
+  await assert.rejects(preparePrivateVault(user, 'a different passphrase', upgraded.vault, other.key), /does not open/);
+});
+
 test('browser WebCrypto and desktop Node WebCrypto read each other’s encrypted documents', async t => {
   const { launchBrowser } = await import('./browser-launch.cjs');
   const vaultModule = await readFile(new URL('../src/cloud-vault.js', import.meta.url));

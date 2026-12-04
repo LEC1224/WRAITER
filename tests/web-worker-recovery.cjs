@@ -15,6 +15,7 @@ async function main() {
   try {
     const user = app.store.createUser('worker@example.test', await hashPassword('workerpassword2026'));
     app.store.verify(user.id);
+    await require('./vault-fixture.cjs').seedAccountVault(app.store, user.id, 'workerpassword2026');
     await new Promise(resolve => app.server.listen(port, '127.0.0.1', resolve));
     browser = await launchBrowser();
     const page = await browser.newPage();

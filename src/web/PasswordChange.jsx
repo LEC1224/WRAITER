@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { bindVaultToAccount } from '../cloud-vault.js';
+import { bindVaultToAccount, unlockVault } from '../cloud-vault.js';
+import { loginPasswordCheck } from '../vault-access.js';
 import { request } from './api.js';
 
 export default function PasswordChange({ user, sessionTag, documentKey, onChanged }) {
@@ -10,9 +11,12 @@ export default function PasswordChange({ user, sessionTag, documentKey, onChange
       if (password.length < 10 || !/[\p{L}]/u.test(password) || !/\d/.test(password)) throw new Error('Use at least 10 characters, including a letter and a number.');
       if (password !== confirmation) throw new Error('The passwords do not match.');
       const state = await request('/api/vault', { expectedUser: user.id, expectedSession: sessionTag });
-      const vault = await bindVaultToAccount(user.id, state.vault, documentKey, password);
+      if (state.vault?.version === 3 && await unlockVault(user.id, state.vault, password).then(() => true, () => false)) {
+        throw new Error('Choose an account password different from your document passphrase.');
+      }
+      const vault = state.vault?.version === 2 ? await bindVaultToAccount(user.id, state.vault, documentKey, password) : null;
       const result = await request('/api/account/password', { method: 'POST', expectedUser: user.id, expectedSession: sessionTag, body: { currentPassword, newPassword: password, vault, baseRevision: state.revision } });
-      await onChanged(result, documentKey); setCurrentPassword(''); setPassword(''); setConfirmation(''); setDone(true);
+      await onChanged(result, documentKey, await loginPasswordCheck(password)); setCurrentPassword(''); setPassword(''); setConfirmation(''); setDone(true);
     } catch (err) { setError(err.message); }
     finally { setBusy(false); }
   }

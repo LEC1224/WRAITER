@@ -78,6 +78,7 @@ async function recoveryProof(page, userId, id, rawKey) {
     await new Promise((resolve, reject) => app.server.once('error', reject).listen(port, '127.0.0.1', resolve));
     const user = app.store.createUser('recovery-soak@example.test', await hashPassword(password));
     app.store.verify(user.id);
+    await require('./vault-fixture.cjs').seedAccountVault(app.store, user.id, password);
     context = await launchBrowserProfile(path.join(data, 'browser'));
     const newPage = async () => {
       page = await context.newPage();

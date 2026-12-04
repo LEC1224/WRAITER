@@ -1,6 +1,5 @@
-// Shared by the browser and Electron's main process. Only encrypted envelopes
-// leave the client. Current vaults use the account password; version 1 retains
-// support for the earlier separate-passphrase vault during one-time migration.
+// Shared by the browser and Electron's main process. Vault versions 1 and 2
+// remain readable. Version 3 uses a device-only passphrase and recovery key.
 import { canonicalBase64Length } from '../cloud/base64.mjs';
 
 const VERSION = 1;
@@ -53,9 +52,10 @@ function validateBox(value, length) {
   return { iv, ciphertext };
 }
 function validateVault(vault) {
-  if (!vault || ![1, 2].includes(vault.version) || (vault.version === 2 && vault.credential !== 'account-password') || vault.kdf?.name !== 'PBKDF2' || vault.kdf.hash !== 'SHA-256' || vault.kdf.iterations !== ITERATIONS) fail('This document vault format is not supported.');
+  if (!vault || ![1, 2, 3].includes(vault.version) || (vault.version === 2 && vault.credential !== 'account-password') || vault.kdf?.name !== 'PBKDF2' || vault.kdf.hash !== 'SHA-256' || vault.kdf.iterations !== ITERATIONS) fail('This document vault format is not supported.');
   unbase64(vault.kdf.salt, 16); validateBox(vault.wrappedKey, 48);
-  if (vault.version === 1 || vault.recovery != null) validateBox(vault.recovery, 48);
+  if (vault.version !== 2 || vault.recovery != null) validateBox(vault.recovery, 48);
+  if (vault.version === 3) validateBox(vault.keyCheck, 32);
 }
 async function importAES(raw) {
   return webCrypto().subtle.importKey('raw', raw, { name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']);
@@ -89,18 +89,53 @@ function parseDocument(bytes) {
 }
 
 export async function createVault(userId, secret) {
-  identifier(userId); passphrase(secret);
-  const raw = webCrypto().getRandomValues(new Uint8Array(32)), recovery = webCrypto().getRandomValues(new Uint8Array(32)), salt = webCrypto().getRandomValues(new Uint8Array(16));
+  return passphraseVault(userId, secret, 1);
+}
+
+// Reuse the document key and any existing recovery envelope. The user can
+// save a newly issued recovery key before the client commits this descriptor.
+export async function preparePrivateVault(userId, secret, previous, key) {
+  if (previous) {
+    validateVault(previous);
+    if (!key) fail('Unlock the existing documents before changing their passphrase.');
+    if (previous.version === 3) await verifyVaultKey(userId, previous, key);
+    if (previous.version === 2) {
+      const reused = await unlockAccountVault(userId, previous, secret).then(() => true, () => false);
+      if (reused) fail('Choose a different passphrase from your account password.');
+    }
+  }
+  const created = await passphraseVault(userId, secret, 3, previous, key);
+  // Check that the new credential opens the same key before publishing it.
+  const reopened = await unlockVault(userId, created.vault, secret);
+  await verifyVaultKey(userId, created.vault, reopened);
+  return created;
+}
+
+export async function verifyVaultKey(userId, vault, key) {
   try {
-    const key = await importAES(raw), wrapping = await derive(secret, salt), recoveryWrapping = await importAES(recovery);
+    const marker = await decrypt(key, userId, '', 'vault-key-check', vault.keyCheck, 32);
+    if (marker.length === 16 && marker.every(byte => byte === 0)) return;
+  } catch { /* Report a single key mismatch for all invalid envelopes. */ }
+  fail('This device key does not open the current vault. Unlock this library again.');
+}
+
+async function passphraseVault(userId, secret, version, previous, existingKey) {
+  identifier(userId); passphrase(secret);
+  const raw = existingKey ? new Uint8Array(await webCrypto().subtle.exportKey('raw', existingKey)) : webCrypto().getRandomValues(new Uint8Array(32));
+  const recovery = previous?.recovery ? null : webCrypto().getRandomValues(new Uint8Array(32));
+  const salt = webCrypto().getRandomValues(new Uint8Array(16));
+  try {
+    const key = existingKey || await importAES(raw), wrapping = await derive(secret, salt);
     const vault = {
-      version: VERSION,
+      version,
       kdf: { name: 'PBKDF2', hash: 'SHA-256', iterations: ITERATIONS, salt: base64(salt) },
       wrappedKey: await encrypt(wrapping, userId, '', 'vault-passphrase', raw),
-      recovery: await encrypt(recoveryWrapping, userId, '', 'vault-recovery', raw)
+      recovery: previous?.recovery || await encrypt(await importAES(recovery), userId, '', 'vault-recovery', raw)
     };
-    return { vault, key, recoveryKey: RECOVERY_PREFIX + base64(recovery).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') };
-  } finally { raw.fill(0); recovery.fill(0); }
+    if (version === 3) vault.keyCheck = previous?.keyCheck || await encrypt(key, userId, '', 'vault-key-check', new Uint8Array(16));
+    const recoveryKey = recovery && RECOVERY_PREFIX + base64(recovery).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    return { vault, key, recoveryKey };
+  } finally { raw.fill(0); recovery?.fill(0); }
 }
 
 export async function unlockVault(userId, vault, secret, { recovery = false } = {}) {
@@ -117,6 +152,7 @@ export async function unlockVault(userId, vault, secret, { recovery = false } = 
 }
 
 export async function rewrapVault(userId, vault, key, newPassphrase) {
+  if (vault?.version === 3) return (await preparePrivateVault(userId, newPassphrase, vault, key)).vault;
   if (vault?.version === 2) return bindVaultToAccount(userId, vault, key, newPassphrase);
   identifier(userId); validateVault(vault); passphrase(newPassphrase);
   const raw = new Uint8Array(await webCrypto().subtle.exportKey('raw', key));
@@ -164,6 +200,7 @@ export async function unlockAccountVault(userId, vault, password) {
 
 export async function bindVaultToAccount(userId, vault, key, password) {
   identifier(userId); validateVault(vault);
+  if (vault.version === 3) fail('A private vault requires a separate document passphrase.');
   return accountWrappedVault(userId, key, password, vault.recovery);
 }
 

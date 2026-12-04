@@ -5,10 +5,11 @@ import { request, setRequestUser, setRequestSession, download, filename } from '
 import { exportLibrary } from './library-download.js';
 import { discardRecovery } from './recovery.js';
 import { newProject } from '../document.js';
-import { sealDocument, createAccountVault, unlockAccountVault, unlockVault, bindVaultToAccount } from '../cloud-vault.js';
-import { rememberSessionKey, recalledSessionKey, forgetSessionKey, forgetAllSessionKeys } from './session-key.js';
+import { sealDocument, unlockVault, verifyVaultKey } from '../cloud-vault.js';
+import { VaultAccess, loginPasswordCheck } from '../vault-access.js';
+import { rememberSessionKey, recalledSessionKey, forgetSessionKey, forgetLegacySessionKeys } from './session-key.js';
 import AccountPopover from './AccountPopover.jsx';
-import VaultGate, { SessionUnlock } from './VaultGate.jsx';
+import VaultGate from './VaultGate.jsx';
 import SuggestionDialog from '../SuggestionDialog.jsx';
 import SuggestionModal from './SuggestionModal.jsx';
 import SuggestionAdmin from './SuggestionAdmin.jsx';
@@ -49,7 +50,7 @@ function Auth({ onSignedIn, sessionMessage, initialEmail = '' }) {
         try { const current = await request('/api/auth/me', { expectedUser: null, expectedSession: null }), state = await request('/api/vault', { expectedUser: current.user.id, expectedSession: current.sessionCacheTag }), key = await recalledSessionKey(current, state); if (key) candidate = { userId: current.user.id, key, vault: state.vault, revision: state.revision }; } catch {}
         const reset = await request('/api/auth/reset', { method: 'POST', expectedUser: null, expectedSession: null, body: { token: fragment.get('token') || params.get('token') || params.get('reset'), password } });
         trustedReset.current = candidate?.userId === reset.userId ? candidate : null;
-        await forgetAllSessionKeys().catch(() => {}); history.replaceState({}, '', '/'); changeMode('login'); setNotice('Your password was reset. Sign in with your new password.'); return;
+        await forgetLegacySessionKeys().catch(() => {}); history.replaceState({}, '', '/'); changeMode('login'); setNotice('Your password was reset. Sign in with your new password.'); return;
       }
       const result = await request(`/api/auth/${mode}`, { method: 'POST', body: { email: email.trim(), ...(mode === 'forgot' ? {} : { password }) } });
       if (mode === 'login') { const secret = password; setPassword(''); const candidate = trustedReset.current; trustedReset.current = null; await onSignedIn(secret, candidate, result); return; }
@@ -57,13 +58,13 @@ function Auth({ onSignedIn, sessionMessage, initialEmail = '' }) {
     } catch (err) { setError(err.message); } finally { setBusy(false); }
   }
   const headings = { login: ['Sign in', 'Access your WRAITER cloud documents.'], register: ['Create account', 'Register an account with 1 GB of document storage.'], forgot: ['Reset account password', 'We’ll email you a link to reset your account password.'], resend: ['Resend email confirmation', 'Request a new email confirmation link.'], reset: ['Set account password', 'Choose a new password for your account.'], verify: ['Confirm email address', 'Confirm your email to activate your account.'] };
-  return <main className="web-auth"><section className="web-auth-story"><Brand/><div className="web-auth-copy"><h1>WRAITER Cloud</h1><p>Edit documents in your browser and synchronize them with WRAITER desktop.</p><p>Documents and titles are encrypted on your device before upload. Signing in also opens your documents.</p><p>AI is optional. Connect directly to a supported cloud provider using your own API key.</p></div><div className="web-auth-benefits"><span><Cloud size={16}/>1 GB of private storage</span><span><BookOpen size={16}/>Desktop & mobile</span><span><ShieldCheck size={16}/>Email-confirmed accounts</span></div></section><section className="web-auth-form"><div className="web-mobile-brand"><Brand small/></div><form onSubmit={submit}><span className="web-eyebrow">WRAITER CLOUD · BETA</span><h2>{headings[mode][0]}</h2>{sessionMessage && <div className="web-message error" role="alert">{sessionMessage}</div>}<p>{headings[mode][1]}</p>{!['verify', 'reset'].includes(mode) && <label>Email address<input name="email" type="email" autoComplete="email" required value={email} onChange={event => setEmail(event.target.value)} placeholder="you@example.com"/></label>}{['login', 'register', 'reset'].includes(mode) && <label>Password<input name="password" type="password" autoComplete={mode === 'login' ? 'current-password' : 'new-password'} required minLength={mode === 'login' ? 1 : 10} value={password} onChange={event => setPassword(event.target.value)}/>{mode !== 'login' && <small>10+ characters, with letters and numbers. Capitals and symbols are optional.</small>}</label>}{['register', 'reset'].includes(mode) && <label>Confirm password<input name="password-confirmation" type="password" autoComplete="new-password" required minLength={10} value={repeat} onChange={event => setRepeat(event.target.value)}/></label>}{error && <div className="web-message error" role="alert">{error}</div>}{notice && <div className="web-message success" role="status"><Mail size={18}/><span>{notice}</span></div>}<button className="web-submit" disabled={busy}>{busy ? <LoaderCircle className="spin" size={18}/> : mode === 'verify' ? <Check size={18}/> : null}{({ login: 'Sign in', register: 'Create account', forgot: 'Send reset link', resend: 'Resend confirmation', reset: 'Reset password', verify: 'Confirm my email' })[mode]}</button>{mode === 'login' ? <><button className="web-text-button" type="button" onClick={() => changeMode('forgot')}>Forgot your password?</button><button className="web-text-button" type="button" onClick={() => changeMode('resend')}>Resend confirmation email</button><div className="web-auth-switch">New to WRAITER? <button type="button" onClick={() => changeMode('register')}>Create an account</button></div></> : <button className="web-text-button" type="button" onClick={() => changeMode('login')}>Back to sign in</button>}<div className="web-auth-note">Your password is stored as a salted hash. AI is optional and uses your own cloud provider API key.</div><a className="web-privacy-link" href="/privacy.html" target="_blank" rel="noreferrer">Privacy & data</a></form></section></main>;
+  return <main className="web-auth"><section className="web-auth-story"><Brand/><div className="web-auth-copy"><h1>WRAITER Cloud</h1><p>Edit documents in your browser and synchronize them with WRAITER desktop.</p><p>Documents and titles are encrypted on your device before upload.</p><p>AI is optional. Connect directly to a supported cloud provider using your own API key.</p></div><div className="web-auth-benefits"><span><Cloud size={16}/>1 GB of private storage</span><span><BookOpen size={16}/>Desktop & mobile</span><span><ShieldCheck size={16}/>Email-confirmed accounts</span></div></section><section className="web-auth-form"><div className="web-mobile-brand"><Brand small/></div><form onSubmit={submit}><span className="web-eyebrow">WRAITER CLOUD · BETA</span><h2>{headings[mode][0]}</h2>{sessionMessage && <div className="web-message error" role="alert">{sessionMessage}</div>}<p>{headings[mode][1]}</p>{!['verify', 'reset'].includes(mode) && <label>Email address<input name="email" type="email" autoComplete="email" required value={email} onChange={event => setEmail(event.target.value)} placeholder="you@example.com"/></label>}{['login', 'register', 'reset'].includes(mode) && <label>Password<input name="password" type="password" autoComplete={mode === 'login' ? 'current-password' : 'new-password'} required minLength={mode === 'login' ? 1 : 10} value={password} onChange={event => setPassword(event.target.value)}/>{mode !== 'login' && <small>10+ characters, with letters and numbers. Capitals and symbols are optional.</small>}</label>}{['register', 'reset'].includes(mode) && <label>Confirm password<input name="password-confirmation" type="password" autoComplete="new-password" required minLength={10} value={repeat} onChange={event => setRepeat(event.target.value)}/></label>}{error && <div className="web-message error" role="alert">{error}</div>}{notice && <div className="web-message success" role="status"><Mail size={18}/><span>{notice}</span></div>}<button className="web-submit" disabled={busy}>{busy ? <LoaderCircle className="spin" size={18}/> : mode === 'verify' ? <Check size={18}/> : null}{({ login: 'Sign in', register: 'Create account', forgot: 'Send reset link', resend: 'Resend confirmation', reset: 'Reset password', verify: 'Confirm my email' })[mode]}</button>{mode === 'login' ? <><button className="web-text-button" type="button" onClick={() => changeMode('forgot')}>Forgot your password?</button><button className="web-text-button" type="button" onClick={() => changeMode('resend')}>Resend confirmation email</button><div className="web-auth-switch">New to WRAITER? <button type="button" onClick={() => changeMode('register')}>Create an account</button></div></> : <button className="web-text-button" type="button" onClick={() => changeMode('login')}>Back to sign in</button>}<div className="web-auth-note">Your password is stored as a salted hash. AI is optional and uses your own cloud provider API key.</div><a className="web-privacy-link" href="/privacy.html" target="_blank" rel="noreferrer">Privacy & data</a></form></section></main>;
 }
 function Root() {
   const [suggesting,setSuggesting] = useState(false), [suggested,setSuggested] = useState(false);
   const adminPage = /^\/admin\/?$/.test(location.pathname);
   const [account, setAccount] = useState(null), [checking, setChecking] = useState(true), [listing, setListing] = useState(null), [recoveries, setRecoveries] = useState([]), [query, setQuery] = useState(''), [editor, setEditor] = useState(false), [editorKey, setEditorKey] = useState(0), [busy, setBusy] = useState(''), [error, setError] = useState(''), [notice, setNotice] = useState(''), [accountOpen, setAccountOpen] = useState(false);
-  const apiRef = useRef(null), currentAccount = useRef(null), vaultKey = useRef(null), exportController = useRef(null), sessionEpoch = useRef(0), loginPassword = useRef('');
+  const apiRef = useRef(null), currentAccount = useRef(null), vaultKey = useRef(null), exportController = useRef(null), sessionEpoch = useRef(0), accessRef = useRef(null), remembered = useRef(false);
   const accountTrigger = useRef(null);
   const closeAccount = useCallback(() => setAccountOpen(false), []);
   const linkedDocument = useRef(new URLSearchParams(location.search).get('document'));
@@ -74,14 +75,15 @@ function Root() {
     const prior = currentAccount.current;
     sessionEpoch.current++;
     if (prior) void forgetSessionKey(prior.user.id, prior.sessionCacheTag).catch(() => {});
-    else void forgetAllSessionKeys().catch(() => {});
+    else void forgetLegacySessionKeys().catch(() => {});
     exportController.current?.abort();
     exportController.current = null;
     apiRef.current?.dispose();
     apiRef.current = null;
     currentAccount.current = null;
     vaultKey.current = null;
-    loginPassword.current = '';
+    accessRef.current = null;
+    remembered.current = false;
     if (prior) linkedDocument.current = null;
     window.wraiter = undefined;
     setRequestUser(null);
@@ -124,15 +126,15 @@ function Root() {
     catch (err) { if (epoch === sessionEpoch.current) { setEditor(false); setError(err.message); await refresh().catch(() => {}); } }
     finally { if (epoch === sessionEpoch.current) setBusy(''); }
   }
-  async function loginWithPassword(password, candidate, authenticated) { const epoch = sessionEpoch.current; try { await signedIn(password, candidate, authenticated); } catch (err) { if (epoch === sessionEpoch.current) { loginPassword.current = ''; setError(err.message); setGate({ kind: 'signin' }); } } }
-  async function openAccountDocuments(data, state, key, epoch) {
+  async function loginWithPassword(password, candidate, authenticated) { const epoch = sessionEpoch.current; try { await signedIn(password, candidate, authenticated); } catch (err) { if (epoch === sessionEpoch.current) { setError(err.message); setGate({ kind: 'signin' }); } } }
+  async function openAccountDocuments(data, state, key, epoch, remember) {
     if (epoch !== sessionEpoch.current || currentAccount.current?.user.id !== data.user.id) return;
     currentAccount.current = data; setAccount(data); setRequestUser(data.user.id); setRequestSession(data.sessionCacheTag);
-    try { await rememberSessionKey(data, state, key); } catch { if (epoch === sessionEpoch.current) setNotice('This browser could not remember document access. Sign in again after reloading.'); }
+    remembered.current = remember;
+    try { await rememberSessionKey(data, state, key, remember); } catch { if (epoch === sessionEpoch.current) setNotice('This browser could not remember document access. Sign in again after reloading.'); }
     if (epoch !== sessionEpoch.current || currentAccount.current?.user.id !== data.user.id) return;
     await unlockDocuments(key);
     if (epoch !== sessionEpoch.current) return;
-    loginPassword.current = '';
     setGate(null);
     const id = linkedDocument.current;
     linkedDocument.current = null;
@@ -152,46 +154,53 @@ function Root() {
     if (new URLSearchParams(location.search).get('next') === 'admin') { location.replace('/admin'); return; }
     if (adminPage) return;
     const state = await request('/api/vault', { expectedUser: data.user.id, expectedSession: data.sessionCacheTag }); if (epoch !== sessionEpoch.current) return;
-    const cached = await recalledSessionKey(data, state).catch(() => null); if (epoch !== sessionEpoch.current) return;
-    if (cached) { await openAccountDocuments(data, state, cached, epoch); return; }
-    if (!password) { setGate({ kind: state.vault?.version === 2 ? 'unlock' : 'signin', userId: data.user.id, epoch }); return; }
-    loginPassword.current = password;
-    let key, next = state;
-    if (trustedCandidate?.userId === data.user.id && trustedCandidate.revision === state.revision && JSON.stringify(trustedCandidate.vault) === JSON.stringify(state.vault)) {
-      const vault = await bindVaultToAccount(data.user.id, state.vault, trustedCandidate.key, password); if (epoch !== sessionEpoch.current) return;
-      next = await request('/api/vault', { method: 'PUT', expectedUser: data.user.id, expectedSession: data.sessionCacheTag, body: { vault, baseRevision: state.revision } }); key = trustedCandidate.key;
-    } else if (!state.vault) {
-      const created = await createAccountVault(data.user.id, password); if (epoch !== sessionEpoch.current) return;
-      next = await request('/api/vault', { method: 'PUT', expectedUser: data.user.id, expectedSession: data.sessionCacheTag, body: { vault: created.vault, baseRevision: state.revision } }); key = created.key;
-    } else {
-      try {
-        key = state.vault.version === 1 ? await unlockVault(data.user.id, state.vault, password) : await unlockAccountVault(data.user.id, state.vault, password);
-        if (state.vault.version === 1) { const vault = await bindVaultToAccount(data.user.id, state.vault, key, password); if (epoch !== sessionEpoch.current) return; next = await request('/api/vault', { method: 'PUT', expectedUser: data.user.id, expectedSession: data.sessionCacheTag, body: { vault, baseRevision: state.revision } }); }
-      } catch (err) {
-        if (epoch === sessionEpoch.current && err.code !== 'ACCOUNT_CHANGED') setGate({ kind: 'recover', state, userId: data.user.id, epoch }); return;
-      }
+    const matchesPassword = await loginPasswordCheck(password);
+    if (epoch !== sessionEpoch.current) return;
+    const access = bindAccess(data, state, epoch, matchesPassword);
+    const cached = await recalledSessionKey(data, state).catch(() => null);
+    if (!access.isCurrent()) return;
+    const trusted = trustedCandidate?.userId === data.user.id && trustedCandidate.revision === state.revision &&
+      JSON.stringify(trustedCandidate.vault) === JSON.stringify(state.vault) ? trustedCandidate.key : null;
+    let key = cached || trusted;
+    if (key && state.vault?.version === 3) await verifyVaultKey(data.user.id, state.vault, key);
+    if (!key && password && state.vault && state.vault.version !== 3) {
+      key = await unlockVault(data.user.id, state.vault, password).catch(() => null);
     }
-    await openAccountDocuments(data, next, key, epoch);
+    if (!access.isCurrent()) return;
+    if (key) await openAccountDocuments(data, state, key, epoch, true);
+    else setGate({ kind: 'vault', state });
   }
-  async function unlockSession(password) {
-    const pending = gate, account = currentAccount.current;
-    if (pending?.kind !== 'unlock' || account?.user.id !== pending.userId || pending.epoch !== sessionEpoch.current) return;
-    const expected = { expectedUser: account.user.id, expectedSession: account.sessionCacheTag };
-    const data = await request('/api/auth/me', expected);
-    const state = await request('/api/vault', expected);
-    if (sessionEpoch.current !== pending.epoch) return;
-    if (state.vault?.version !== 2) { setGate({ ...pending, kind: 'signin' }); return; }
-    const key = await unlockAccountVault(account.user.id, state.vault, password);
-    await openAccountDocuments(data, state, key, pending.epoch);
+
+  function bindAccess(data, state, epoch, matchesPassword) {
+    const expected = { expectedUser: data.user.id, expectedSession: data.sessionCacheTag };
+    const access = new VaultAccess({
+      userId: data.user.id, state, matchesPassword,
+      request: (path, options) => request(path, { ...options, ...expected }),
+      isCurrent: () => accessRef.current === access && epoch === sessionEpoch.current && currentAccount.current?.sessionCacheTag === data.sessionCacheTag,
+      getKey: () => vaultKey.current,
+      install: async (key, saved, remember) => {
+        access.checkSession();
+        if (key !== vaultKey.current) {
+          await openAccountDocuments(data, saved, key, epoch, remember);
+          return;
+        }
+        remembered.current = remember;
+        await rememberSessionKey(data, saved, key, remember);
+        if (access.isCurrent()) setAccount({ ...data });
+      }
+    });
+    accessRef.current = access;
+    return access;
   }
-  async function recoveredDocuments(key, state, refreshed) {
-    const pending = gate, data = refreshed || currentAccount.current;
-    if (!pending || pending.epoch !== sessionEpoch.current || data?.user.id !== pending.userId || currentAccount.current?.user.id !== pending.userId) return;
-    await openAccountDocuments(data, state, key, pending.epoch);
-  }
-  async function changedPassword(data, key) {
+
+  async function changedPassword(data, key, matchesPassword) {
     if (currentAccount.current?.user.id !== data.user?.id || vaultKey.current !== key) return;
-    const epoch = sessionEpoch.current; currentAccount.current = data; setAccount(data); setRequestSession(data.sessionCacheTag); apiRef.current?.setSessionTag(data.sessionCacheTag); try { await rememberSessionKey(data, data.vaultState, key); } catch { if (epoch === sessionEpoch.current) setNotice('Password changed. This browser could not remember document access; sign in again after reloading.'); }
+    const epoch = sessionEpoch.current;
+    currentAccount.current = data; setAccount(data); setRequestSession(data.sessionCacheTag);
+    apiRef.current?.setSessionTag(data.sessionCacheTag);
+    bindAccess(data, data.vaultState, epoch, matchesPassword);
+    try { await rememberSessionKey(data, data.vaultState, key, remembered.current); }
+    catch { if (epoch === sessionEpoch.current) setNotice('Password changed. Unlock documents again after reloading this browser.'); }
   }
   async function unlockDocuments(key, onProgress) {
     const data = currentAccount.current, epoch = sessionEpoch.current;
@@ -302,14 +311,13 @@ function Root() {
   if (checking) return <div className="web-loading"><Brand/><LoaderCircle className="spin"/><p>Loading account…</p></div>;
   if (!account) return <Auth onSignedIn={loginWithPassword} sessionMessage={sessionMessage}/>;
   if (adminPage) return <SuggestionAdmin onSignOut={logout}/>;
-  if (!unlocked && gate?.kind === 'unlock') return <SessionUnlock user={account.user} onUnlock={unlockSession} onSignIn={() => setGate({ ...gate, kind: 'signin' })} onSignOut={logout}/>;
   if (!unlocked && gate?.kind === 'signin') return <Auth onSignedIn={loginWithPassword} initialEmail={account.user.email} sessionMessage={error || 'Sign in to open your documents on this browser.'}/>;
-  if (!unlocked && gate?.kind === 'recover') return <VaultGate user={account.user} vaultState={gate.state} sessionTag={account.sessionCacheTag} kind={gate.kind} accountPassword={loginPassword.current} onRecovered={recoveredDocuments} onSignOut={logout}/>;
+  if (!unlocked && gate?.kind === 'vault') return <VaultGate key={account.sessionCacheTag + ':' + gate.state.revision} user={account.user} state={gate.state} sessionTag={account.sessionCacheTag} actions={accessRef.current} onSignOut={logout} onRefresh={() => signedIn()}/>;
   if (!unlocked) return <div className="web-loading"><Brand/><LoaderCircle className="spin"/><p>Opening documents…</p></div>;
   return <div className={`web-root${editor ? ' editing' : ''}`}><header className="web-cloud-header"><button className="web-brand-button" onClick={() => run('library', openLibrary)}><Brand small/></button><span className="web-beta-label">BETA</span><div className="web-header-actions"><button className="primary-button suggest-button" onClick={() => setSuggesting(true)}>Suggest</button>{editor && <button onClick={() => run('library', openLibrary)} disabled={Boolean(busy)}><BookOpen size={16}/><span>Library</span></button>}<button ref={accountTrigger} onClick={() => setAccountOpen(value => !value)} aria-label={`Account options for ${account.user.email}`} aria-expanded={accountOpen} aria-controls={accountOpen ? "web-account-panel" : undefined}><span className="web-avatar">{account.user.email.slice(0, 1).toUpperCase()}</span><span className="web-account-email">{account.user.email}</span></button></div></header>
     {suggesting && <SuggestionDialog Modal={SuggestionModal} submit={input => request('/api/suggestions', { method:'POST', body:{ ...input, attachments:input.includeDiagnostics ? browserAttachments() : [] } })} onClose={() => setSuggesting(false)} onSent={() => { setSuggesting(false); setSuggested(true); }}/>}
     {suggested && <div className="web-suggestion-status" role="status">Suggestion submitted.</div>}
-    {accountOpen && <AccountPopover key={account.user.id} account={account} used={listing?.usedBytes || 0} quota={listing?.quotaBytes || 1e9} documentKey={vaultKey.current}
+    {accountOpen && <AccountPopover key={account.user.id} account={account} used={listing?.usedBytes || 0} quota={listing?.quotaBytes || 1e9} documentKey={vaultKey.current} access={accessRef.current} remember={remembered.current}
       busy={Boolean(busy)} trigger={accountTrigger} onClose={closeAccount} onPasswordChange={changedPassword}
       onLogout={() => { closeAccount(); run('logout', logout); }} onDelete={password => run('delete-account', () => removeAccount(password))}/>}
     {error && <div className="web-global-error" role="alert">

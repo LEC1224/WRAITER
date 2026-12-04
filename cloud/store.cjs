@@ -23,10 +23,13 @@ function box(value, minimum, maximum, label) {
 }
 function validateVault(value) {
   const accountPassword = value?.version === 2;
-  object(value,accountPassword ? ['version','credential','kdf','wrappedKey','recovery'] : ['version','kdf','wrappedKey','recovery'],'document vault');
+  const keys = ['version','kdf','wrappedKey','recovery'];
+  if (accountPassword) keys.push('credential');
+  if (value?.version === 3) keys.push('keyCheck');
+  object(value,keys,'document vault');
   object(value.kdf,['name','hash','iterations','salt'],'vault key derivation');
-  if ((!accountPassword && value.version !== 1) || (accountPassword && value.credential !== 'account-password') || value.kdf.name !== 'PBKDF2' || value.kdf.hash !== 'SHA-256' || value.kdf.iterations !== 600000) throw new CloudError(400,'Unsupported document vault. Reload the updated WRAITER app.','INVALID_ENCRYPTED_DATA');
-  return { version:value.version,...(accountPassword ? {credential:'account-password'} : {}), kdf:{ name:'PBKDF2',hash:'SHA-256',iterations:600000,salt:base64(value.kdf.salt,16,16,'vault salt') }, wrappedKey:box(value.wrappedKey,48,48,'wrapped vault key'), recovery:accountPassword && value.recovery === null ? null : box(value.recovery,48,48,'vault recovery key') };
+  if (![1,2,3].includes(value.version) || (accountPassword && value.credential !== 'account-password') || value.kdf.name !== 'PBKDF2' || value.kdf.hash !== 'SHA-256' || value.kdf.iterations !== 600000) throw new CloudError(400,'Unsupported document vault. Reload the updated WRAITER app.','INVALID_ENCRYPTED_DATA');
+  return { version:value.version,...(accountPassword ? {credential:'account-password'} : {}), kdf:{ name:'PBKDF2',hash:'SHA-256',iterations:600000,salt:base64(value.kdf.salt,16,16,'vault salt') }, wrappedKey:box(value.wrappedKey,48,48,'wrapped vault key'), recovery:accountPassword && value.recovery === null ? null : box(value.recovery,48,48,'vault recovery key'), ...(value.version === 3 ? { keyCheck:box(value.keyCheck,32,32,'vault key check') } : {}) };
 }
 function vaultInput(input) { const vault=validateVault(input?.vault); if (!Number.isSafeInteger(input.baseRevision) || input.baseRevision < 0) throw new CloudError(400,'A vault revision is required. Reload your library.','VAULT_CONFLICT'); const json=JSON.stringify(vault); return {vault,json,bytes:Buffer.byteLength(json),baseRevision:input.baseRevision}; }
 function validateSealed(value) {
@@ -84,9 +87,11 @@ class Store {
     const prepared=vaultInput(input);
     return this.transaction(() => this.writeVault(userId,prepared));
   }
-  writeVault(userId,{json,bytes,baseRevision}) {
-      const existing = this.db.prepare('SELECT revision,bytes FROM vaults WHERE user_id=?').get(userId);
+  writeVault(userId,{vault,json,bytes,baseRevision}) {
+      const existing = this.db.prepare('SELECT revision,bytes,vault FROM vaults WHERE user_id=?').get(userId);
       if (baseRevision !== (existing?.revision || 0)) throw new CloudError(409,'Your document vault changed on another device. Reload and unlock its current version before trying again.','VAULT_CONFLICT');
+      const prior = existing && JSON.parse(existing.vault);
+      if (prior?.version === 3 && (vault.version !== 3 || JSON.stringify(vault.keyCheck) !== JSON.stringify(prior.keyCheck))) throw new CloudError(409,'This library already uses a private document key. Update WRAITER and unlock the existing vault.','VAULT_CONFLICT');
       if (this.used(userId) - (existing?.bytes || 0) + bytes > this.quota) throw new CloudError(413,'Your 1 GB cloud storage is full. Download or remove documents to make space.','QUOTA_EXCEEDED');
       this.db.prepare('INSERT INTO vaults(user_id,vault,revision,bytes,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET vault=excluded.vault,revision=excluded.revision,bytes=excluded.bytes,updated_at=excluded.updated_at').run(userId,json,(existing?.revision || 0)+1,bytes,new Date().toISOString());
       return this.vault(userId);
@@ -94,12 +99,12 @@ class Store {
   changePassword(userId,{sessionHash,expectedPasswordHash,newPasswordHash,vault,baseRevision,newSession}) {
     const prepared=vault === null ? null : vaultInput({vault,baseRevision});
     if (prepared && prepared.vault.version !== 2) throw new CloudError(400,'Rewrap your document vault with the new account password before changing it.','INVALID_ENCRYPTED_DATA');
-    if (!prepared && baseRevision !== 0) throw new CloudError(400,'A vault revision is required. Reload your library.','VAULT_CONFLICT');
+    if (!prepared && (!Number.isSafeInteger(baseRevision) || baseRevision < 0)) throw new CloudError(400,'A vault revision is required. Reload your library.','VAULT_CONFLICT');
     return this.transaction(() => {
       const current=this.userById(userId),active=this.session(sessionHash);
       if (!current || !active || active.id !== userId || current.password_hash !== expectedPasswordHash) throw new CloudError(401,'Your account changed. Sign in again before changing its password.','AUTH_REQUIRED');
-      const existing=this.db.prepare('SELECT revision FROM vaults WHERE user_id=?').get(userId);
-      if (!prepared && existing) throw new CloudError(409,'Unlock and rewrap your existing document vault before changing your account password.','VAULT_CONFLICT');
+      const existing=this.db.prepare('SELECT revision,vault FROM vaults WHERE user_id=?').get(userId);
+      if (!prepared && (baseRevision !== (existing?.revision || 0) || (existing && JSON.parse(existing.vault).version === 2))) throw new CloudError(409,'Unlock and rewrap your existing document vault before changing your account password.','VAULT_CONFLICT');
       const vaultState=prepared ? this.writeVault(userId,prepared) : this.vault(userId);
       this.password(userId,newPasswordHash);
       this.db.prepare('DELETE FROM tokens WHERE user_id=?').run(userId);

@@ -335,15 +335,14 @@ app.whenReady().then(async () => {
     } catch (error) { if (error.code === 401) return { signInRequired: true }; throw error; }
   });
   handle('cloud:status', () => cloud.status());
-  handle('cloud:login', (_e, credentials) => cloud.login(credentials));
-  handle('cloud:logout', () => cloud.logout());
+  handle('cloud:login', (_e, credentials) => serial(() => cloud.login(credentials)));
+  handle('cloud:logout', () => serial(() => cloud.logout()));
   handle('cloud:list', () => cloud.list());
   handle('cloud:vault-status', () => cloud.vaultStatus());
-  handle('cloud:vault-create', (_e, passphrase) => cloud.createVault(passphrase));
-  handle('cloud:vault-unlock', (_e, passphrase) => cloud.unlockVault(passphrase));
-  handle('cloud:vault-recover', (_e, input) => cloud.recoverVault(typeof input === 'string' ? { oldSecret: input, recovery: true } : input));
-  handle('cloud:vault-lock', () => cloud.lockVault());
-  handle('cloud:vault-change', (_e, passphrase) => cloud.changeVaultPassphrase(passphrase));
+  for (const action of ['prepare', 'commit', 'unlock']) {
+    handle('cloud:vault-' + action, (_event, input) => serial(() => cloud.vaultAction(action, input)));
+  }
+  handle('cloud:vault-lock', () => serial(() => cloud.lockVault()));
   handle('cloud:vault-migrate', () => cloud.migrateLegacy());
   handle('cloud:upload', (_e, project, asNew = false) => serial(async () => {
     validateProject(project);

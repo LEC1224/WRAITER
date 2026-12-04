@@ -20,6 +20,7 @@ async function main() {
     await new Promise((resolve, reject) => backend.server.once('error', reject).listen(0, '127.0.0.1', resolve));
     const user = backend.store.createUser('development@example.test', await hashPassword(password));
     backend.store.verify(user.id);
+    await require('./vault-fixture.cjs').seedAccountVault(backend.store, user.id, password);
     const upstream = 'http://127.0.0.1:' + backend.server.address().port;
     vite = await createServer({ root, configFile: path.join(root, 'vite.web.config.js'),
       cacheDir: path.join(data, 'vite'), logLevel: 'error', server: { port, proxy: { '/api': upstream, '/admin': upstream } } });

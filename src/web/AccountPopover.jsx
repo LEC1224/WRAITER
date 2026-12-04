@@ -2,8 +2,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import { LogOut } from 'lucide-react';
 import { formatBytes } from './api.js';
 import PasswordChange from './PasswordChange.jsx';
+import VaultControls from '../VaultControls.jsx';
 
-export default function AccountPopover({ account, used, quota, documentKey, busy, trigger, onClose, onLogout, onPasswordChange, onDelete }) {
+export default function AccountPopover({ account, used, quota, documentKey, access, remember, busy, trigger, onClose, onLogout, onPasswordChange, onDelete }) {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const panel = useRef(null);
   useEffect(() => {
@@ -33,6 +34,9 @@ export default function AccountPopover({ account, used, quota, documentKey, busy
     <p>{account.user.email}</p>
     <p>{formatBytes(used)} of {formatBytes(quota)} used</p>
     <button onClick={onLogout} disabled={busy}><LogOut size={16}/>Sign out</button>
+    <details className="cloud-vault-settings"><summary>Document access</summary>
+      <VaultControls key={access.state.vault?.version} version={access.state.vault?.version} hasRecovery={Boolean(access.state.vault?.recovery)} unlocked actions={access} rememberDefault={remember}/>
+    </details>
     <PasswordChange user={account.user} sessionTag={account.sessionCacheTag} documentKey={documentKey} onChanged={onPasswordChange}/>
     <a href="/privacy.html" target="_blank" rel="noreferrer">Privacy &amp; data</a>
     <button className="web-delete-account" aria-expanded={confirmDelete} onClick={() => setConfirmDelete(value => !value)}>Delete account…</button>
