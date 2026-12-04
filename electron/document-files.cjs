@@ -2,6 +2,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
+const { stripPrivateAnchors } = require('./private-anchors.mjs');
 const { hash, hashFile, MAX_DOCUMENT_BYTES, atomicWrite, readLimited, writeSnapshot, validatedProjectJSON, validateProject, samePath } = require('./core.cjs');
 const FORMATS = ['wraiter', 'odt', 'docx', 'txt', 'md', 'html'];
 const formatOf = target => ({ htm: 'html', markdown: 'md' }[path.extname(target).slice(1).toLowerCase()] || path.extname(target).slice(1).toLowerCase());
@@ -11,25 +12,12 @@ const hashFields = project => ({ title: project.title, chapters: project.chapter
 const oldHashFields = project => ({ title: project.title, chapters: project.chapters, documentStyle: project.documentStyle, language: project.language, layout: project.layout });
 const legacyContentHash = project => hash(JSON.stringify(oldHashFields(project), (key, value) => key === 'pageBreakBefore' && value == null ? undefined : value));
 const optionalDefaults = new Set(['pageBreakBefore', 'spaceBefore', 'leftIndent', 'rightIndent', 'wrap', 'cellBackground', 'cellBorder', 'namedStyle', 'tabStops']);
-function publicNode(node, sharedIds = new Set()) {
-  const result = { ...node };
-  if (node.marks) { const marks = node.marks.filter(mark => mark?.type !== 'commentAnchor' || sharedIds.has(mark.attrs?.id)); if (marks.length) result.marks = marks; else delete result.marks; }
-  if (node.content) {
-    result.content = [];
-    for (const child of node.content.map(child => publicNode(child, sharedIds))) {
-      const previous = result.content.at(-1);
-      if (previous?.type === 'text' && child.type === 'text' && JSON.stringify({ ...previous, text: '' }) === JSON.stringify({ ...child, text: '' })) previous.text += child.text;
-      else result.content.push(child);
-    }
-  }
-  return result;
-}
 const publicFields = project => {
   const sharedComments = (project.comments || []).filter(comment => ['docx', 'odt'].includes(comment.origin));
   const sharedIds = new Set(sharedComments.map(comment => comment.id));
-  return { ...hashFields(project), chapters: project.chapters.map(chapter => ({ ...chapter, content: publicNode(chapter.content, sharedIds) })), ...(sharedComments.length ? { sharedComments } : {}) };
+  return { ...hashFields(project), chapters: project.chapters.map(chapter => ({ ...chapter, content: stripPrivateAnchors(chapter.content, sharedIds) })), ...(sharedComments.length ? { sharedComments } : {}) };
 };
-const interimContentHash = project => hash(JSON.stringify({ ...oldHashFields(project), chapters: project.chapters.map(chapter => ({ ...chapter, content: publicNode(chapter.content) })) }, (key, value) => key === 'pageBreakBefore' && value == null ? undefined : value));
+const interimContentHash = project => hash(JSON.stringify({ ...oldHashFields(project), chapters: project.chapters.map(chapter => ({ ...chapter, content: stripPrivateAnchors(chapter.content) })) }, (key, value) => key === 'pageBreakBefore' && value == null ? undefined : value));
 const contentHash = project => hash(JSON.stringify(publicFields(project), (key, value) => optionalDefaults.has(key) && value == null ? undefined : value));
 // Older sidecars included private marks in the hash. Only upgrade a hash when
 // it matches the exact saved project; a pending document edit must remain dirty.

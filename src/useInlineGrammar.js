@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Mapping } from '@tiptap/pm/transform';
-import { aiGrammarKey, appliedAIGrammarHint, inlineGrammarPassages, inlineGrammarFindings, mapGrammarHint, aiGrammarTransaction, outsideCheckedPassages, touchesGrammarIssue } from './ai-grammar.js';
+import { aiGrammarKey, appliedAIGrammarHint, inlineGrammarPassages, inlineGrammarFindings, mapGrammarHint, aiGrammarTransaction, ignoreAIGrammarTransaction, withoutDismissedAIHints, outsideCheckedPassages, touchesGrammarIssue } from './ai-grammar.js';
 import { readParsedDocument } from './document-cache.js';
 import { defaultInlineGrammarLevel } from './inline-grammar-levels.js';
 
@@ -25,8 +25,8 @@ function visibleTextRange(view) {
 
 export default function useInlineGrammar({ editor, api, prefs, projectId, chapterId, chapters, language, paused, onNotice }) {
   const [status, setStatus] = useState({ kind: 'idle', count: 0 }), [selected, setSelected] = useState(null);
-  const runtime = useRef(null), cache = useRef(new Map()), ignored = useRef(new Map()), checkedScope = useRef(null);
-  const latest = useRef({ chapters, paused }); latest.current = { chapters, paused };
+  const runtime = useRef(null), cache = useRef(new Map()), checkedScope = useRef(null);
+  const latest = useRef({ chapters, paused, onNotice }); latest.current = { chapters, paused, onNotice };
   const signature = JSON.stringify([prefs.provider, prefs.baseUrl, prefs.model, prefs.codexPath, prefs.claudePath, prefs.taskProfiles?.proofread]);
   const level = prefs.aiGrammarLevel ?? defaultInlineGrammarLevel;
   const enabled = !!prefs.aiGrammar && !!prefs.enabled;
@@ -60,25 +60,18 @@ export default function useInlineGrammar({ editor, api, prefs, projectId, chapte
       if (entry) { completed.add(key); if (id === chapterId) shown.add(key); }
       return id === chapterId ? shown.has(key) : completed.has(key);
     };
-    const ignoredKey = JSON.stringify([projectId, chapterId, language, signature]);
-    const savedDismissals = ignored.current.get(ignoredKey);
-    if (savedDismissals?.doc.eq(editor.state.doc)) savedDismissals.doc = editor.state.doc;
     const notice = (kind, message) => {
       if (disposed) return;
       const count = live().length, { checked, total } = progress;
       setStatus(previous => previous.kind === kind && previous.message === message && previous.count === count && previous.checked === checked && previous.total === total ?
         previous : { kind, message, count, checked, total });
     };
-    function dismissed() {
-      const saved = ignored.current.get(ignoredKey);
-      return saved && saved.doc.eq(editor.state.doc) ? saved.hints : [];
-    }
     function publish(hints) {
       if (disposed || editor.isDestroyed) return;
-      const previous = live(), existing = new Map(previous.map(h => [hintKey(h), h])), hidden = new Set(dismissed().map(hintKey)), result = [];
-      for (const hint of hints.sort((a, b) => a.from - b.from)) {
+      const previous = live(), existing = new Map(previous.map(h => [hintKey(h), h])), result = [];
+      for (const hint of withoutDismissedAIHints(editor.state.doc, hints, language).sort((a, b) => a.from - b.from)) {
         const key = hintKey(hint);
-        if (hidden.has(key) || (result.length && hint.from < result.at(-1).to)) continue;
+        if (result.length && hint.from < result.at(-1).to) continue;
         const retained = existing.get(key);
         if (!retained) result.push(hint);
         else if (retained.reason === hint.reason && retained.category === hint.category && retained.severity === hint.severity &&
@@ -252,8 +245,6 @@ export default function useInlineGrammar({ editor, api, prefs, projectId, chapte
       if (disposed || lastState.doc === transaction.before) return;
       for (const tr of [transaction, ...appendedTransactions]) {
         if (!tr.docChanged) continue;
-        const saved = ignored.current.get(ignoredKey);
-        if (saved?.doc === tr.before) ignored.current.set(ignoredKey, { doc: tr.doc, hints: saved.hints.map(h => mapGrammarHint(h, tr)).filter(Boolean) });
         // Keep only position maps, rather than every intermediate document.
         if (active?.source.id === chapterId) {
           const applied = tr.getMeta(appliedAIGrammarHint);
@@ -280,13 +271,13 @@ export default function useInlineGrammar({ editor, api, prefs, projectId, chapte
       schedule,
       pause() { if (latest.current.paused) { cancel(); notice('paused'); } else schedule(100); },
       ignore(selected) {
-        const hints = live(), hint = hints.find(item => item.id === selected?.id);
+        const hint = live().find(item => item.id === selected?.id);
         if (!hint) return;
-        ignored.current.set(ignoredKey, { doc: editor.state.doc, hints: [...dismissed(), hint] });
-        while (ignored.current.size > 200) ignored.current.delete(ignored.current.keys().next().value);
-        const remaining = hints.filter(item => item !== hint);
-        editor.view.dispatch(editor.state.tr.setMeta(aiGrammarKey, remaining).setMeta('addToHistory', false));
-        setStatus(previous => ({ ...previous, count: remaining.length })); setSelected(null); editor.commands.focus();
+        try {
+          editor.view.dispatch(ignoreAIGrammarTransaction(editor.state, hint, language));
+          setStatus(previous => ({ ...previous, count: live().length }));
+        } catch (error) { latest.current.onNotice(errorText(error)); }
+        setSelected(null); editor.commands.focus();
       }
     };
     if (latest.current.paused) notice('paused'); else schedule(100);

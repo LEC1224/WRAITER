@@ -1,4 +1,5 @@
 import { Mark } from '@tiptap/core';
+import { stripPrivateAnchors } from './private-anchors.mjs';
 
 export const COMMENT_ID_PATTERN = /^[A-Za-z0-9_-]{1,200}$/;
 export const MAX_COMMENT_TEXT = 20000;
@@ -79,14 +80,5 @@ export function reconcileCommentChapters(project, schema, options) {
 }
 
 export function stripCommentAnchors(content) {
-  if (!content || typeof content !== 'object') return content;
-  const children = content.content?.map(stripCommentAnchors);
-  const marks = content.marks?.filter(mark => mark.type !== 'commentAnchor');
-  const changedChildren = children?.some((child, index) => child !== content.content[index]);
-  if (!changedChildren && (!marks || marks.length === content.marks.length)) return content;
-  const next = { ...content };
-  if (children) next.content = children;
-  if (marks?.length) next.marks = marks;
-  else if (marks) delete next.marks;
-  return next;
+  return stripPrivateAnchors(content);
 }

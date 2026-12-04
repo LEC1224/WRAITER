@@ -4,13 +4,17 @@ import { Plugin, PluginKey } from '@tiptap/pm/state';
 import { closeHistory } from '@tiptap/pm/history';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { Mark } from '@tiptap/pm/model';
+import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 import { diffChars } from 'diff';
-import { suggestText, trackModeKey } from './tracked-editor.js';
+import { suggestText, trackModeKey, trackedReviewTransaction } from './tracked-editor.js';
 import { updateHintDecorations } from './grammar-decorations.js';
-import { acceptsInlineFinding, defaultInlineGrammarLevel, protectsInlineNames } from './inline-grammar-levels.js';
+import { acceptsInlineFinding, defaultInlineGrammarLevel, protectsInlineNames, unchangedAffixes } from './inline-grammar-levels.js';
+import { withoutAIGrammarIgnore } from '../electron/ai-grammar-ignore.mjs';
 
 export const aiGrammarKey = new PluginKey('aiGrammar');
 export const appliedAIGrammarHint = new PluginKey('appliedAIGrammarHint');
+export const ignoredAIGrammarHint = new PluginKey('ignoredAIGrammarHint');
 
 // Passages are non-overlapping and ordered by document position. Keep only
 // hints outside checked passages without comparing every hint with every block.
@@ -75,13 +79,14 @@ function paragraphData(node) {
   if (!data) {
     const text = node.textBetween(0, node.content.size, '', '\n');
     const revisions = [];
-    let supported = !node.type.spec.code;
+    let supported = !node.type.spec.code, hasDismissals = false;
     node.forEach((child, from) => {
       if (!child.isText && child.type.name !== 'hardBreak') supported = false;
       const mark = child.marks.find(mark => mark.type.name === 'trackedChange');
       if (mark) revisions.push({ from, to: from + child.nodeSize, kind: mark.attrs.kind });
+      if (child.marks.some(mark => mark.type.name === 'aiGrammarIgnore')) hasDismissals = true;
     });
-    data = { text, supported, revisions, sentences: null }; paragraphCache.set(node, data);
+    data = { text, supported, revisions, hasDismissals, sentences: null }; paragraphCache.set(node, data);
   }
   return data;
 }
@@ -117,18 +122,17 @@ function spellingWord(text, from, to, offset) {
   return { from: offset + from, to: offset + to, text: original, word: true };
 }
 
-export function grammarContext(doc, from, to, blocks, word = false) {
+function hintBlock(doc, from, to, blocks) {
   if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to <= from || to > doc.content.size) return null;
-  let node, start;
-  if (blocks) {
-    const block = paragraphCovering(blocks, from, to);
-    if (!block) return null;
-    ({ node, start } = block);
-  } else {
-    const $from = doc.resolve(from), $to = doc.resolve(to);
-    if (!$from.depth || !$from.sameParent($to) || !$from.parent.isTextblock) return null;
-    node = $from.parent; start = $from.start();
-  }
+  if (blocks) return paragraphCovering(blocks, from, to);
+  const $from = doc.resolve(from), $to = doc.resolve(to);
+  return $from.depth && $from.sameParent($to) && $from.parent.isTextblock ? { node: $from.parent, start: $from.start() } : null;
+}
+
+export function grammarContext(doc, from, to, blocks, word = false) {
+  const block = hintBlock(doc, from, to, blocks);
+  if (!block) return null;
+  const { node, start } = block;
   const data = paragraphData(node);
   if (!data.supported) return null;
   const context = word ? spellingWord(data.text, from - start, to - start, start)
@@ -146,6 +150,81 @@ export function grammarContext(doc, from, to, blocks, word = false) {
   }
   if (revisions.length) context.revisions = JSON.stringify(revisions);
   return context;
+}
+
+// Use the words actually being corrected. A model may underline a verb on
+// one check and quote its entire sentence or propose a different verb next time.
+function dismissalAnchor(block, hint, language) {
+  const { text } = paragraphData(block.node);
+  const { original, replacement } = hint;
+  const offset = hint.from - block.start;
+  if (!original.length || original === replacement || text.slice(offset, hint.to - block.start) !== original) return null;
+  const { prefix, suffix } = unchangedAffixes(original, replacement);
+  const removed = original.slice(prefix, original.length - suffix);
+  const inserted = replacement.slice(prefix, replacement.length - suffix);
+  let from = offset + prefix, to = from + removed.length;
+  if (removed.trim()) {
+    from += removed.length - removed.trimStart().length;
+    to -= removed.length - removed.trimEnd().length;
+  }
+  const insertion = from === to, change = from;
+  const extendsWord = insertion && /^[\p{L}\p{M}\p{N}]+$/u.test(inserted);
+  let kind = 'wording';
+  for (const word of text.matchAll(/[\p{L}\p{M}\p{N}\p{Pc}]+(?:[-'’‐‑][\p{L}\p{M}\p{N}\p{Pc}]+)*/gu)) {
+    const start = word.index, end = start + word[0].length;
+    if (start > to) break;
+    if (insertion) {
+      if (start <= change && change <= end) {
+        from = start; to = end;
+        if (!extendsWord && (change === start || change === end)) kind = (change === start ? 'before:' : 'after:') + inserted;
+        break;
+      }
+    } else if (start < to && end > from) {
+      from = Math.min(from, start); to = Math.max(to, end);
+    }
+  }
+  if (from === to) {
+    // At a gap with no word on either side, use one whole Unicode character.
+    const before = text.slice(0, from).match(/.$/su)?.[0];
+    if (before && (before.trim() || from === text.length)) {
+      from -= before.length;
+      kind = 'after:' + inserted;
+    } else {
+      to += String.fromCodePoint(text.codePointAt(to)).length;
+      kind = 'before:' + inserted;
+    }
+  }
+  const identity = JSON.stringify([language, kind, text.slice(from, to)]);
+  const key = bytesToHex(sha256(utf8ToBytes(identity)));
+  return { from, to, mark: block.node.type.schema.marks.aiGrammarIgnore.create({ key }) };
+}
+
+export function withoutDismissedAIHints(doc, hints, language) {
+  const blocks = hints.length >= 32 ? paragraphPositions(doc) : null;
+  return hints.filter(hint => {
+    const block = hintBlock(doc, hint.from, hint.to, blocks);
+    if (!block || !paragraphData(block.node).hasDismissals) return true;
+    const anchor = dismissalAnchor(block, hint, language);
+    if (!anchor) return true;
+    let covered = true;
+    block.node.nodesBetween(anchor.from, anchor.to, child => {
+      if (child.isInline && !anchor.mark.isInSet(child.marks)) covered = false;
+    });
+    return !covered;
+  });
+}
+
+export function ignoreAIGrammarTransaction(state, hint, language) {
+  const hints = aiGrammarKey.getState(state)?.hints;
+  const block = hint && hints?.includes(hint) && hintBlock(state.doc, hint.from, hint.to);
+  const anchor = block && dismissalAnchor(block, hint, language);
+  if (!anchor) throw new Error('This passage changed. Wait for a fresh grammar check.');
+  block.node.nodesBetween(anchor.from, anchor.to, child => {
+    if (child.isInline && child.marks.length >= 64 && !anchor.mark.isInSet(child.marks)) throw new Error('This passage has reached the limit for overlapping annotations.');
+  });
+  const tr = state.tr.addMark(block.start + anchor.from, block.start + anchor.to, anchor.mark);
+  return trackedReviewTransaction(closeHistory(tr)).setMeta(aiGrammarKey, hints.filter(item => item !== hint))
+    .setMeta(ignoredAIGrammarHint, true).setMeta('historyLabel', 'Ignore AI grammar suggestion');
 }
 
 function issueRanges(hint) {
@@ -330,8 +409,9 @@ export function grammarCorrectionTransaction(state, hint, label = 'Apply local g
     state.doc.nodesBetween(from, to, node => {
       if (!node.isInline) return;
       if (!node.isText) throw new Error('Review changes to line breaks in the proofreading dialog.');
-      if (marks && !Mark.sameSet(marks, node.marks)) throw new Error('This correction crosses formatting or comment boundaries. Review it manually to preserve them.');
-      marks = node.marks;
+      const current = withoutAIGrammarIgnore(node.marks);
+      if (marks && !Mark.sameSet(marks, current)) throw new Error('This correction crosses formatting or comment boundaries. Review it manually to preserve them.');
+      marks = current;
     });
     return marks || [];
   };
@@ -363,7 +443,7 @@ export function grammarCorrectionTransaction(state, hint, label = 'Apply local g
   for (const edit of edits) {
     if (edit.to > edit.from) edit.marks = uniformMarks(edit.from, edit.to);
     else {
-      const $at = state.doc.resolve(edit.from), before = $at.nodeBefore?.marks || [], after = $at.nodeAfter?.marks || [];
+      const $at = state.doc.resolve(edit.from), before = withoutAIGrammarIgnore($at.nodeBefore?.marks || []), after = withoutAIGrammarIgnore($at.nodeAfter?.marks || []);
       if (edit.from === hint.from) edit.marks = after;
       else if (edit.from === hint.to) edit.marks = before;
       else if (Mark.sameSet(before, after)) edit.marks = before;

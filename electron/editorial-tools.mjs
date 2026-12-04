@@ -15,7 +15,8 @@ const list = (value, label, max = 1000) => { if (!Array.isArray(value) || value.
 const text = (value, label, max = 100000) => { if (typeof value !== 'string' || value.length > max) throw new Error(`Invalid ${label}.`); return value; };
 const readTools = new Set(['read_document', 'search_document', 'read_structure', 'read_reference', 'read_conversation']);
 const textTools = new Set(['replace_all', 'replace_text', 'rewrite_passage', 'normalize_spaces', 'remove_empty_paragraphs', 'delete_paragraph', 'rename_chapter']);
-const providerMarks = marks => (marks || []).filter(mark => mark.type !== 'commentAnchor').map(mark => structuredClone(mark));
+const privateMark = type => type === 'commentAnchor' || type === 'aiGrammarIgnore';
+const providerMarks = marks => (marks || []).filter(mark => !privateMark(mark.type)).map(mark => structuredClone(mark));
 
 export function createEditorialTools(project, options = {}) {
   const references = legacy.enabledReferences(options.references);
@@ -89,7 +90,7 @@ export function createEditorialTools(project, options = {}) {
     return { ...node, ...(node.content ? { content: list(node.content, 'block content', 300000).map(decodeNode) } : {}) };
   }
   function requireMark(mark) {
-    if (mark?.type === 'commentAnchor') throw new Error('Private comments cannot be added or changed by the writing assistant.');
+    if (privateMark(mark?.type)) throw new Error('Private comments and proofreading decisions cannot be added or changed by the writing assistant.');
     if (!mark || !schema.marks[mark.type]) throw new Error('Unsupported character formatting.');
     const attrs = mark.attrs || {};
     const allowed = schema.marks[mark.type].spec.attrs || {};
@@ -173,7 +174,7 @@ export function createEditorialTools(project, options = {}) {
     format_text(args) {
       const marks = list(args.marks || [], 'formatting marks', 20), remove = list(args.remove || [], 'removed formatting', 20);
       marks.forEach(requireMark);
-      if (remove.includes('commentAnchor')) throw new Error('Private comments cannot be removed by the writing assistant.');
+      if (remove.some(privateMark)) throw new Error('Private comments and proofreading decisions cannot be removed by the writing assistant.');
       if (remove.some(name => !schema.marks[name])) throw new Error('Unsupported removed formatting.');
       const targets = [];
       for (const block of blocks(args, true)) {

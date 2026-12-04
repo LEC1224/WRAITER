@@ -1,9 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EditorState, TextSelection } from '@tiptap/pm/state';
-import { history, undo } from '@tiptap/pm/history';
+import { history, undo, redo } from '@tiptap/pm/history';
 import { editorialSchema as schema } from '../electron/editor-schema.mjs';
-import { AIGrammar, aiGrammarKey, aiHintKind, inlineGrammarPassage, inlineGrammarPassages, inlineGrammarFindings, grammarContext, mapGrammarHint, grammarHintForMenu, grammarMenuPreview, aiGrammarTransaction, outsideCheckedPassages } from '../src/ai-grammar.js';
+import { AIGrammar, aiGrammarKey, aiHintKind, inlineGrammarPassage, inlineGrammarPassages, inlineGrammarFindings, grammarContext, mapGrammarHint, grammarHintForMenu, grammarMenuPreview, aiGrammarTransaction, ignoreAIGrammarTransaction, withoutDismissedAIHints, outsideCheckedPassages } from '../src/ai-grammar.js';
+import { stripPrivateAnchors } from '../electron/private-anchors.mjs';
+import { blockMarkup } from '../src/document.js';
+import documentFiles from '../electron/document-files.cjs';
+import core from '../electron/core.cjs';
 import { trackedEditor, trackModeKey } from '../src/tracked-editor.js';
 import inline from '../electron/inline-grammar.cjs';
 
@@ -64,6 +68,58 @@ function publishFinding(state, paragraphIndex = 0, original = 'walkd', replaceme
   const [hint] = inlineGrammarFindings({ findings: [{ ...finding(original, replacement), category, passageId: passage.id, start, end: start + original.length }] }, passage);
   return { state: state.apply(state.tr.setMeta(aiGrammarKey, [hint])), hint, passage };
 }
+
+test('a saved Ignore follows only the corrected words across edits, a fresh check and a document reload', () => {
+  const phrase = 'They was here.';
+  let state = stateFor([paragraph(phrase), paragraph(phrase)]);
+  const first = publishFinding(state, 0, phrase, 'They were here.');
+  state = first.state.apply(ignoreAIGrammarTransaction(first.state, first.hint, 'en-US'));
+  assert.equal(state.doc.firstChild.textContent, phrase);
+  assert.deepEqual(state.doc.firstChild.content.content.filter(node => node.marks.length).map(node => node.text), ['was']);
+  const target = (index, original, replacement) => publishFinding(state, index, original, replacement).hint;
+  const visible = hints => withoutDismissedAIHints(state.doc, hints, 'en-US');
+  const independent = target(0, 'here', 'there'), duplicate = target(1, 'was', 'were');
+  assert.deepEqual(visible([target(0, 'was', 'are'), independent, duplicate]), [independent, duplicate]);
+  assert.equal(undo(state, tr => { state = state.apply(tr); }), true);
+  assert.equal(visible([target(0, 'was', 'were')]).length, 1);
+  assert.equal(redo(state, tr => { state = state.apply(tr); }), true);
+  state = state.apply(state.tr.insertText('Yesterday ', 1).insertText(' still', 19));
+  state = stateFor(state.doc.toJSON().content);
+  assert.deepEqual(visible([target(0, 'was still', 'were still')]), []);
+  const edited = target(0, 'was', 'were');
+  state = state.apply(state.tr.insertText('waz', edited.from, edited.to));
+  assert.equal(visible([target(0, 'waz', 'were')]).length, 1);
+});
+
+test('independent insertions remain available beside ignored wording and a correction can cross the private mark', () => {
+  const marked = publishFinding(stateFor([paragraph('She walk fast.')]), 0, 'walk', 'walks');
+  let state = marked.state.apply(ignoreAIGrammarTransaction(marked.state, marked.hint, 'en-US'));
+  const comma = publishFinding(state, 0, 'walk fast', 'walk, fast');
+  assert.deepEqual(withoutDismissedAIHints(state.doc, [comma.hint], 'en-US'), [comma.hint]);
+  state = comma.state.apply(ignoreAIGrammarTransaction(comma.state, comma.hint, 'en-US'));
+  assert.deepEqual(withoutDismissedAIHints(state.doc, [comma.hint, marked.hint], 'en-US'), []);
+  const replacement = publishFinding(state, 0, 'walk fast', 'ran');
+  assert.equal(replacement.state.apply(aiGrammarTransaction(replacement.state, replacement.hint)).doc.textContent, 'She ran.');
+});
+
+test('Ignore saves under track changes, validates as editable data, and leaves publication content and native fingerprints intact', () => {
+  let state = stateFor([paragraph('She walkd home.', [{ type: 'italic' }, { type: 'commentAnchor', attrs: { id: 'existing' } }])]);
+  const project = { format: 'wraiter', version: 1, id: 'example', title: 'Draft', chapters: [{ id: 'one', title: '', content: state.doc.toJSON() }] };
+  state = state.apply(state.tr.setMeta(trackModeKey, true));
+  const { hint, state: checked } = publishFinding(state);
+  state = checked.apply(ignoreAIGrammarTransaction(checked, hint, 'en-US'));
+  const content = state.doc.toJSON(), saved = { ...project, chapters: [{ ...project.chapters[0], content }] };
+  assert.ok(JSON.stringify(content).includes('aiGrammarIgnore'));
+  assert.equal(JSON.stringify(content).includes('trackedChange'), false);
+  core.validateProject(saved);
+  assert.equal(documentFiles.contentHash(saved), documentFiles.contentHash(project));
+  assert.deepEqual(stripPrivateAnchors(content, true), project.chapters[0].content);
+  assert.equal(blockMarkup(stripPrivateAnchors(content), 'md'), '*She walkd home.*\n\n');
+  assert.equal(JSON.stringify(stripPrivateAnchors(content)).includes('commentAnchor'), false);
+  const invalid = structuredClone(saved);
+  invalid.chapters[0].content.content[0].content[1].marks.find(mark => mark.type === 'aiGrammarIgnore').attrs.key = 'invalid';
+  assert.throws(() => core.validateProject(invalid), /dismissal/);
+});
 
 test('chapter collection checks existing short paragraphs and sentence chunks without moving the selection', () => {
   const long = 'A useful sentence in a long paragraph. '.repeat(180), giant = 'x'.repeat(4100) + '. A short valid sentence.';

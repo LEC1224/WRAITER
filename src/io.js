@@ -11,7 +11,7 @@ import { addStructure, readStructure, loadOfficePackage } from './formats/packag
 import { formatLosses } from './formats/losses.js';
 import { chatDocument, chatFormats } from './formats/chat.js';
 import { deviantArtDocument } from './formats/deviantart.js';
-import { stripCommentAnchors } from '../electron/comments.mjs';
+import { stripPrivateAnchors } from '../electron/private-anchors.mjs';
 import { acceptTrackedJSON } from '../electron/tracked-changes.mjs';
 import { prepareDocxRevisions, restoreDocxRevisions, restoreDocxComments } from './docx-revisions.js';
 import { imageDimensions } from './document-ux.js';
@@ -659,7 +659,7 @@ export async function importDocument(payload, extensions) {
 }
 
 function publicationProject(source) {
-  const project = { ...source, chapters: source.chapters.map(chapter => ({ ...chapter, content: stripCommentAnchors(acceptTrackedJSON(chapter.content)) })) };
+  const project = { ...source, chapters: source.chapters.map(chapter => ({ ...chapter, content: stripPrivateAnchors(acceptTrackedJSON(chapter.content)) })) };
   delete project.comments;
   return project;
 }
@@ -828,7 +828,7 @@ export async function exportPayload(source, format, extensions, options = {}) {
   const exportedScope = exportScope(source, options);
   const retainChanges = ['docx', 'odt'].includes(format) && options.includeTrackedChanges;
   const retainComments = ['docx', 'odt'].includes(format) && (options.includeComments || options.nativeSave);
-  const scoped = retainChanges || retainComments ? { ...exportedScope, chapters: exportedScope.chapters.map(chapter => ({ ...chapter, content: (retainComments ? value => value : stripCommentAnchors)(retainChanges ? chapter.content : acceptTrackedJSON(chapter.content)) })) } : publicationProject(exportedScope), titles = titleOptions(options);
+  const scoped = retainChanges || retainComments ? { ...exportedScope, chapters: exportedScope.chapters.map(chapter => ({ ...chapter, content: stripPrivateAnchors(retainChanges ? chapter.content : acceptTrackedJSON(chapter.content), retainComments) })) } : publicationProject(exportedScope), titles = titleOptions(options);
   const project = options.includeContents && ['pdf', 'docx', 'odt'].includes(format) && options.scope !== 'selection' ? withExportContents(scoped, titles) : scoped;
   const lossWarnings = formatLosses(project, format);
   if (format === 'deviantart') {

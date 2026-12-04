@@ -13,7 +13,7 @@ const suites = {
   agent: { description: 'Writing agents, context and applying edits', units: /^(agent-|ai-editor|ai-output|editorial-|references|writing-agent|web-ai|continuation)/,
     desktop: ['editorial-ui', 'continuation-ui'] },
   grammar: { description: 'Dictionaries, offline engines and proofreading', units: /grammar|dictionary|dictionaries|proofreading|thesaurus/,
-    desktop: ['offline-grammar-ui', 'grammar-exception-ui', 'offline-grammar-dialects-ui', 'neural-grammar-shutdown-ui'] },
+    desktop: ['offline-grammar-ui', 'grammar-exception-ui', 'offline-grammar-dialects-ui', 'neural-grammar-shutdown-ui', 'ai-grammar-ignore-ui'] },
   formats: { description: 'Office round trips, document formats and export', units: /^(native-|schema-compatibility|export-|image-|deviantart-|highlight-appearance|comments|notes|tracked-changes)/,
     desktop: ['native-save-errors-ui', 'image-import-ui', 'pdf-export'], browser: ['formats-interoperability'] },
   settings: { description: 'Preferences, shortcuts, appearance and setup', units: /^(connection-settings|desktop-backend|color-palettes|local-discovery|local-models|model-visibility|onboarding|workspace-layout)/,

@@ -1,4 +1,5 @@
 import { documentExtensions } from '../electron/editor-schema.mjs';
+import { withoutAIGrammarIgnore } from '../electron/ai-grammar-ignore.mjs';
 import React, { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { EditorContent, useEditor } from '@tiptap/react';
 import { Fragment, Slice, Mark } from '@tiptap/pm/model';
@@ -23,7 +24,7 @@ export const extensions = [...documentExtensions, Placeholder.configure({ placeh
 function withoutCommentAnchors(slice) {
   const clean = node => {
     if (node.isText && node.marks.some(mark => mark.type.name === 'trackedChange' && mark.attrs.kind === 'delete')) return null;
-    const marks = node.marks.filter(mark => !['commentAnchor', 'trackedChange'].includes(mark.type.name));
+    const marks = node.marks.filter(mark => !['commentAnchor', 'trackedChange', 'aiGrammarIgnore'].includes(mark.type.name));
     return (node.isLeaf ? node : node.copy(Fragment.fromArray(Array.from({ length: node.childCount }, (_, index) => clean(node.child(index))).filter(Boolean)))).mark(marks);
   };
   return new Slice(Fragment.fromArray(Array.from({ length: slice.content.childCount }, (_, index) => clean(slice.content.child(index))).filter(Boolean)), slice.openStart, slice.openEnd);
@@ -154,8 +155,9 @@ export default function ManuscriptEditor({ chapter, prefs, tracking, layoutSigna
         let firstMarks = null, uniform = true;
         if (change.remove) view.state.doc.nodesBetween(from - change.remove, from, node => {
           if (!node.isText) return;
-          if (firstMarks === null) firstMarks = node.marks;
-          else if (!Mark.sameSet(firstMarks, node.marks)) uniform = false;
+          const marks = withoutAIGrammarIgnore(node.marks);
+          if (firstMarks === null) firstMarks = marks;
+          else if (!Mark.sameSet(firstMarks, marks)) uniform = false;
         });
         if (!uniform) return false;
         const tr = view.state.tr.insertText(change.text, from - change.remove, to);

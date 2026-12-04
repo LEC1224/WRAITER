@@ -8,6 +8,7 @@ import Highlight from '@tiptap/extension-highlight';
 import Image from '@tiptap/extension-image';
 import { TableKit } from '@tiptap/extension-table';
 import { CommentAnchor } from './comments.mjs';
+import { AIGrammarIgnore } from './ai-grammar-ignore.mjs';
 import { Note } from './notes.mjs';
 import { parseTabStops } from '../src/tabs.js';
 import { styleIdValid } from '../src/named-styles.js';
@@ -38,7 +39,7 @@ const ReadableBackgroundColor = BackgroundColor.extend({
 // Code removes visual character formatting, while private comment anchors must
 // survive that change and must also be usable on passages already written as code.
 const CommentSafeCode = Code.extend({ excludes: 'bold italic underline strike code link textStyle highlight superscript subscript' });
-const CommentSafeCodeBlock = CodeBlock.extend({ marks: 'commentAnchor' });
+const CommentSafeCodeBlock = CodeBlock.extend({ marks: 'commentAnchor aiGrammarIgnore' });
 const Superscript = Mark.create({ name: 'superscript', excludes: 'subscript', parseHTML: () => [{ tag: 'sup' }, { style: 'vertical-align=super' }], renderHTML: ({ HTMLAttributes }) => ['sup', mergeAttributes(HTMLAttributes), 0] });
 const Subscript = Mark.create({ name: 'subscript', excludes: 'superscript', parseHTML: () => [{ tag: 'sub' }, { style: 'vertical-align=sub' }], renderHTML: ({ HTMLAttributes }) => ['sub', mergeAttributes(HTMLAttributes), 0] });
 const NamedCharacterStyle = Mark.create({ name: 'namedStyle', addAttributes() { return { id: { default: null, parseHTML: el => el.getAttribute('data-character-style'), renderHTML: attrs => styleIdValid(attrs.id) ? { 'data-character-style': attrs.id } : {} } }; }, parseHTML: () => [{ tag: 'span[data-character-style]', getAttrs: el => styleIdValid(el.getAttribute('data-character-style')) ? null : false }], renderHTML: ({ HTMLAttributes }) => ['span', mergeAttributes(HTMLAttributes), 0] });
@@ -82,6 +83,6 @@ export const documentExtensions = [
   CommentSafeCode, CommentSafeCodeBlock, Superscript, Subscript, NamedCharacterStyle,
   TextStyleKit.configure({ backgroundColor: false }), ReadableBackgroundColor, TextAlign.configure({ types: ['heading', 'paragraph'] }),
   ReadableHighlight.configure({ multicolor: true }), PositionedImage.configure({ allowBase64: true }),
-  TableKit.configure({ table: { resizable: true } }), CellAppearance, ParagraphFormat, CommentAnchor, TrackedChange, Note
+  TableKit.configure({ table: { resizable: true } }), CellAppearance, ParagraphFormat, CommentAnchor, TrackedChange, Note, AIGrammarIgnore
 ];
 export const editorialSchema = getSchema(documentExtensions);

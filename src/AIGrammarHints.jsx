@@ -106,7 +106,7 @@ export default function AIGrammarHints({ grammar, editor }) {
       <div className="ai-grammar-popover-heading"><strong><Sparkles size={14} />{suggestionTitle}</strong><button type="button" className="icon-button" aria-label="Close suggestion" onClick={grammar.close} title="Close this suggestion without changing the text."><X size={14} /></button></div>
       <p className="ai-grammar-change"><del>{selected.original}</del> → <ins>{selected.replacement || '(remove)'}</ins></p>
       <p>{selected.reason || 'The AI flagged this passage without giving a reason.'}</p><small>Review the suggestion; AI can make mistakes.</small>
-      <div className="ai-grammar-actions"><button type="button" className="secondary-button" onClick={grammar.ignore} title="Dismiss this hint while keeping your wording.">Ignore</button><button type="button" className="primary-button" onClick={grammar.apply} title="Replace the marked text with this correction. You can undo it.">Apply suggestion</button></div>
+      <div className="ai-grammar-actions"><button type="button" className="secondary-button" onClick={grammar.ignore} title="Remember this wording at this spot when you reopen the manuscript.">Ignore</button><button type="button" className="primary-button" onClick={grammar.apply} title="Replace the marked text with this correction. You can undo it.">Apply suggestion</button></div>
     </div>}
   </>;
 }

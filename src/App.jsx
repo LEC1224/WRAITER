@@ -75,7 +75,7 @@ import LocalGrammarDialog from './LocalGrammarDialog.jsx';
 import PersonalDictionary from './PersonalDictionary.jsx';
 import useInlineGrammar from './useInlineGrammar.js';
 import AIGrammarHints from './AIGrammarHints.jsx';
-import { aiHintKind, grammarCorrectionTransaction, grammarHintForMenu, grammarMenuPreview } from './ai-grammar.js';
+import { aiHintKind, grammarCorrectionTransaction, grammarHintForMenu, grammarMenuPreview, ignoredAIGrammarHint } from './ai-grammar.js';
 import { grammarKey, localGrammarHintForMenu } from './local-grammar.js';
 import { addPersonalWord } from './offline-grammar-client.js';
 import { addGrammarException } from './personal-grammar-exceptions.js';
@@ -1425,7 +1425,7 @@ export default function App({ ContextMenu }) {
       catch { history = recordProjectChange(historyRef.current, before, next, { label: 'Edit chapter', chapterId: activeId }); }
       next.historySequence = history.sequence; projectRef.current = next; publishHistory(history); setProject(next);
     } catch (error) { projectRef.current = next; setProject(next); setSaveError(errorText(error)); notify(errorText(error)); }
-    if (!transaction.getMeta('assistAccept')) scheduleContinuous();
+    if (!transaction.getMeta('assistAccept') && !transaction.getMeta(ignoredAIGrammarHint)) scheduleContinuous();
   }
   function onEditorSelection() {
     const current = editorRef.current;

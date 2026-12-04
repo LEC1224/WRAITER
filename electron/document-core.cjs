@@ -15,7 +15,7 @@ const children = {
   table: new Set(['tableRow']), tableRow: new Set(['tableCell', 'tableHeader']), tableCell: blocks, tableHeader: blocks
 };
 const leaves = new Set(['text', 'hardBreak', 'horizontalRule', 'image', 'note']);
-const marks = new Set(['bold', 'italic', 'underline', 'strike', 'code', 'link', 'textStyle', 'highlight', 'superscript', 'subscript', 'commentAnchor', 'trackedChange', 'namedStyle']);
+const marks = new Set(['bold', 'italic', 'underline', 'strike', 'code', 'link', 'textStyle', 'highlight', 'superscript', 'subscript', 'commentAnchor', 'trackedChange', 'namedStyle', 'aiGrammarIgnore']);
 const commentIdPattern = /^[A-Za-z0-9_-]{1,200}$/;
 function validateAttrs(attrs) {
   if (attrs == null) return;
@@ -48,6 +48,7 @@ function validateContent(doc, budget) {
       for (const mark of node.marks) {
         if (!object(mark) || !marks.has(mark.type)) invalid('Unsupported text mark.');
         validateAttrs(mark.attrs);
+        if (mark.type === 'aiGrammarIgnore' && (!object(mark.attrs) || typeof mark.attrs.key !== 'string' || !/^[a-f0-9]{64}$/.test(mark.attrs.key) || Object.keys(mark.attrs).some(key => key !== 'key'))) invalid('Invalid AI grammar dismissal.');
         if (mark.type === 'commentAnchor' && (!object(mark.attrs) || typeof mark.attrs.id !== 'string' || !commentIdPattern.test(mark.attrs.id) || Object.keys(mark.attrs).some(key => key !== 'id'))) invalid('Invalid comment anchor.');
         if (mark.type === 'namedStyle' && (!object(mark.attrs) || typeof mark.attrs.id !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(mark.attrs.id) || Object.keys(mark.attrs).some(key => key !== 'id'))) invalid('Invalid character style reference.');
         if (mark.type === 'trackedChange' && (!object(mark.attrs) || !commentIdPattern.test(mark.attrs.id || '') || !['insert', 'delete'].includes(mark.attrs.kind) || typeof mark.attrs.author !== 'string' || mark.attrs.author.length > 200 || typeof mark.attrs.date !== 'string' || mark.attrs.date.length > 100 || Object.keys(mark.attrs).some(key => !['id', 'kind', 'author', 'date'].includes(key)))) invalid('Invalid tracked change.');
