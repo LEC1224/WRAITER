@@ -7,6 +7,11 @@ const request = () => ({ id: 'hint-1', projectId: 'project', scope: 'selection',
 
 test('AI grammar is off by default, validated, and persists through settings merge', () => {
   assert.equal(defaults.aiGrammar, false);
+  assert.equal(mergeSettings(defaults, { aiGrammar: true }).aiGrammarLevel, 'normal', 'Profiles predating sensitivity start at Normal');
+  for (const level of ['freedom', 'leasured', 'normal', 'strict', 'locked']) {
+    assert.equal(mergeSettings(defaults, { aiGrammarLevel: level }).aiGrammarLevel, level);
+  }
+  assert.throws(() => validateSettings({ aiGrammarLevel: 'unlisted' }), /sensitivity/);
   assert.equal(defaults.localGrammar, true);
   assert.equal(mergeSettings(defaults, { localGrammar: false }).localGrammar, false, 'An explicit local-grammar opt-out is preserved');
   assert.equal(mergeSettings(defaults, { aiGrammar: true }).aiGrammar, true);
@@ -51,6 +56,56 @@ test('inline proofreading uses a conservative prompt and independent output budg
   assert.ok(!JSON.stringify(seen.prompt).includes('PRIVATE') && !JSON.stringify(seen.prompt).includes('SECRET'));
   const controller = new AbortController(); controller.abort();
   await assert.rejects(runInlineProofread(providers, {}, 'key', input, controller.signal), { name: 'AbortError' });
+});
+
+test('all five levels guide the model and filter noncompliant replies before resolving overlaps', async () => {
+  const text = 'Élvren saw sectn. four. The lanterns was dim. They came form afar. She sat in the train. We did a decision.';
+  const edits = [
+    [text, text.replace('Élvren', 'Elven'), 'spelling', 'definite'],
+    ['sectn.', 'section', 'spelling', 'definite'],
+    ['The lanterns was dim.', 'The lights were faint.', 'phrasing', 'optional'],
+    ['was', 'were', 'agreement-tense', 'definite'],
+    ['form', 'from', 'wrong-word-typo', 'likely'],
+    ['in', 'on', 'grammar', 'likely'],
+    ['did a decision', 'made a decision', 'phrasing', 'likely']
+  ];
+  const findings = edits.map(([original, replacement, category, severity]) => ({
+    passageId: 'p', original, replacement, category, severity, start: text.indexOf(original)
+  }));
+  const cases = [
+    ['freedom', 'Freedom writing', ['was']],
+    ['leasured', 'Leasured', ['was', 'form']],
+    ['normal', 'Normal', ['Élvren', 'sectn.', 'was', 'form', 'in']],
+    ['strict', 'Strict', ['Élvren', 'sectn.', 'was', 'form', 'in']],
+    ['locked', 'Locked', ['Élvren', 'sectn.', 'was', 'form', 'in', 'did a decision']]
+  ];
+  for (const [level, label, expected] of cases) {
+    const providers = { async generateStructured(_settings, _key, prompt, _signal, schema) {
+      assert.ok(prompt.system.includes('Sensitivity: ' + label + '.'));
+      const { category, severity } = schema.properties.findings.items.properties;
+      assert.equal(category.enum.includes('phrasing'), level === 'locked');
+      assert.equal(severity.enum.includes('likely'), level !== 'freedom');
+      return JSON.stringify({ findings });
+    } };
+    const result = await runInlineProofread(providers, { aiGrammarLevel: level }, '', { ...request(), passages: [{ id: 'p', text }] });
+    assert.deepEqual(result.findings.map(item => item.original), expected, label);
+  }
+});
+
+test('relaxed spelling decisions use the exact occurrence and distinguish abbreviations from sentence endings', async () => {
+  const text = '🙂 Kær-Ven met O’Varr at gry. seven. See sectq. 3, then q.v. Arin. He wrote gry. She found a mistak.';
+  const edits = [
+    ['Kær-Ven', 'Kær Ven', 'spelling'], ['O’Varr', 'O’varr', 'capitalization'],
+    ['gry', 'grey', 'spelling'], ['sectq', 'section', 'spelling'], ['q.v.', 'q.v', 'punctuation'],
+    ['gry', 'grey', 'spelling', text.lastIndexOf('gry')], ['mistak', 'mistake', 'spelling']
+  ];
+  const findings = edits.map(([original, replacement, category, start = text.indexOf(original)]) =>
+    ({ original, replacement, category, start, passageId: 'p', severity: 'definite' }));
+  for (const level of ['freedom', 'leasured']) {
+    const result = await runInlineProofread({ generateStructured: async () => JSON.stringify({ findings }) },
+      { aiGrammarLevel: level }, '', { ...request(), passages: [{ id: 'p', text }] });
+    assert.deepEqual(result.findings.map(item => item.start), [text.lastIndexOf('gry'), text.indexOf('mistak')]);
+  }
 });
 
 test('inline reservation never preempts another request, and cancellation is scoped', async () => {

@@ -11,6 +11,7 @@ import { createBrowserGrammar } from './browser-grammar.js';
 
 import { connectionTasks, credentialChanges } from '../connection-settings.js';
 import { migrateSmartPunctuation, typingReplacementDefaults } from '../settings-catalog.js';
+import { getInlineGrammarLevel } from '../inline-grammar-levels.js';
 
 const TASKS = connectionTasks.map(([id]) => id);
 const PROVIDERS = new Set(['openai', 'anthropic', 'compatible']);
@@ -33,6 +34,7 @@ export function createBrowserAdapter({ user, vaultKey, sessionTag = getRequestSe
   if (!vaultKey) throw new Error('Unlock your documents before opening the editor.');
   const request = (path, options = {}) => accountRequest(path, { ...options, expectedUser: user.id, expectedSession: sessionTag });
   let prefs = { ...defaults, ...typingReplacementDefaults, ...migrateSmartPunctuation(settings), setupComplete: true, tutorialComplete: true, distribution: 'web' };
+  prefs.aiGrammarLevel = getInlineGrammarLevel(prefs.aiGrammarLevel).id;
   if (!PROVIDERS.has(prefs.provider)) prefs = { ...prefs, provider: 'openai', baseUrl: defaults.baseUrl, model: '', enabled: false, taskProfiles: {} };
   let activeId = null, order = [], commands = new Set(), cancelled = new Map(), pendingOpen = new Map(), saveCurrent = null;
   const entries = new Map(), keys = new Map();

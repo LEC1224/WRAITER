@@ -1,3 +1,4 @@
+const { acceptsInlineFinding, unchangedAffixes } = require('../src/inline-grammar-levels.js');
 const SEVERITIES = ['definite', 'likely', 'optional'];
 const CATEGORIES = [
   'spelling',
@@ -130,10 +131,7 @@ const wholeWord = new RegExp('^(?:' + spellingWords.source + ')$', 'u');
 // whole word whose replacement produces exactly the same edit, before wider
 // quotes can hide independent findings as overlaps.
 function pinpointSpelling(text, start, original, replacement) {
-  const common = Math.min(original.length, replacement.length);
-  let prefix = 0, suffix = 0;
-  while (prefix < common && original[prefix] === replacement[prefix]) prefix++;
-  while (suffix < common - prefix && original.at(-1 - suffix) === replacement.at(-1 - suffix)) suffix++;
+  const { prefix, suffix } = unchangedAffixes(original, replacement);
   const from = start + prefix, to = start + original.length - suffix;
   for (const word of text.matchAll(spellingWords)) {
     if (word.index > from) break;
@@ -145,7 +143,7 @@ function pinpointSpelling(text, start, original, replacement) {
   return { start, original, replacement };
 }
 
-function parseProofreadResult(raw, input, { strictLocation = false, errorsOnly = false } = {}) {
+function parseProofreadResult(raw, input, { inlineLevel } = {}) {
   const request = validateProofreadRequest(input), parsed = parseJSON(raw);
   if (!object(parsed) || !Array.isArray(parsed.findings) || parsed.findings.length > 500) throw new Error('The proofreading model returned an invalid findings list.');
   const passages = new Map(request.passages.map(passage => [passage.id, passage]));
@@ -154,18 +152,18 @@ function parseProofreadResult(raw, input, { strictLocation = false, errorsOnly =
     if (!object(value)) continue;
     const passage = passages.get(value.passageId);
     const severity = normalizeSeverity(value.severity), category = normalizeCategory(value.category);
-    if (errorsOnly && (severity === 'optional' || category === 'phrasing' || category === 'consistency')) continue;
     if (!passage || !severity || !category || typeof value.original !== 'string' || !value.original || value.original.length > 4000 || typeof value.replacement !== 'string' || value.replacement.length > 4000 || /\0/.test(value.replacement)) continue;
-    if (errorsOnly && /[\r\n]/.test(value.replacement)) continue;
-    const start = locateOriginal(passage.text, value.original, value.start, value.occurrence, strictLocation, value.context);
+    if (inlineLevel && /[\r\n]/.test(value.replacement)) continue;
+    const start = locateOriginal(passage.text, value.original, value.start, value.occurrence, !!inlineLevel, value.context);
     if (start < 0 || value.replacement === value.original) continue;
     const reason = typeof value.reason === 'string' ? value.reason.trim().slice(0, 800) : '';
-    const edit = errorsOnly && (category === 'spelling' || category === 'wrong-word-typo')
+    const edit = inlineLevel && (category === 'spelling' || category === 'wrong-word-typo')
       ? pinpointSpelling(passage.text, start, value.original, value.replacement)
       : { start, original: value.original, replacement: value.replacement };
-    const issue = errorsOnly && Number.isInteger(value.issue) && value.issue >= 1 && value.issue <= 48 ? value.issue : undefined;
-    candidates.push({ passageId: passage.id, ...edit, end: edit.start + edit.original.length, severity, category, reason, order: passage.order,
-      ...(issue !== undefined && { issue }) });
+    const issue = inlineLevel && Number.isInteger(value.issue) && value.issue >= 1 && value.issue <= 48 ? value.issue : undefined;
+    const finding = { passageId: passage.id, ...edit, end: edit.start + edit.original.length, severity, category, reason, order: passage.order,
+      ...(issue !== undefined && { issue }) };
+    if (!inlineLevel || acceptsInlineFinding(inlineLevel, finding, passage.text)) candidates.push(finding);
   }
   const rank = { definite: 0, likely: 1, optional: 2 };
   candidates.sort((a, b) => a.order - b.order || a.start - b.start || rank[a.severity] - rank[b.severity] || (a.end - a.start) - (b.end - b.start));

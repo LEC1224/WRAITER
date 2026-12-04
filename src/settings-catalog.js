@@ -43,6 +43,7 @@ const entries = [
   ['grammar', 'englishGrammarPack', 'Enhanced English grammar', 'download offline model sentence context browser storage', 'web'],
   ['grammar', 'dictionary', 'Personal dictionary', 'ignore allow exceptions add words spelling'],
   ['grammar', 'aiGrammar', 'AI grammar hints', 'proofreading inline underlines model'],
+  ['grammar', 'aiGrammarLevel', 'AI grammar sensitivity', 'aggressiveness strictness inline hints freedom writing leasured normal strict locked names abbreviations'],
   ['language', 'language', 'Default document language', 'spelling locale English Swedish new manuscript'],
   ['language', 'nativeLanguage', 'Native language', 'selection translate translation'],
   ['ai', 'enabled', 'Enable AI writing assistance', 'turn on off suggestions'],

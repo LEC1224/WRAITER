@@ -1,11 +1,12 @@
 const { hash, DEFAULT_SUGGESTION_COUNTS } = require('./core.cjs');
 const { connectionTasks } = require('../src/connection-settings.js');
 const { migrateSmartPunctuation, numericSettings, typingReplacementDefaults } = require('../src/settings-catalog.js');
+const { defaultInlineGrammarLevel, inlineGrammarLevels } = require('../src/inline-grammar-levels.js');
 const TASKS = connectionTasks.map(([id]) => id);
 const PROVIDERS = ['ollama', 'openai', 'anthropic', 'compatible', 'codex', 'claude', 'local'];
 const { defaultHotkeys } = require('../src/keyboard-defaults.js');
 const DEFAULT_HOTKEYS = defaultHotkeys(process.platform === 'darwin');
-const defaults = { logCleanupEnabled: true, logRetentionMonths: 1, logNativeCrashDumps: false, tutorialSession: null, setupComplete: false, tutorialComplete: false, setupMode: 'simple', claudePath: '', provider: 'codex', baseUrl: 'http://localhost:11434', model: '', codexPath: '', enabled: false, continuous: false, predictionWords: 35, translationSuggestions: DEFAULT_SUGGESTION_COUNTS.translation, correctionSuggestions: DEFAULT_SUGGESTION_COUNTS.correction, rephraseSuggestions: DEFAULT_SUGGESTION_COUNTS.rephrase, contextWords: 2000, tokenCap: 512, temperature: 0.7, allowReasoning: false, ollamaMode: 'auto', startup: 'restore', pageMode: 'continuous', showRowNumbers: false, showPageNumbers: false, showParagraphNumbers: false, theme: 'paper', font: 'Georgia', fontSize: 19, lineHeight: 1.8, measure: 720, zoom: 100, spellcheck: true, showFormattingMarks: false, localGrammar: true, aiGrammar: false, ...typingReplacementDefaults, substitutions: [], goal: 500, language: 'en-US', nativeLanguage: '', taskProfiles: {}, hiddenModels: {}, hotkeys: DEFAULT_HOTKEYS };
+const defaults = { logCleanupEnabled: true, logRetentionMonths: 1, logNativeCrashDumps: false, tutorialSession: null, setupComplete: false, tutorialComplete: false, setupMode: 'simple', claudePath: '', provider: 'codex', baseUrl: 'http://localhost:11434', model: '', codexPath: '', enabled: false, continuous: false, predictionWords: 35, translationSuggestions: DEFAULT_SUGGESTION_COUNTS.translation, correctionSuggestions: DEFAULT_SUGGESTION_COUNTS.correction, rephraseSuggestions: DEFAULT_SUGGESTION_COUNTS.rephrase, contextWords: 2000, tokenCap: 512, temperature: 0.7, allowReasoning: false, ollamaMode: 'auto', startup: 'restore', pageMode: 'continuous', showRowNumbers: false, showPageNumbers: false, showParagraphNumbers: false, theme: 'paper', font: 'Georgia', fontSize: 19, lineHeight: 1.8, measure: 720, zoom: 100, spellcheck: true, showFormattingMarks: false, localGrammar: true, aiGrammar: false, aiGrammarLevel: defaultInlineGrammarLevel, ...typingReplacementDefaults, substitutions: [], goal: 500, language: 'en-US', nativeLanguage: '', taskProfiles: {}, hiddenModels: {}, hotkeys: DEFAULT_HOTKEYS };
 const object = value => value && typeof value === 'object' && !Array.isArray(value);
 const profileKeys = ['provider', 'baseUrl', 'model', 'codexPath', 'claudePath'];
 function validateProfile(profile) {
@@ -30,6 +31,7 @@ function validateSettings(update) {
   if (!object(update)) throw new Error('Invalid preferences.');
   if ('setupMode' in update && !['simple', 'advanced'].includes(update.setupMode)) throw new Error('Choose simple or advanced setup.');
   const allowed = Object.fromEntries(Object.entries(migrateSmartPunctuation(update)).filter(([key]) => Object.hasOwn(defaults, key)));
+  if ('aiGrammarLevel' in allowed && !inlineGrammarLevels.some(level => level.id === allowed.aiGrammarLevel)) throw new Error('Choose a listed AI grammar sensitivity level.');
   if ('tutorialSession' in allowed) allowed.tutorialSession = require('./tutorial-state.cjs').validateTutorial(allowed.tutorialSession);
   if ('pageMode' in allowed && !['continuous', 'pages'].includes(allowed.pageMode)) throw new Error('Choose continuous view or divided pages.');
   if ('startup' in allowed && !['restore', 'new'].includes(allowed.startup)) throw new Error('Choose whether to restore projects or start a new project.');

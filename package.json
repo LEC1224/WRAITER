@@ -151,6 +151,7 @@
       "src/document-commands.js",
       "src/editor-context-menu.js",
       "src/settings-catalog.js",
+      "src/inline-grammar-levels.js",
       "src/grammar-dismissal.js",
       "src/grammar-model.js",
       "src/grammar-model-coverage.js",

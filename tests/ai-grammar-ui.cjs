@@ -11,13 +11,15 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
   const profile = await fs.mkdtemp(path.join(output, 'ai-grammar-ui-'));
   const now = new Date().toISOString();
   const linkedSentence = 'I did not went home on the night';
+  const sensitivityText = 'Élvren saw sectn. four. They walkd home. We did a decision.';
   const project = { format: 'wraiter', version: 1, id: 'grammar-ui', title: 'Private title', language: 'en-US', documentStyle: { fontFamily: 'Cambria', fontSize: 12, lineHeight: 1.5 }, notes: 'Private notes', style: '', references: [], snapshots: [], comments: [{ id: 'c1', chapterId: 'first', text: 'Private comment', quote: 'walkd', createdAt: now, updatedAt: now, resolved: false }], chapters: [
     { id: 'first', title: 'First', content: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'She ' }, { type: 'text', text: 'walkd', marks: [{ type: 'italic' }, { type: 'commentAnchor', attrs: { id: 'c1' } }] }, { type: 'text', text: ' home.' }] }] } },
     { id: 'second', title: 'Second', content: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'A quiet morning.' }] }] } },
     { id: 'third', title: 'Third', content: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'They ' }, { type: 'text', text: 'walk', marks: [{ type: 'italic' }] }, { type: 'text', text: 'd daily.' }] }] } },
     { id: 'fourth', title: 'Fourth', content: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'The the lmap blinked..' }] }] } },
     { id: 'fifth', title: 'Fifth', content: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Neither the handwritten notes in the blue folder nor the letter on the desk were legible.' }] }] } },
-    { id: 'sixth', title: 'Sixth', content: { type: 'doc', content: Array.from({ length: 2 }, () => ({ type: 'paragraph', content: [{ type: 'text', text: linkedSentence }] })) } }
+    { id: 'sixth', title: 'Sixth', content: { type: 'doc', content: Array.from({ length: 2 }, () => ({ type: 'paragraph', content: [{ type: 'text', text: linkedSentence }] })) } },
+    { id: 'seventh', title: 'Seventh', content: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: sensitivityText }] }] } }
   ] };
   let requests = 0, promptLog = [], releaseRecheck;
   const server = http.createServer(async (req, res) => {
@@ -31,6 +33,11 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
     const passages = JSON.parse(prompt.slice(prompt.indexOf(marker) + marker.length)); requests++; promptLog.push(prompt);
     const findings = [];
     for (const passage of passages) {
+      if (passage.text === sensitivityText) {
+        for (const [original, replacement, category] of [['Élvren', 'Elven', 'spelling'], ['sectn.', 'section', 'spelling'], ['did a decision', 'made a decision', 'phrasing']]) {
+          findings.push({ passageId: passage.id, start: passage.text.indexOf(original), original, replacement, category, severity: 'definite' });
+        }
+      }
       if (passage.text === linkedSentence) {
         for (const [original, replacement] of [['did', ''], ['went', 'go'], ['on', 'in']]) {
           findings.push({ passageId: passage.id, start: passage.text.indexOf(original), original, replacement, category: 'grammar', severity: 'definite' });
@@ -229,12 +236,49 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
     await second.filter({ hasText: /^did$/ }).click();
     await popover.getByRole('button', { name: 'Ignore' }).click();
     assert.deepEqual(await second.allTextContents(), ['went', 'on'], 'Ignoring one alternative leaves the other available');
+    await page.getByRole('button', { name: /Seventh/ }).first().click(); await editor.click();
+    await hint.filter({ hasText: 'Élvren' }).waitFor();
+    // Overlapping local spelling decorations can split one AI underline into two DOM spans.
+    const hintTexts = () => hint.evaluateAll(marks => {
+      const byId = new Map();
+      for (const mark of marks) {
+        const id = mark.dataset.aiGrammarId;
+        byId.set(id, (byId.get(id) || '') + mark.textContent);
+      }
+      return [...byId.values()];
+    });
+    assert.deepEqual(await hintTexts(), ['Élvren', 'sectn.', 'walkd']);
+    await command('settings-grammar');
+    const settings = page.getByRole('dialog', { name: 'Settings' });
+    const slider = settings.getByRole('slider', { name: 'AI grammar sensitivity' });
+    assert.equal(await slider.getAttribute('aria-valuetext'), 'Normal');
+    const descriptions = new Set();
+    const levels = ['Freedom writing', 'Leasured', 'Normal', 'Strict', 'Locked'];
+    for (const [index, label] of levels.entries()) {
+      await slider.press(index === 0 ? 'Home' : 'ArrowRight');
+      assert.equal(await slider.getAttribute('aria-valuetext'), label);
+      const help = await settings.locator('#grammar-sensitivity-help').innerText();
+      assert.ok(help.length > 0); descriptions.add(help);
+    }
+    assert.equal(descriptions.size, 5);
+    await settings.getByRole('button', { name: 'Save settings' }).click();
+    await editor.locator('.ai-grammar-hint[aria-description*="made a decision"]').first().waitFor();
+    assert.deepEqual(await hintTexts(), ['Élvren', 'sectn.', 'walkd', 'did a decision']);
+    await command('settings-grammar');
+    assert.equal(await slider.getAttribute('aria-valuetext'), 'Locked');
+    await slider.press('Home'); await slider.press('ArrowRight');
+    await settings.getByRole('button', { name: 'Save settings' }).click();
+    await hint.filter({ hasText: 'Élvren' }).waitFor({ state: 'hidden' });
+    await hint.filter({ hasText: 'walkd' }).waitFor(); await waitForChecks();
+    assert.deepEqual(await hintTexts(), ['walkd']);
+    assert.equal(await editor.innerText(), sensitivityText);
+    assert.equal(JSON.parse(await fs.readFile(path.join(profile, 'settings.json'), 'utf8')).aiGrammarLevel, 'leasured');
     await page.getByRole('button', { name: /Fourth/ }).first().click(); await editor.click(); await hint.filter({ hasText: 'lmap' }).hover({ timeout: 12000 }); await tip.waitFor();
     await setEnabled(false); await tip.waitFor({ state: 'hidden' }); assert.equal(await hint.count(), 0);
     const atOptOut = requests; await editor.locator('.local-grammar-hint').first().hover(); await pause(500);
     assert.equal(await tip.count(), 0, 'A classic hint must not open the AI preview when AI grammar is off'); assert.equal(requests, atOptOut);
     assert.equal(quickFix(await menuAt(localHint)), undefined, 'Disabling AI grammar also removes its context actions');
-    assert.deepEqual(errors, []); console.log('AI grammar hover and click review, native mouse and keyboard suggestions, targeted deletion, undo, formatting and comments, opt-out, cached requests and stale action protection passed.');
+    assert.deepEqual(errors, []); console.log('AI grammar review, correction, formatting, opt-out, sensitivity slider, persisted levels, refreshed underlines and stale action protection passed.');
   } catch (error) {
     const state = await app?.windows()[0]?.evaluate(() => {
       const ed = document.querySelector('.manuscript')?.editor;

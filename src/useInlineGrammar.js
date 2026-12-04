@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Mapping } from '@tiptap/pm/transform';
 import { aiGrammarKey, appliedAIGrammarHint, inlineGrammarPassages, inlineGrammarFindings, mapGrammarHint, aiGrammarTransaction, outsideCheckedPassages, touchesGrammarIssue } from './ai-grammar.js';
 import { readParsedDocument } from './document-cache.js';
+import { defaultInlineGrammarLevel } from './inline-grammar-levels.js';
 
 const errorText = error => String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 const hintKey = h => JSON.stringify([h.from, h.to, h.original, h.replacement]);
@@ -27,6 +28,7 @@ export default function useInlineGrammar({ editor, api, prefs, projectId, chapte
   const runtime = useRef(null), cache = useRef(new Map()), ignored = useRef(new Map()), checkedScope = useRef(null);
   const latest = useRef({ chapters, paused }); latest.current = { chapters, paused };
   const signature = JSON.stringify([prefs.provider, prefs.baseUrl, prefs.model, prefs.codexPath, prefs.claudePath, prefs.taskProfiles?.proofread]);
+  const level = prefs.aiGrammarLevel ?? defaultInlineGrammarLevel;
   const enabled = !!prefs.aiGrammar && !!prefs.enabled;
   useEffect(() => {
     setSelected(null);
@@ -35,7 +37,7 @@ export default function useInlineGrammar({ editor, api, prefs, projectId, chapte
     const binding = editor.storage.wraiterContext;
     if (binding && (binding.projectId !== projectId || binding.chapterId !== chapterId)) return;
     let timer, timerAt = 0, active, disposed = false, failures = 0, nextAttempt = 0, currentBatches = 0, progress = { checked: 0, total: 0 };
-    const scope = JSON.stringify([projectId, language, signature]);
+    const scope = JSON.stringify([projectId, language, signature, level]);
     if (checkedScope.current?.scope !== scope) checkedScope.current = { scope, completed: new Set() };
     const completed = checkedScope.current.completed, shown = new Set(), contextKeys = new Map(), passageKeys = new WeakMap();
     const decoded = new WeakMap();
@@ -43,7 +45,7 @@ export default function useInlineGrammar({ editor, api, prefs, projectId, chapte
     let lastState = editor.state, lastActivePassages = new Set();
     const live = () => aiGrammarKey.getState(editor.state)?.hints || [];
     const contextKey = id => {
-      if (!contextKeys.has(id)) contextKeys.set(id, JSON.stringify([projectId, id, language, signature]));
+      if (!contextKeys.has(id)) contextKeys.set(id, JSON.stringify([scope, id]));
       return contextKeys.get(id);
     };
     const keyFor = (id, passage) => {
@@ -58,7 +60,7 @@ export default function useInlineGrammar({ editor, api, prefs, projectId, chapte
       if (entry) { completed.add(key); if (id === chapterId) shown.add(key); }
       return id === chapterId ? shown.has(key) : completed.has(key);
     };
-    const ignoredKey = contextKey(chapterId);
+    const ignoredKey = JSON.stringify([projectId, chapterId, language, signature]);
     const savedDismissals = ignored.current.get(ignoredKey);
     if (savedDismissals?.doc.eq(editor.state.doc)) savedDismissals.doc = editor.state.doc;
     const notice = (kind, message) => {
@@ -111,7 +113,7 @@ export default function useInlineGrammar({ editor, api, prefs, projectId, chapte
       if (!findings.length) return [];
       const saved = decoded.get(passage);
       if (saved?.findings === findings) return saved.hints;
-      const hints = inlineGrammarFindings({ findings: findings.map(item => ({ ...item, passageId: passage.id })) }, passage);
+      const hints = inlineGrammarFindings({ findings: findings.map(item => ({ ...item, passageId: passage.id })) }, passage, level);
       decoded.set(passage, { findings, hints });
       return hints;
     }
@@ -294,7 +296,7 @@ export default function useInlineGrammar({ editor, api, prefs, projectId, chapte
       cancel(); disposed = true; runtime.current = null; editor.off('transaction', transaction);
       if (!editor.isDestroyed && live().length) editor.view.dispatch(editor.state.tr.setMeta(aiGrammarKey, []).setMeta('addToHistory', false));
     };
-  }, [editor, api, enabled, projectId, chapterId, language, signature]);
+  }, [editor, api, enabled, projectId, chapterId, language, signature, level]);
   useEffect(() => { runtime.current?.pause(); }, [paused]);
   useEffect(() => { runtime.current?.schedule(); }, [chapters]);
   function actOnHint(selected, action) {

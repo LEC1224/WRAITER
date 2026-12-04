@@ -7,6 +7,7 @@ import LocalModels from './LocalModels.jsx';
 import PersonalDictionary from './PersonalDictionary.jsx';
 import SettingsNavigation from './SettingsNavigation.jsx';
 import GrammarPackSettings from './GrammarPackSettings.jsx';
+import { getInlineGrammarLevel, inlineGrammarLevels } from './inline-grammar-levels.js';
 import { availableSettingsSections, numberIssue, numericSettings, typingReplacements } from './settings-catalog.js';
 import { connectionTasks as TASKS, settingsDraftChanges } from './connection-settings.js';
 import './settings.css';
@@ -26,6 +27,7 @@ export default function Settings({ initialTab, initialTask, prefs, updatePrefs, 
   const [tab, setTab] = useState(sections.some(section => section.id === initialTab) ? initialTab : 'general');
   const [draft, setDraft] = useState(() => ({ logCleanupEnabled: true, logRetentionMonths: 1, logNativeCrashDumps: false, translationSuggestions: 3, correctionSuggestions: 1, rephraseSuggestions: 3, ...prefs, taskProfiles: Object.fromEntries(TASKS.map(([task]) => [task, profileFor(prefs, task)])), hotkeys: { ...DEFAULT_HOTKEYS, ...(prefs.hotkeys || {}) } }));
   const [appliedDraft, setAppliedDraft] = useState(draft);
+  const grammarLevel = getInlineGrammarLevel(draft.aiGrammarLevel);
   const [logStatus, setLogStatus] = useState(null);
   useLoggedSurface('settings', tab);
   useEffect(() => {
@@ -220,6 +222,15 @@ export default function Settings({ initialTab, initialTask, prefs, updatePrefs, 
         <button id="setting-dictionary" type="button" className="secondary-button" onClick={() => setDictionaryOpen(true)}>Dictionary…</button>
         {api.grammarPack && <GrammarPackSettings pack={api.grammarPack}/>}
         <label className="check-label"><input id="setting-aiGrammar" type="checkbox" checked={!!draft.aiGrammar} onChange={event => set('aiGrammar', event.target.checked)} />AI grammar hints while typing</label>
+        <div className="grammar-sensitivity">
+          <div><label htmlFor="setting-aiGrammarLevel">AI grammar sensitivity</label><strong>{grammarLevel.label}</strong></div>
+          <input id="setting-aiGrammarLevel" type="range" min={0} max={inlineGrammarLevels.length - 1} step={1}
+            list="grammar-sensitivity-stops" value={inlineGrammarLevels.indexOf(grammarLevel)} aria-valuetext={grammarLevel.label}
+            aria-describedby="grammar-sensitivity-help" onChange={event => set('aiGrammarLevel', inlineGrammarLevels[event.target.valueAsNumber].id)} />
+          <datalist id="grammar-sensitivity-stops">{inlineGrammarLevels.map((level, index) => <option key={level.id} value={index} />)}</datalist>
+          <div className="grammar-sensitivity-scale" aria-hidden="true"><span>Fewer hints</span><span>More hints</span></div>
+          <p className="small-muted" id="grammar-sensitivity-help">{grammarLevel.description}</p>
+        </div>
         <p className="small-muted"><strong>AI-heavy:</strong> Checks the text on your screen first and scans the rest of the manuscript in the background, including pasted text and chapters you have not opened. Edits are queued after about half a second. These checks can use many requests and tokens. Cloud providers may charge or use your allowance, {isWeb ? 'through your own API account.' : 'and local models use your computer’s resources.'}</p>
         <p className="small-muted">Uses your proofreading connection. Only manuscript passages are sent, without notes, comments, reference material or chapter titles. Unchanged results are reused. Suggestions never change text automatically; turn this off to stop background checks.</p>
         <p className="small-muted">AI hints use a broken wave, red for spelling and blue for grammar. Hover for the explanation or click to apply or ignore the suggestion. Enable AI and choose a model under Connections → Proofreading review.</p>

@@ -7,6 +7,7 @@ import { Mark } from '@tiptap/pm/model';
 import { diffChars } from 'diff';
 import { suggestText, trackModeKey } from './tracked-editor.js';
 import { updateHintDecorations } from './grammar-decorations.js';
+import { acceptsInlineFinding, defaultInlineGrammarLevel, protectsInlineNames } from './inline-grammar-levels.js';
 
 export const aiGrammarKey = new PluginKey('aiGrammar');
 export const appliedAIGrammarHint = new PluginKey('appliedAIGrammarHint');
@@ -259,18 +260,18 @@ export function inlineGrammarPassage(state, { forCache = false } = {}) {
   return { id: 'active-paragraph', chapterTitle: '', paragraph: 1, text, from: $from.start(), to: $from.end() };
 }
 
-const categories = new Set(['grammar', 'spelling', 'punctuation', 'wrong-word-typo', 'wrong-word-meaning', 'agreement-tense', 'capitalization']);
 let findingSequence = 0;
-export function inlineGrammarFindings(result, passage) {
+export function inlineGrammarFindings(result, passage, level = defaultInlineGrammarLevel) {
   if (!result?.findings?.length) return [];
   const hints = [];
   let sentences;
   for (const item of result?.findings || []) {
-    if (item.passageId !== passage.id || !['definite', 'likely'].includes(item.severity) || !categories.has(item.category)) continue;
+    if (item.passageId !== passage.id) continue;
     if (!Number.isInteger(item.start) || !Number.isInteger(item.end) || item.start < 0 || item.end <= item.start || item.end > passage.text.length) continue;
     if (typeof item.original !== 'string' || passage.text.slice(item.start, item.end) !== item.original || typeof item.replacement !== 'string' || item.replacement.length > 4000 || /[\r\n\0]/.test(item.replacement) || item.original === item.replacement) continue;
-    if (hints.some(hint => passage.from + item.start < hint.to && passage.from + item.end > hint.from)) continue;
-    const word = item.category === 'spelling' && spellingWord(passage.text, item.start, item.end, passage.from);
+    if (!acceptsInlineFinding(level, item, passage.text) || hints.some(hint => passage.from + item.start < hint.to && passage.from + item.end > hint.from)) continue;
+    // At the two gentlest levels, surrounding punctuation can turn a typo into an abbreviation.
+    const word = item.category === 'spelling' && !protectsInlineNames(level) && spellingWord(passage.text, item.start, item.end, passage.from);
     const related = Array.isArray(item.related) && item.related.length < 48 && item.related.every(peer => {
       if (!Number.isInteger(peer?.offset) || typeof peer.original !== 'string' || !peer.original) return false;
       const start = item.start + peer.offset;
