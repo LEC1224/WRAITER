@@ -13,7 +13,7 @@ import { acceptsInlineFinding, defaultInlineGrammarLevel, protectsInlineNames, u
 import { withoutAIGrammarIgnore } from '../electron/ai-grammar-ignore.mjs';
 
 export const aiGrammarKey = new PluginKey('aiGrammar');
-export const appliedAIGrammarHint = new PluginKey('appliedAIGrammarHint');
+export const appliedGrammarHint = new PluginKey('appliedGrammarHint');
 export const ignoredAIGrammarHint = new PluginKey('ignoredAIGrammarHint');
 
 // Passages are non-overlapping and ordered by document position. Keep only
@@ -318,7 +318,7 @@ function mapRelated(hint, tr, mappedStart, blocks) {
 // A result is attached to its original occurrence, never found again by text search.
 export function mapGrammarHint(hint, tr, blocks) {
   if (!hint || !tr.docChanged) return hint;
-  const applied = tr.getMeta?.(appliedAIGrammarHint);
+  const applied = tr.getMeta?.(appliedGrammarHint);
   if (applied && touchesGrammarIssue(hint, applied.ranges)) return null;
   const context = hint.context || grammarContext(tr.before, hint.from, hint.to);
   if (!context) return null;
@@ -448,14 +448,15 @@ export function grammarMenuPreview({ original, replacement }) {
 
 export function aiGrammarTransaction(state, hint) {
   if (!hint || !aiGrammarKey.getState(state)?.hints.includes(hint) || hint.to > state.doc.content.size || state.doc.textBetween(hint.from, hint.to, '', '\n') !== hint.original) throw new Error('This passage changed. Wait for a fresh grammar check.');
-  return grammarCorrectionTransaction(state, hint, `Apply AI ${aiHintKind(hint.category)} hint`).setMeta(appliedAIGrammarHint,
-    { ranges: issueRanges(hint), issueCheck: hint.related && hint.issueCheck });
+  return grammarCorrectionTransaction(state, hint, `Apply AI ${aiHintKind(hint.category)} hint`);
 }
 
 // Both local and AI suggestions must preserve marks, comments, tracked edits
 // and exact source positions. Neither checker may replace stale text.
 export function grammarCorrectionTransaction(state, hint, label = 'Apply local grammar hint') {
   if (!hint || typeof hint.original !== 'string' || typeof hint.replacement !== 'string' || hint.from < 0 || hint.to <= hint.from || hint.to > state.doc.content.size || state.doc.textBetween(hint.from, hint.to, '', '\n') !== hint.original) throw new Error('This passage changed. Wait for a fresh grammar check.');
+  const finish = tr => closeHistory(tr).setMeta('historyLabel', label).setMeta(appliedGrammarHint,
+    { ranges: issueRanges(hint), issueCheck: hint.related && hint.issueCheck });
   const uniformMarks = (from, to) => {
     let marks;
     state.doc.nodesBetween(from, to, node => {
@@ -477,7 +478,7 @@ export function grammarCorrectionTransaction(state, hint, label = 'Apply local g
       transaction.removeMark(hint.to, hint.to + hint.replacement.length);
       for (const mark of [...marks, revision]) transaction.addMark(hint.to, hint.to + hint.replacement.length, mark);
     }
-    return closeHistory(transaction).setMeta('historyLabel', label);
+    return finish(transaction);
   }
   // Keep unchanged characters in their original runs. Refuse an individual
   // changed span that crosses a formatting/comment boundary instead of moving
@@ -504,5 +505,5 @@ export function grammarCorrectionTransaction(state, hint, label = 'Apply local g
   }
   const tr = state.tr;
   for (const edit of edits.reverse()) tr.replaceWith(edit.from, edit.to, edit.text ? state.schema.text(edit.text, edit.marks) : []);
-  return closeHistory(tr).setMeta('historyLabel', label);
+  return finish(tr);
 }

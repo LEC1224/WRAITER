@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Mapping } from '@tiptap/pm/transform';
-import { aiGrammarKey, appliedAIGrammarHint, inlineGrammarPassages, inlineGrammarFindings, mapGrammarHint, aiGrammarTransaction, ignoreAIGrammarTransaction, withoutDismissedAIHints, outsideCheckedPassages, touchesGrammarIssue } from './ai-grammar.js';
+import { aiGrammarKey, appliedGrammarHint, inlineGrammarPassages, inlineGrammarFindings, mapGrammarHint, aiGrammarTransaction, ignoreAIGrammarTransaction, withoutDismissedAIHints, outsideCheckedPassages, touchesGrammarIssue } from './ai-grammar.js';
 import { readParsedDocument } from './document-cache.js';
 import { defaultInlineGrammarLevel } from './inline-grammar-levels.js';
 
@@ -247,7 +247,7 @@ export default function useInlineGrammar({ editor, api, prefs, projectId, chapte
         if (!tr.docChanged) continue;
         // Keep only position maps, rather than every intermediate document.
         if (active?.source.id === chapterId) {
-          const applied = tr.getMeta(appliedAIGrammarHint);
+          const applied = tr.getMeta(appliedGrammarHint);
           if (applied) {
             // Some fixes only add text beside the original. A reply for the
             // older document must not offer that same occurrence again.

@@ -25,6 +25,7 @@ async function until(check, message) {
   const seed = path.join(profile, 'Draft.txt'), file = path.join(profile, 'Repeated passages.odt');
   await fs.writeFile(seed, [sentence, sentence, typoSentence].join('\n\n'));
   let wideQuotes = false;
+  const recheck = Promise.withResolvers();
   const checked = [], errors = [];
   const server = http.createServer(async (req, res) => {
     res.setHeader('content-type', 'application/json');
@@ -52,6 +53,7 @@ async function until(check, message) {
       findings.push({ passageId: id, start: text.indexOf(original), original,
         replacement: original.replace(verb, wideQuotes ? 'are' : 'were'), severity: 'definite', category: 'agreement-tense' });
     }
+    if (passages.some(p => p.text === corrected)) await recheck.promise;
     res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ findings }) } }] }));
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -111,6 +113,8 @@ async function until(check, message) {
 
     const example = () => editor.locator('p').filter({ hasText: 'Despite having suspected' });
     const subject = () => hints(example()).filter({ hasText: 'having suspected' });
+    const verb = hints(example()).filter({ hasText: /^was$/ });
+    const verbId = await verb.getAttribute('data-ai-grammar-id');
     await subject().click();
     await page.getByRole('button', { name: 'Ignore', exact: true }).click();
     await subject().waitFor({ state: 'hidden' });
@@ -124,6 +128,13 @@ async function until(check, message) {
       return true;
     }), 'The spelling menu did not offer camouflage.');
     await until(() => checked.includes(corrected), 'Correcting the spelling did not trigger a fresh AI check.');
+    assert.deepEqual(await hints(example()).allTextContents(), ['was'], 'The independent verb must stay underlined while the fresh check is pending.');
+    assert.equal(await verb.getAttribute('data-ai-grammar-id'), verbId);
+    await verb.click();
+    const review = page.getByRole('dialog', { name: 'AI grammar suggestion' });
+    assert.equal(await review.locator('ins').innerText(), 'were');
+    await review.getByRole('button', { name: 'Close suggestion' }).click();
+    recheck.resolve();
     await ready();
     assert.deepEqual(await hints(example()).allTextContents(), ['was'], 'Correcting camouflage must not revive the dismissed subject insertion.');
 
@@ -149,6 +160,7 @@ async function until(check, message) {
     assert.deepEqual(errors, []);
     console.log('Ignore survives same-sentence edits, different model quotes, native save and a full restart. Undo, redo, duplicate occurrences and changed wording passed.');
   } finally {
+    recheck.resolve();
     await app?.close().catch(() => {});
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve));
   }
