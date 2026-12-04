@@ -7,7 +7,7 @@ const { providerFixture } = require('./social-provider-fixture.cjs');
 const service = process.env.WRAITER_CLOUD_TEST_ROOT || path.resolve(__dirname, '../cloud');
 const { createApplication } = require(path.join(service, 'server.cjs'));
 const auth = require(path.join(service, 'auth.cjs'));
-const { challenge } = require(path.join(service, 'social-providers.cjs'));
+const { challenge, providers } = require(path.join(service, 'social-providers.cjs'));
 const { browserLogin } = require('../electron/social-login.cjs');
 
 async function setup(t) {
@@ -35,16 +35,27 @@ async function setup(t) {
   }
   return { store, mail, provider, browser, begin };
 }
-test('all four providers create accounts, confirm contact ownership and return to the same identity', async t => {
+test('the alternate GitHub callback shares the primary registration unless its own complete pair is configured', () => {
+  const alternate = { alternate: true, origin: 'https://other.example.test' };
+  const shared = { WRAITER_GITHUB_CLIENT_ID: 'shared', WRAITER_GITHUB_CLIENT_SECRET: 'first' };
+  const override = { ...shared, WRAITER_ALIAS_GITHUB_CLIENT_ID: 'other' };
+  assert.equal(providers(shared).config('github', alternate).client, 'shared');
+  assert.equal(providers(override).config('github', alternate), null);
+  const github = providers({ ...override, WRAITER_ALIAS_GITHUB_CLIENT_SECRET: 'second' }).config('github', alternate);
+  assert.deepEqual(github, { id: 'github', client: 'other', secret: 'second', redirect: alternate.origin + '/api/social/callback/github' });
+  assert.equal(providers({ WRAITER_MICROSOFT_CLIENT_ID: 'old', WRAITER_MICROSOFT_CLIENT_SECRET: 'unused' }).config('microsoft', alternate), null);
+});
+test('all three providers create accounts, confirm contact ownership and return to the same identity', async t => {
   const { store, mail, browser, begin } = await setup(t);
-  assert.deepEqual((await browser()('/api/social/providers')).providers.map(p => p.id), ['google','microsoft','facebook','github']);
-  for (const id of ['google','microsoft','facebook','github']) {
+  assert.deepEqual((await browser()('/api/social/providers')).providers.map(p => p.id), ['google','facebook','github']);
+  for (const id of ['google','facebook','github']) {
     const b = browser(), step = await begin(b,id);
     let code;
-    if (['microsoft','facebook'].includes(id)) {
+    if (id === 'facebook') {
       assert.equal(step.stage, 'email');
       assert.equal((await b('/api/social/finish', {})).status,400);
-      assert.equal((await b('/api/social/email', { email:step.email })).status,200);
+      assert.equal(step.email, '');
+      assert.equal((await b('/api/social/email', { email: 'facebook@gmail.com' })).status,200);
       assert.equal(mail.at(-1).kind,'social-code'); code = mail.at(-1).value;
       assert.equal((await b('/api/social/finish', { code:'00000000' })).status,400);
     } else assert.equal(step.stage,'ready');
@@ -85,7 +96,7 @@ test('existing account links explicitly after authentication, can confirm, unlin
   assert.equal((await owner('/api/social/unlink',{provider:'google'})).status,200);
   assert.equal((await b('/api/auth/me')).status,401);
   assert.equal((await owner('/api/auth/me')).user.id,user.id);
-  const claimed = browser(); await begin(claimed,'microsoft',{email});
+  const claimed = browser(); await begin(claimed,'facebook',{email});
   assert.equal((await claimed('/api/social/email',{email})).status,200);
   assert.equal((await claimed('/api/social/finish',{ code:mail.at(-1).value })).status,409);
   assert.equal((await claimed('/api/auth/me')).status,401);
@@ -121,7 +132,7 @@ test('browser binding, signature, nonce, issuer, audience, session change and co
   assert.equal((await b(callback)).location,'/social/complete');
   assert.match((await b(callback)).location,/expired/);
   await b('/api/social/finish',{});
-  for (const [id, fields] of [['google',{badSignature:true}],['google',{claims:{nonce:'different'}}],['microsoft',{claims:{iss:'https://example.test'}}],['google',{claims:{aud:'wrong-app'}}],['microsoft',{expiry:-1}],['facebook',{debug:{app_id:'wrong-app'}}]]) {
+  for (const [id, fields] of [['google',{badSignature:true}],['google',{claims:{nonce:'different'}}],['google',{claims:{iss:'https://example.test'}}],['google',{claims:{aud:'wrong-app'}}],['google',{expiry:-1}],['facebook',{debug:{app_id:'wrong-app'}}]]) {
     assert.equal((await begin(b,id,fields)).stage,'error');
   }
   await begin(b,'github',{},'link');

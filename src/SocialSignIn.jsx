@@ -1,10 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import './social-signin.css';
 import googleButton from '../assets/social-google.png';
-import microsoftButton from '../assets/social-microsoft.png';
 
-const names = { google: 'Google', microsoft: 'Microsoft', facebook: 'Facebook', github: 'GitHub' };
-const brandedButtons = { google: googleButton, microsoft: microsoftButton };
+const names = { google: 'Google', facebook: 'Facebook', github: 'GitHub' };
+const brandedButtons = { google: googleButton };
 
 export function SocialButtons({ actions, disabled, onSignedIn }) {
   const [options, setOptions] = useState([]), [pending, setPending] = useState(''), [error, setError] = useState('');
@@ -55,9 +54,9 @@ export function SignInMethods({ actions }) {
       {!data.fresh && !data.passwordless && <label>Current account password<input type="password" autoComplete="current-password" value={password} onChange={event => setPassword(event.target.value)}/><button type="button" className="secondary-button" disabled={busy || !password} onClick={() => run(() => actions.proof(password))}>Confirm password</button></label>}
       {[...new Set([...data.providers.map(p => p.id), ...data.linked])].map(id => {
         const linked = data.linked.includes(id), available = data.providers.some(p => p.id === id);
-        return <div className="social-method" key={id}><span>{names[id]}</span>
+        return <div className="social-method" key={id}><span>{names[id] || id}</span>
           {linked && available && <button type="button" className="secondary-button" disabled={busy} onClick={() => run(() => actions.start(id, 'reauth'))}>Confirm with {names[id]}</button>}
-          {linked ? <button type="button" className="secondary-button" disabled={busy || !data.fresh} onClick={() => run(() => actions.unlink(id))}>Disconnect {names[id]}</button>
+          {linked ? <button type="button" className="secondary-button" disabled={busy || !data.fresh} onClick={() => run(() => actions.unlink(id))}>Disconnect {names[id] || id}</button>
             : <button type="button" className="secondary-button" disabled={busy || !data.fresh} onClick={() => run(() => actions.start(id, 'link'))}>Connect {names[id]}</button>}
         </div>;
       })}

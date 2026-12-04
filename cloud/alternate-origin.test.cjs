@@ -88,7 +88,7 @@ test('social connections work across both hosts with separate browser cookies an
     assert.match(cookie, /^__Host-wraiter-social=/); assert.match(cookie, /; Secure/); assert.doesNotMatch(cookie, /Domain=/);
     const headers = { Cookie: cookie.split(';')[0] }, url = new URL(JSON.parse(start.text).url);
     assert.equal(url.searchParams.get('redirect_uri'), origin + '/api/social/callback/github');
-    assert.equal(url.searchParams.get('client_id'), origin === primary ? 'github-client' : 'alias_github-client');
+    assert.equal(url.searchParams.get('client_id'), 'github-client');
     const callback = new URL(social.authorize(url, fields));
     const other = origin === primary ? alternateHost : privateHost;
     assert.equal((await request(other, callback.pathname + callback.search, { headers })).headers.location, '/social/complete?expired');

@@ -25,7 +25,7 @@ Run `npm run verify` in the extracted directory before deploying. It starts a lo
 
 ## Enable social sign-in
 
-Register Google, Microsoft, Facebook and GitHub separately and add their credentials to the protected service environment. Desktop and web share the cloud callbacks. The setup guide includes both hostnames, the exact redirect paths, the environment variables and a release check. [Social sign-in setup](../cloud/ops/SOCIAL-SIGN-IN.md)
+Register Google, Facebook and GitHub separately and add their credentials to the protected service environment. Desktop and web share the cloud callbacks. The setup guide includes both hostnames, the exact redirect paths, the environment variables and a release check. [Social sign-in setup](../cloud/ops/SOCIAL-SIGN-IN.md)
 
 ## Roll out private document access
 

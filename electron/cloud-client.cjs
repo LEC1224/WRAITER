@@ -73,7 +73,7 @@ class CloudClient {
   }
   cancelSocial() { this.socialPending?.abort(new Error('Desktop sign-in cancelled.')); }
   async socialStart({ provider, intent = 'signin' }, serialize = action => action()) {
-    if (!['google', 'microsoft', 'facebook', 'github'].includes(provider) || !['signin','link','reauth'].includes(intent)) throw new Error('Choose an available sign-in method.');
+    if (!['google', 'facebook', 'github'].includes(provider) || !['signin','link','reauth'].includes(intent)) throw new Error('Choose an available sign-in method.');
     requireSecureStorage(this.safeStorage);
     this.cancelSocial();
     const controller = new AbortController(); this.socialPending = controller;

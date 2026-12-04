@@ -4,7 +4,7 @@
 
 Open [wraiter.lecani.se](https://wraiter.lecani.se), create an email account and confirm the email. Account passwords require at least 10 characters with letters and numbers. Capitals and symbols are optional.
 
-Sign in with your WRAITER email and password or choose an available Google, Microsoft, Facebook or GitHub button. The desktop app opens your browser and returns you to the Cloud library. A new account may ask for an email address and a WRAITER confirmation code.
+Sign in with your WRAITER email and password or choose an available Google, Facebook or GitHub button. The desktop app opens your browser and returns you to the Cloud library. A new account may ask for an email address and a WRAITER confirmation code.
 
 If you already use WRAITER, sign in the usual way first. Open **Sign-in methods** in web account options or the desktop Cloud library and choose **Connect** for each provider you want to use. If prompted, confirm your current sign-in first. The same connections work across both web hostnames and the desktop app wherever that provider is enabled.
 
