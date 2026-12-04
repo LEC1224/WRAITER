@@ -3,7 +3,7 @@ import { browserHistory, browserMerge, checkoutCheckpoint, readCheckpoint, saveC
 import { request as accountRequest, getRequestSession, download, filename } from './api.js';
 import { acceptedUpload, confirmRecovery, readRecovery } from './recovery.js';
 import { createDocumentSaves } from './document-saves.js';
-import { sealDocument, openGrammarDictionary, sealGrammarDictionary } from '../cloud-vault.js';
+import { sealDocument, storageIdFor, isUnencryptedKey, openGrammarDictionary, sealGrammarDictionary } from '../cloud-vault.js';
 import { grammarExceptionStore } from '../../electron/grammar-exceptions.mjs';
 import { updateWordList, validateNewWord } from '../../electron/personal-spelling.mjs';
 import { readCloudDocument } from './vault-client.js';
@@ -32,7 +32,7 @@ function cleanSettings(value) {
 }
 export function createBrowserAdapter({ user, vaultKey, sessionTag = getRequestSession(), settings = {}, onLibrary, onChanged, onError }) {
   if (!vaultKey) throw new Error('Unlock your documents before opening the editor.');
-  const request = (path, options = {}) => accountRequest(path, { ...options, expectedUser: user.id, expectedSession: sessionTag });
+  const request = (path, options = {}) => accountRequest(path, { ...options, storageId: storageIdFor(vaultKey), checkPlain: isUnencryptedKey(vaultKey), expectedUser: user.id, expectedSession: sessionTag });
   let prefs = { ...defaults, ...typingReplacementDefaults, ...migrateSmartPunctuation(settings), setupComplete: true, tutorialComplete: true, distribution: 'web' };
   prefs.aiGrammarLevel = getInlineGrammarLevel(prefs.aiGrammarLevel).id;
   if (!PROVIDERS.has(prefs.provider)) prefs = { ...prefs, provider: 'openai', baseUrl: defaults.baseUrl, model: '', enabled: false, taskProfiles: {} };

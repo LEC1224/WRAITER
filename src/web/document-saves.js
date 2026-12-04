@@ -1,4 +1,4 @@
-import { sealDocument, openDocument } from '../cloud-vault.js';
+import { sealDocument, openStoredDocument, storageIdFor } from '../cloud-vault.js';
 import { writeRecovery, markRecoveryUpload, confirmRecovery, acceptedUpload } from './recovery.js';
 
 function enqueue(queue, id, action) {
@@ -23,7 +23,7 @@ export function createDocumentSaves({ userId, getKey, request, onChanged }) {
     entry.pending = pending;
     draft.ready = enqueue(localWrites, project.id, async () => {
       const sealed = await sealDocument(key, userId, project.id, draft);
-      await writeRecovery(userId, project.id, { sealed, revision: entry.revision, cloudId: entry.cloudId, pending, writer, continuedIV: entry.continuedIV, upload: attempts.get(project.id) || entry.unconfirmedUpload });
+      await writeRecovery(userId, project.id, { sealed, storageId: storageIdFor(key), revision: entry.revision, cloudId: entry.cloudId, pending, writer, continuedIV: entry.continuedIV, upload: attempts.get(project.id) || entry.unconfirmedUpload });
       delete entry.continuedIV;
       if (pending) draft.sealed = sealed;
       else draft.journal = null;
@@ -52,7 +52,7 @@ export function createDocumentSaves({ userId, getKey, request, onChanged }) {
       return;
     }
     // Verify the actual ciphertext under this account before accepting a lost response.
-    await openDocument(key, userId, previous.cloudId, remote.sealed);
+    await openStoredDocument(key, userId, previous.cloudId, remote);
     const ack = acknowledge(entry, previous, remote.revision);
     if (draft.sealed.payload.iv === previous.draftIV) draft.ack = ack;
     else await confirmRecovery(userId, draft.project.id, ack);

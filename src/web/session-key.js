@@ -39,6 +39,20 @@ export async function recalledSessionKey(account, state) {
   if (record.sessionCacheTag !== account.sessionCacheTag || record.revision !== state.revision || record.fingerprint !== await fingerprint(state.vault) || record.key?.type !== 'secret' || record.key?.algorithm?.name !== 'AES-GCM') { await forgetSessionKey(account.user.id, record.sessionCacheTag); return null; }
   return record.key;
 }
+export async function recalledEarlierKey(account, current, previousVaults) {
+  const record = await transaction('readonly', (store, done) => {
+    const req = store.get(account.user.id); req.onsuccess = () => done(req.result);
+  });
+  if (!record || (record.version !== 3 && record.sessionCacheTag !== account.sessionCacheTag)) return null;
+  if (record.version === 3 && current.vault?.version === 3 && record.fingerprint === await fingerprint(current.vault.keyCheck)) return null;
+  for (const vault of await previousVaults()) {
+    if (record.version === 3 && vault.version !== 3) continue;
+    if (record.fingerprint !== await fingerprint(record.version === 3 ? vault.keyCheck : vault)) continue;
+    if (record.version !== 3) return record.key;
+    return crypto.subtle.unwrapKey('raw',record.wrapped,record.wrappingKey,'AES-KW','AES-GCM',true,['encrypt','decrypt']);
+  }
+  return null;
+}
 export function forgetSessionKey(userId, sessionCacheTag) {
   return transaction('readwrite', (store, done) => { const reading = store.get(userId); reading.onsuccess = () => { if (reading.result && (!sessionCacheTag || reading.result.sessionCacheTag === sessionCacheTag)) store.delete(userId); done(true); }; });
 }

@@ -1,6 +1,6 @@
 # WRAITER Cloud operations
 
-WRAITER Cloud serves the browser editor, account and mail flows, encrypted document library, and suggestion review. The server and browser build use the same release. The data directory contains the SQLite database, including account metadata, encrypted documents, key wrappers, sessions and any legacy records awaiting migration.
+WRAITER Cloud serves the browser editor, account and mail flows, cloud document library, and suggestion review. The server and browser build use the same release. The data directory contains the SQLite database, including account metadata, documents in the chosen storage format, private key wrappers, sessions and any legacy records awaiting migration.
 
 ## Run locally
 
@@ -28,6 +28,12 @@ Run `npm run verify` in the extracted directory before deploying. It starts a lo
 Deploy the matching cloud server and browser build on both hostnames before distributing the new desktop client. Both sites share each account's vault. Existing libraries keep their current format until the writer chooses **Document access → Upgrade document protection**. After upgrading, the writer needs a desktop or web client that supports private vaults. The upgrade also preserves access through any existing recovery key.
 
 Both hostnames must use the same running cloud service for cross-site device approval. It holds each encrypted approval in memory for up to five minutes. After a restart, the writer can request a new code. See the [privacy guide](PRIVACY.md) for what an upgrade means for older backups.
+
+## Optional unencrypted cloud storage
+
+Deploy the matching server and browser bundle for both hostnames before distributing the desktop update. An account's storage choice applies to both sites. Accounts that have changed storage mode require a client that understands that setting. Opted-out clients use a separate, server-readable transport key for document uploads. The service opens each upload and stores the title, project JSON and editing journal in plaintext in SQLite. Switching modes never sends a private vault key to the service. Protect the database and backups accordingly. Switching private encryption back on replaces the live plaintext and generates a new private key. Older backups and filesystem copies retain their original protection.
+
+Clients stage encrypted replacements one document at a time. The server verifies all source revisions and commits the library and storage setting in one transaction. Inactive staging expires after twenty minutes and a service restart clears it. Older wrapped private vault descriptors are retained so writers can recover outstanding browser drafts with their original credentials.
 
 ## Windows deployment example
 

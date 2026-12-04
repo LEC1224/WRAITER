@@ -1,16 +1,17 @@
-import { openDocument, openMetadata, sealDocument } from '../cloud-vault.js';
+import { openStoredDocument, storageIdFor, openMetadata, sealDocument } from '../cloud-vault.js';
 import { request, getRequestSession } from './api.js';
 import { listRecovery } from './recovery.js';
-const userRequest = (userId, sessionTag, path, options = {}) => request(path, { ...options, expectedUser: userId, expectedSession: sessionTag });
+const userRequest = (userId, key, sessionTag, path, options = {}) => request(path, { ...options, storageId: storageIdFor(key), expectedUser: userId, expectedSession: sessionTag });
 
 export async function readCloudDocument(userId, key, id, sessionTag = getRequestSession()) {
-  const detail = await userRequest(userId, sessionTag, `/api/documents/${encodeURIComponent(id)}`);
-  if (!detail.sealed) throw new Error('This document must be encrypted before it can be opened. Use Retry encryption in your library.');
-  return { ...detail, ...await openDocument(key, userId, id, detail.sealed) };
+  const detail = await userRequest(userId, key, sessionTag, `/api/documents/${encodeURIComponent(id)}`);
+  if (!detail.sealed && !detail.unencrypted) throw new Error('This document must be encrypted before it can be opened. Use Retry encryption in your library.');
+  return { ...detail, ...await openStoredDocument(key, userId, id, detail) };
 }
 
 async function openListing(userId, key, result) {
   const documents = await Promise.all(result.documents.map(async item => {
+    if (item.unencrypted) return item;
     if (item.legacy) return { ...item, title: item.title || 'Earlier unencrypted document' };
     try {
       if (!item.encrypted || !item.metadata) throw new Error('Document encryption is incomplete.');
@@ -21,19 +22,19 @@ async function openListing(userId, key, result) {
 }
 
 async function readListing(userId, key, sessionTag, migrate, onProgress) {
-  const list = () => userRequest(userId, sessionTag, '/api/documents');
+  const list = () => userRequest(userId, key, sessionTag, '/api/documents');
   const result = await list();
-  const legacy = migrate ? result.documents.filter(item => !item.encrypted) : [];
+  const legacy = migrate ? result.documents.filter(item => item.legacy) : [];
   const failures = [];
   for (let index = 0; index < legacy.length; index++) {
     onProgress(`Encrypting document ${index + 1} of ${legacy.length}…`);
     const item = legacy[index];
     try {
-      const detail = await userRequest(userId, sessionTag, `/api/documents/${encodeURIComponent(item.id)}`);
+      const detail = await userRequest(userId, key, sessionTag, `/api/documents/${encodeURIComponent(item.id)}`);
       if (detail.sealed) continue;
       if (!detail.project || !Array.isArray(detail.journal)) throw new Error('The older document or its history is invalid.');
       const sealed = await sealDocument(key, userId, item.id, { project: detail.project, journal: detail.journal });
-      await userRequest(userId, sessionTag, `/api/documents/${encodeURIComponent(item.id)}`, { method: 'PUT', body: { sealed, baseRevision: detail.revision } });
+      await userRequest(userId, key, sessionTag, `/api/documents/${encodeURIComponent(item.id)}`, { method: 'PUT', body: { sealed, baseRevision: detail.revision } });
     }
     catch (error) {
       if (error.code === 'ACCOUNT_CHANGED') throw error;

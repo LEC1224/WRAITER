@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { BookOpen, Cloud, Download, FileText, LoaderCircle, Plus, RefreshCw, Search, Settings2, Trash2, Upload } from 'lucide-react';
 import { download, filename, formatBytes } from './api.js';
 
@@ -26,7 +26,14 @@ function DocumentCard({ item, busy, onOpen, onRename, onDownload, onRemove }) {
   </article>;
 }
 
-function RecoveryDrafts({ records, onDiscard }) {
+function RecoveryDrafts({ records, onDiscard, onRecoverEarlier }) {
+  const [secret,setSecret] = useState(''), [status,setStatus] = useState(''), [working,setWorking] = useState(false);
+  async function recover(event) {
+    event.preventDefault(); setWorking(true); setStatus('');
+    try { setStatus(await onRecoverEarlier(secret)); setSecret(''); }
+    catch (error) { setStatus(error.message); }
+    finally { setWorking(false); }
+  }
   function downloadDraft(record) {
     const name = record.unreadable ? `${filename(record.project.id)} - stored recovery.json` : `${filename(record.project.title)} - recovery.wraiter`;
     download(JSON.stringify(record.unreadable ? record.raw : record.project, null, 2), name);
@@ -35,6 +42,9 @@ function RecoveryDrafts({ records, onDiscard }) {
   return <section className="web-recovery">
     <h3>Browser recovery drafts</h3>
     <p>These drafts have edits that were not confirmed by the cloud. Download a copy before reopening or replacing a cloud document.</p>
+    {onRecoverEarlier && records.some(record => record.unreadable) && <details><summary>Recover drafts from an earlier encryption setting</summary>
+      <form onSubmit={recover}><label>Earlier document passphrase or recovery key<input type="password" autoComplete="off" value={secret} onChange={event => setSecret(event.target.value)} required/></label>
+        <button disabled={working}>Recover browser drafts</button>{status && <p role="status">{status}</p>}</form></details>}
     {records.map(record => <div key={JSON.stringify(record.key)}>
       <span>{record.project.title}
         {record.unreadable && <small>Its stored record is preserved. Download it before discarding.</small>}
@@ -46,7 +56,7 @@ function RecoveryDrafts({ records, onDiscard }) {
   </section>;
 }
 
-export default function DocumentLibrary({ listing, recoveries, query, onQuery, busy, notice, exportProgress, onCancelExport,
+export default function DocumentLibrary({ unencrypted, onRecoverEarlier, listing, recoveries, query, onQuery, busy, notice, exportProgress, onCancelExport,
   onCreate, onImport, onRefresh, onExport, onOpen, onRename, onDownload, onRemove, onRetryEncryption, onDiscard }) {
   const documents = listing?.documents || [];
   const term = query.toLocaleLowerCase();
@@ -54,7 +64,7 @@ export default function DocumentLibrary({ listing, recoveries, query, onQuery, b
   const used = listing?.usedBytes || 0, quota = listing?.quotaBytes || 1e9;
   return <main className="web-library">
     <div className="web-library-heading">
-      <div><h1>Document library</h1><p>Documents are decrypted on this device.</p></div>
+      <div><h1>Document library</h1><p>{unencrypted ? 'Cloud encryption is off.' : 'Documents are decrypted on this device.'}</p></div>
       <button className="web-submit" disabled={busy} onClick={onCreate}><Plus size={18}/>New document</button>
     </div>
     {notice && <div className="web-message success" role="status">{notice}</div>}
@@ -66,7 +76,7 @@ export default function DocumentLibrary({ listing, recoveries, query, onQuery, b
       <button className="web-outline-button" onClick={onImport} disabled={busy}><Upload size={16}/>Import document</button>
       <button className="web-outline-button" onClick={onExport} disabled={busy || !documents.length}><Download size={16}/>Download library</button>
     </div>
-    <p className="web-export-note">Downloads decrypted documents for WRAITER desktop.</p>
+    <p className="web-export-note">Downloads a copy you can open in WRAITER desktop.</p>
     {exportProgress && <div className="web-export-progress" role="status">
       <span>{exportProgress}</span><button className="secondary-button" onClick={onCancelExport}>Cancel</button>
     </div>}
@@ -86,11 +96,11 @@ export default function DocumentLibrary({ listing, recoveries, query, onQuery, b
           <p>These documents remain read-only until encryption succeeds. Download or remove documents if your storage is full. Other documents remain available.</p>
           <button disabled={busy} onClick={onRetryEncryption}>Retry encryption</button>
         </section>}
-        <RecoveryDrafts records={recoveries} onDiscard={onDiscard}/>
+        <RecoveryDrafts records={recoveries} onDiscard={onDiscard} onRecoverEarlier={onRecoverEarlier}/>
       </section>
       <aside className="web-library-aside">
         <div className="web-storage-card">
-          <Cloud size={22}/><h3>Cloud storage</h3><p>Encrypted documents, titles and editing history count toward your storage limit.</p>
+          <Cloud size={22}/><h3>Cloud storage</h3><p>{unencrypted ? 'Your cloud documents are stored unencrypted on LEC1224’s server.' : 'Encrypted documents, titles and editing history count toward your storage limit.'}</p>
           <div className="web-quota-track"><span style={{ width: `${Math.min(100, used / quota * 100)}%` }}/></div>
           <div className="web-quota-label"><strong>{formatBytes(used)}</strong><span>of {formatBytes(quota)}</span></div>
           <small>Includes documents, conversations, references and saved checkpoints.</small>

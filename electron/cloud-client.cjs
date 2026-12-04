@@ -46,20 +46,20 @@ class CloudClient {
     await atomicWrite(this.filename, JSON.stringify({ version: 1, encrypted: this.safeStorage.encryptString(JSON.stringify(state)).toString('base64') }));
     this.state = state;
   }
-  async request(route, { method = 'GET', body, anonymous = false, expectedUserId, expectedToken } = {}) {
+  async request(route, { method = 'GET', body, anonymous = false, expectedUserId, expectedToken, storageId } = {}) {
     const state = anonymous ? null : await this.load();
     if (!anonymous && !state?.token) throw new Error('Sign in to your WRAITER cloud account first.');
     if (expectedUserId && state?.userId !== expectedUserId) throw new Error('Your cloud account changed. Sign in and unlock its document vault again.');
     if (expectedToken && state?.token !== expectedToken) throw new Error('Your cloud sign-in changed. Try again from its current session.');
     const response = await this.fetch(CLOUD_ORIGIN + route, {
       method, redirect: 'error', signal: AbortSignal.timeout(120000),
-      headers: { 'X-Wraiter-Request': '1', 'X-Wraiter-Vault-Version': '3', ...(body ? { 'Content-Type': 'application/json' } : {}), ...(state?.token ? { Authorization: `Bearer ${state.token}` } : {}), ...(expectedUserId ? { 'X-Wraiter-User': expectedUserId } : {}) },
+      headers: { 'X-Wraiter-Request': '1', 'X-Wraiter-Vault-Version': '3', 'X-Wraiter-Storage-Version': '1', ...(storageId && { 'X-Wraiter-Storage': storageId }), ...(body ? { 'Content-Type': 'application/json' } : {}), ...(state?.token ? { Authorization: `Bearer ${state.token}` } : {}), ...(expectedUserId ? { 'X-Wraiter-User': expectedUserId } : {}) },
       ...(body ? { body: JSON.stringify(body) } : {})
     });
     const result = await response.json().catch(() => ({}));
     if (!response.ok) {
       if (response.status === 401 && !anonymous && this.state?.token === state.token) await this.lockVault(true);
-      const error = new Error(response.status === 409 && route.startsWith('/api/documents') ? 'This cloud document changed on another device. Open its current cloud copy, or upload this draft as a new document to preserve both.' : String(result.error || result.message || `Cloud request failed (${response.status}).`));
+      const error = new Error(response.status === 409 && result.code !== 'STORAGE_CONFLICT' && route.startsWith('/api/documents') ? 'This cloud document changed on another device. Open its current cloud copy, or upload this draft as a new document to preserve both.' : String(result.error || result.message || `Cloud request failed (${response.status}).`));
       error.code = response.status; throw error;
     }
     return result;
@@ -93,6 +93,11 @@ class CloudClient {
     const fingerprint = result.vault && digest(JSON.stringify(result.vault));
     const identity = vaultIdentity(result.vault);
     if (this.vaultKey && (this.vaultUserId !== state.userId || this.vaultFingerprint !== identity)) this.clearUnlocked();
+    if (!this.vaultKey && result.vault?.version === 4) {
+      const key = await (await vaultCrypto).openUnencryptedStorage(result.vault);
+      await this.sameAccount(state);
+      this.vaultKey = key; this.vaultUserId = state.userId; this.vaultFingerprint = identity;
+    }
     const cache = state.keyCache;
     const remembered = result.vault?.version === 3 && cache?.privateVault === identity;
     if (!this.vaultKey && cache?.userId === state.userId && (remembered || (cache.session === digest(state.token) && cache.vault === fingerprint))) {
@@ -111,7 +116,7 @@ class CloudClient {
       await this.sameAccount(state);
       const access = new VaultAccess({
         userId: state.userId, state: result, matchesPassword: this.matchesPassword,
-        request: (route, options) => this.request(route, { ...options, expectedUserId: state.userId, expectedToken: state.token }),
+        request: (route, options) => this.request(route, { storageId: access.state.storageId, ...options, expectedUserId: state.userId, expectedToken: state.token }),
         isCurrent: () => this.access === access && this.state?.token === state.token,
         getKey: () => this.vaultKey,
         install: (key, saved, remember) => this.installVaultKey(state, saved.vault, key, remember)
@@ -124,7 +129,7 @@ class CloudClient {
     const state = await this.load();
     if (state?.token && !this.vaultKey) await this.status();
     if (!state?.token || !this.vaultKey || this.vaultUserId !== state.userId) throw new Error('Open the cloud library and unlock your documents on this device.');
-    return { state, key: this.vaultKey };
+    return { state, key: this.vaultKey, storageId: this.access?.state.storageId };
   }
   async sameAccount(state) {
     const current = await this.load();
@@ -143,6 +148,7 @@ class CloudClient {
     else if (this.state.keyCache) { const { keyCache, ...rest } = this.state; await this.persist(rest); }
     await this.sameAccount(state);
     this.vaultKey = key; this.vaultUserId = state.userId; this.vaultFingerprint = vaultIdentity(vault);
+    if (vault.version === 4) { this.migration = null; return; }
     try { await this.migrateLegacy(); }
     catch (error) { this.migration = { migrated: 0, failures: [{ message: error.message }] }; }
   }
@@ -162,17 +168,17 @@ class CloudClient {
     return access[action](input);
   }
   async migrateLegacy() {
-    const { state, key } = await this.unlocked(), crypto = await vaultCrypto;
-    const listing = await this.request('/api/documents', { expectedUserId: state.userId, expectedToken: state.token }), report = { migrated: 0, failures: [] };
+    const { state, key, storageId } = await this.unlocked(), crypto = await vaultCrypto;
+    const listing = await this.request('/api/documents', { expectedUserId: state.userId, expectedToken: state.token, storageId }), report = { migrated: 0, failures: [] };
     for (const row of listing.documents.filter(row => row.legacy)) {
       try {
-        const saved = await this.request('/api/documents/' + documentId(row.id), { expectedUserId: state.userId, expectedToken: state.token });
+        const saved = await this.request('/api/documents/' + documentId(row.id), { expectedUserId: state.userId, expectedToken: state.token, storageId });
         if (saved.encrypted || saved.sealed) continue;
         validateProject(saved.project);
         const journal = Array.isArray(saved.journal) ? saved.journal : saved.journal?.events;
         if (!Array.isArray(journal)) throw new Error('The existing editing history is invalid. Download this document before continuing.');
         const sealed = await crypto.sealDocument(key, state.userId, row.id, { project: saved.project, journal });
-        const result = await this.request('/api/documents/' + documentId(row.id), { method: 'PUT', expectedUserId: state.userId, expectedToken: state.token, body: { id: row.id, sealed, baseRevision: saved.revision } });
+        const result = await this.request('/api/documents/' + documentId(row.id), { method: 'PUT', expectedUserId: state.userId, expectedToken: state.token, storageId, body: { id: row.id, sealed, baseRevision: saved.revision } });
         await this.sameAccount(state);
         const latest = await this.load(), links = Object.fromEntries(Object.entries(latest.links || {}).map(([id, link]) => [id, link.id === row.id && link.revision === saved.revision ? { ...link, revision: result.revision } : link]));
         await this.persist({ ...latest, links }); report.migrated++;
@@ -181,8 +187,9 @@ class CloudClient {
     await this.sameAccount(state); this.migration = report; return report;
   }
   async list() {
-    const { state, key } = await this.unlocked(), result = await this.request('/api/documents', { expectedUserId: state.userId, expectedToken: state.token }), crypto = await vaultCrypto;
+    const { state, key, storageId } = await this.unlocked(), result = await this.request('/api/documents', { expectedUserId: state.userId, expectedToken: state.token, storageId }), crypto = await vaultCrypto;
     const documents = await Promise.all(result.documents.map(async row => {
+      if (row.unencrypted) return row;
       if (row.legacy) return { ...row, title: row.title || 'Earlier unencrypted document' };
       try { return { ...row, ...(await crypto.openMetadata(key, state.userId, row.id, row.metadata)) }; }
       catch { return { ...row, title: 'Unable to decrypt document', unreadable: true }; }
@@ -190,14 +197,14 @@ class CloudClient {
     await this.sameAccount(state); return { ...result, documents };
   }
   async get(id) {
-    const { state, key } = await this.unlocked(), saved = await this.request('/api/documents/' + documentId(id), { expectedUserId: state.userId, expectedToken: state.token });
+    const { state, key, storageId } = await this.unlocked(), saved = await this.request('/api/documents/' + documentId(id), { expectedUserId: state.userId, expectedToken: state.token, storageId });
     if (saved.legacy) { validateProject(saved.project); await this.sameAccount(state); return saved; }
-    const document = await (await vaultCrypto).openDocument(key, state.userId, id, saved.sealed || saved);
+    const document = await (await vaultCrypto).openStoredDocument(key, state.userId, id, (saved.sealed || saved.unencrypted) ? saved : { sealed: saved });
     validateProject(document.project); await this.sameAccount(state); return { ...saved, ...document };
   }
   async upload(project, journal, asNew = false) {
     validateProject(project);
-    const { state, key } = await this.unlocked(), link = !asNew && state.links && Object.hasOwn(state.links, project.id) ? state.links[project.id] : null;
+    const { state, key, storageId } = await this.unlocked(), link = !asNew && state.links && Object.hasOwn(state.links, project.id) ? state.links[project.id] : null;
     // A desktop transfer is a content snapshot with a fresh cloud undo baseline.
     // Its distinct cloud identity avoids overwriting another local/cloud draft;
     // the source manuscript and its complete local journal remain untouched.
@@ -205,7 +212,10 @@ class CloudClient {
     delete cloudProject.historySequence;
     const safeJournal = [];
     const cloudId = link?.id || cloudProject.id, sealed = await (await vaultCrypto).sealDocument(key, state.userId, cloudId, { project: cloudProject, journal: safeJournal });
-    const result = await this.request(link ? '/api/documents/' + documentId(cloudId) : '/api/documents', { method: link ? 'PUT' : 'POST', expectedUserId: state.userId, expectedToken: state.token, body: { id: cloudId, sealed, ...(link ? { baseRevision: link.revision } : {}) } });
+    if ((await vaultCrypto).isUnencryptedKey(key)) {
+      await this.request('/api/storage/check', { expectedUserId: state.userId, expectedToken: state.token, storageId });
+    }
+    const result = await this.request(link ? '/api/documents/' + documentId(cloudId) : '/api/documents', { method: link ? 'PUT' : 'POST', expectedUserId: state.userId, expectedToken: state.token, storageId, body: { id: cloudId, sealed, ...(link ? { baseRevision: link.revision } : {}) } });
     const id = result.id || result.document?.id;
     if (!id || !Number.isSafeInteger(result.revision)) throw new Error('The cloud save did not return a document revision.');
     await this.sameAccount(state); const current = await this.load();

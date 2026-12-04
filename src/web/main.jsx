@@ -5,9 +5,10 @@ import { request, setRequestUser, setRequestSession, download, filename } from '
 import { exportLibrary } from './library-download.js';
 import { discardRecovery } from './recovery.js';
 import { newProject } from '../document.js';
-import { sealDocument, unlockVault, verifyVaultKey } from '../cloud-vault.js';
+import { bindStorageKey, isUnencryptedKey, openUnencryptedStorage, storageIdFor, sealDocument, unlockVault, verifyVaultKey } from '../cloud-vault.js';
 import { VaultAccess, loginPasswordCheck } from '../vault-access.js';
-import { rememberSessionKey, recalledSessionKey, forgetSessionKey, forgetLegacySessionKeys } from './session-key.js';
+import { rekeyBrowserData, rememberPlainRecovery, restorePlainRecoveries, restorePrivateRecoveries } from './storage-recovery.js';
+import { rememberSessionKey, recalledEarlierKey, recalledSessionKey, forgetSessionKey, forgetLegacySessionKeys } from './session-key.js';
 import AccountPopover from './AccountPopover.jsx';
 import VaultGate from './VaultGate.jsx';
 import SuggestionDialog from '../SuggestionDialog.jsx';
@@ -58,7 +59,7 @@ function Auth({ onSignedIn, sessionMessage, initialEmail = '' }) {
     } catch (err) { setError(err.message); } finally { setBusy(false); }
   }
   const headings = { login: ['Sign in', 'Access your WRAITER cloud documents.'], register: ['Create account', 'Register an account with 1 GB of document storage.'], forgot: ['Reset account password', 'We’ll email you a link to reset your account password.'], resend: ['Resend email confirmation', 'Request a new email confirmation link.'], reset: ['Set account password', 'Choose a new password for your account.'], verify: ['Confirm email address', 'Confirm your email to activate your account.'] };
-  return <main className="web-auth"><section className="web-auth-story"><Brand/><div className="web-auth-copy"><h1>WRAITER Cloud</h1><p>Edit documents in your browser and synchronize them with WRAITER desktop.</p><p>Documents and titles are encrypted on your device before upload.</p><p>AI is optional. Connect directly to a supported cloud provider using your own API key.</p></div><div className="web-auth-benefits"><span><Cloud size={16}/>1 GB of private storage</span><span><BookOpen size={16}/>Desktop & mobile</span><span><ShieldCheck size={16}/>Email-confirmed accounts</span></div></section><section className="web-auth-form"><div className="web-mobile-brand"><Brand small/></div><form onSubmit={submit}><span className="web-eyebrow">WRAITER CLOUD · BETA</span><h2>{headings[mode][0]}</h2>{sessionMessage && <div className="web-message error" role="alert">{sessionMessage}</div>}<p>{headings[mode][1]}</p>{!['verify', 'reset'].includes(mode) && <label>Email address<input name="email" type="email" autoComplete="email" required value={email} onChange={event => setEmail(event.target.value)} placeholder="you@example.com"/></label>}{['login', 'register', 'reset'].includes(mode) && <label>Password<input name="password" type="password" autoComplete={mode === 'login' ? 'current-password' : 'new-password'} required minLength={mode === 'login' ? 1 : 10} value={password} onChange={event => setPassword(event.target.value)}/>{mode !== 'login' && <small>10+ characters, with letters and numbers. Capitals and symbols are optional.</small>}</label>}{['register', 'reset'].includes(mode) && <label>Confirm password<input name="password-confirmation" type="password" autoComplete="new-password" required minLength={10} value={repeat} onChange={event => setRepeat(event.target.value)}/></label>}{error && <div className="web-message error" role="alert">{error}</div>}{notice && <div className="web-message success" role="status"><Mail size={18}/><span>{notice}</span></div>}<button className="web-submit" disabled={busy}>{busy ? <LoaderCircle className="spin" size={18}/> : mode === 'verify' ? <Check size={18}/> : null}{({ login: 'Sign in', register: 'Create account', forgot: 'Send reset link', resend: 'Resend confirmation', reset: 'Reset password', verify: 'Confirm my email' })[mode]}</button>{mode === 'login' ? <><button className="web-text-button" type="button" onClick={() => changeMode('forgot')}>Forgot your password?</button><button className="web-text-button" type="button" onClick={() => changeMode('resend')}>Resend confirmation email</button><div className="web-auth-switch">New to WRAITER? <button type="button" onClick={() => changeMode('register')}>Create an account</button></div></> : <button className="web-text-button" type="button" onClick={() => changeMode('login')}>Back to sign in</button>}<div className="web-auth-note">Your password is stored as a salted hash. AI is optional and uses your own cloud provider API key.</div><a className="web-privacy-link" href="/privacy.html" target="_blank" rel="noreferrer">Privacy & data</a></form></section></main>;
+  return <main className="web-auth"><section className="web-auth-story"><Brand/><div className="web-auth-copy"><h1>WRAITER Cloud</h1><p>Edit documents in your browser and synchronize them with WRAITER desktop.</p><p>Your cloud documents are encrypted by default. You can choose unencrypted storage in Document access.</p><p>AI is optional. Connect directly to a supported cloud provider using your own API key.</p></div><div className="web-auth-benefits"><span><Cloud size={16}/>1 GB of cloud storage</span><span><BookOpen size={16}/>Desktop & mobile</span><span><ShieldCheck size={16}/>Email-confirmed accounts</span></div></section><section className="web-auth-form"><div className="web-mobile-brand"><Brand small/></div><form onSubmit={submit}><span className="web-eyebrow">WRAITER CLOUD · BETA</span><h2>{headings[mode][0]}</h2>{sessionMessage && <div className="web-message error" role="alert">{sessionMessage}</div>}<p>{headings[mode][1]}</p>{!['verify', 'reset'].includes(mode) && <label>Email address<input name="email" type="email" autoComplete="email" required value={email} onChange={event => setEmail(event.target.value)} placeholder="you@example.com"/></label>}{['login', 'register', 'reset'].includes(mode) && <label>Password<input name="password" type="password" autoComplete={mode === 'login' ? 'current-password' : 'new-password'} required minLength={mode === 'login' ? 1 : 10} value={password} onChange={event => setPassword(event.target.value)}/>{mode !== 'login' && <small>10+ characters, with letters and numbers. Capitals and symbols are optional.</small>}</label>}{['register', 'reset'].includes(mode) && <label>Confirm password<input name="password-confirmation" type="password" autoComplete="new-password" required minLength={10} value={repeat} onChange={event => setRepeat(event.target.value)}/></label>}{error && <div className="web-message error" role="alert">{error}</div>}{notice && <div className="web-message success" role="status"><Mail size={18}/><span>{notice}</span></div>}<button className="web-submit" disabled={busy}>{busy ? <LoaderCircle className="spin" size={18}/> : mode === 'verify' ? <Check size={18}/> : null}{({ login: 'Sign in', register: 'Create account', forgot: 'Send reset link', resend: 'Resend confirmation', reset: 'Reset password', verify: 'Confirm my email' })[mode]}</button>{mode === 'login' ? <><button className="web-text-button" type="button" onClick={() => changeMode('forgot')}>Forgot your password?</button><button className="web-text-button" type="button" onClick={() => changeMode('resend')}>Resend confirmation email</button><div className="web-auth-switch">New to WRAITER? <button type="button" onClick={() => changeMode('register')}>Create an account</button></div></> : <button className="web-text-button" type="button" onClick={() => changeMode('login')}>Back to sign in</button>}<div className="web-auth-note">Your password is stored as a salted hash. AI is optional and uses your own cloud provider API key.</div><a className="web-privacy-link" href="/privacy.html" target="_blank" rel="noreferrer">Privacy & data</a></form></section></main>;
 }
 function Root() {
   const [suggesting,setSuggesting] = useState(false), [suggested,setSuggested] = useState(false);
@@ -130,8 +131,23 @@ function Root() {
   async function openAccountDocuments(data, state, key, epoch, remember) {
     if (epoch !== sessionEpoch.current || currentAccount.current?.user.id !== data.user.id) return;
     currentAccount.current = data; setAccount(data); setRequestUser(data.user.id); setRequestSession(data.sessionCacheTag);
+    const current = () => epoch === sessionEpoch.current && currentAccount.current?.sessionCacheTag === data.sessionCacheTag;
+    bindStorageKey(key,state);
+    const previousKey = vaultKey.current;
     remembered.current = remember;
-    try { await rememberSessionKey(data, state, key, remember); } catch { if (epoch === sessionEpoch.current) setNotice('This browser could not save your device preference. You may need to unlock your documents again after reloading.'); }
+    try {
+      if (state.storageId) {
+        const earlier = previousKey || await recalledEarlierKey(data,state,async () => {
+          const result = await request('/api/vault/previous',{expectedUser:data.user.id,expectedSession:data.sessionCacheTag});
+          return result.vaults;
+        });
+        if (earlier && earlier !== key && current()) await rekeyBrowserData(data.user.id,earlier,key,current);
+        if (state.vault.version === 4) await rememberPlainRecovery(data.user.id,state,key);
+        if (!previousKey) await restorePlainRecoveries(data.user.id,state,key,current);
+      }
+      if (!current()) return;
+      await rememberSessionKey(data, state, key, remember && state.vault.version !== 4);
+    } catch { if (epoch === sessionEpoch.current) setNotice('This browser could not save your device preference. You may need to unlock your documents again after reloading.'); }
     if (epoch !== sessionEpoch.current || currentAccount.current?.user.id !== data.user.id) return;
     await unlockDocuments(key);
     if (epoch !== sessionEpoch.current) return;
@@ -157,6 +173,11 @@ function Root() {
     const matchesPassword = await loginPasswordCheck(password);
     if (epoch !== sessionEpoch.current) return;
     const access = bindAccess(data, state, epoch, matchesPassword);
+    if (state.vault?.version === 4) {
+      const key = await openUnencryptedStorage(state.vault);
+      if (access.isCurrent()) await openAccountDocuments(data,state,key,epoch,false);
+      return;
+    }
     const cached = await recalledSessionKey(data, state).catch(() => null);
     if (!access.isCurrent()) return;
     const trusted = trustedCandidate?.userId === data.user.id && trustedCandidate.revision === state.revision &&
@@ -175,11 +196,13 @@ function Root() {
     const expected = { expectedUser: data.user.id, expectedSession: data.sessionCacheTag };
     const access = new VaultAccess({
       userId: data.user.id, state, matchesPassword,
-      request: (path, options) => request(path, { ...options, ...expected }),
+      request: (path, options) => request(path, { storageId: access.state.storageId, ...options, ...expected }),
+      beforeConversion: async () => { await apiRef.current?.flush(); access.checkSession(); setEditor(false); },
       isCurrent: () => accessRef.current === access && epoch === sessionEpoch.current && currentAccount.current?.sessionCacheTag === data.sessionCacheTag,
       getKey: () => vaultKey.current,
       install: async (key, saved, remember) => {
         access.checkSession();
+        bindStorageKey(key,saved);
         if (key !== vaultKey.current) {
           await openAccountDocuments(data, saved, key, epoch, remember);
           return;
@@ -211,6 +234,7 @@ function Root() {
       import('./adapter.js'), loadLibrary()
     ]);
     if (epoch !== sessionEpoch.current || currentAccount.current?.user.id !== data.user.id) return;
+    apiRef.current?.dispose();
     vaultKey.current = key;
     if (library.failures.length) setNotice(`${library.failures.length} earlier document(s) could not be encrypted. Those copies remain read-only and unencrypted on the server. Download or delete them, then retry encryption. ${library.failures[0].message}`);
     const api = createBrowserAdapter({ user: data.user, vaultKey: key, sessionTag: data.sessionCacheTag, settings: data.settings || {}, onLibrary: openLibrary, onChanged: () => {}, onError: setError });
@@ -233,13 +257,13 @@ function Root() {
     if (result.import) { const [{ importDocument }, { extensions }] = await Promise.all([import('../io.js'), import('../Editor.jsx')]); const imported = await importDocument(result, extensions); if (epoch !== sessionEpoch.current || apiRef.current !== api) return; await api.bindNative(imported.project, { openToken: result.openToken }); if (epoch !== sessionEpoch.current || apiRef.current !== api) return; if (imported.warning) setNotice(imported.warning); }
     if (epoch === sessionEpoch.current && apiRef.current === api) await launch();
   }
-  async function remove(item) { if (!confirm(`Delete “${item.title}” from your cloud library? This removes its stored document and checkpoints.`)) return; await request(`/api/documents/${item.id}`, { method: 'DELETE', expectedUser: account.user.id, expectedSession: account.sessionCacheTag, body: { baseRevision: item.revision } }); await refresh(); }
-  async function rename(item) { const userId = account.user.id, sessionTag = account.sessionCacheTag, key = vaultKey.current; const title = prompt('Document title', item.title); if (!title?.trim() || title === item.title) return; const detail = await readCloudDocument(userId, key, item.id, sessionTag), { createHistory, recordProjectChange } = await import('../history.js'); const project = { ...detail.project, title: title.trim(), updatedAt: new Date().toISOString() }, before = createHistory(detail.project, { events: detail.journal || [] }), journal = recordProjectChange(before, detail.project, project, { label: 'Rename document' }); project.historySequence = journal.sequence; const sealed = await sealDocument(key, userId, item.id, { project, journal: journal.events }); await request(`/api/documents/${item.id}`, { method: 'PUT', expectedUser: userId, expectedSession: sessionTag, body: { sealed, baseRevision: detail.revision } }); await refresh(); }
+  async function remove(item) { if (!confirm(`Delete “${item.title}” from your cloud library? This removes its stored document and checkpoints.`)) return; await request(`/api/documents/${item.id}`, { method: 'DELETE', expectedUser: account.user.id, expectedSession: account.sessionCacheTag, storageId: storageIdFor(vaultKey.current), body: { baseRevision: item.revision } }); await refresh(); }
+  async function rename(item) { const userId = account.user.id, sessionTag = account.sessionCacheTag, key = vaultKey.current; const title = prompt('Document title', item.title); if (!title?.trim() || title === item.title) return; const detail = await readCloudDocument(userId, key, item.id, sessionTag), { createHistory, recordProjectChange } = await import('../history.js'); const project = { ...detail.project, title: title.trim(), updatedAt: new Date().toISOString() }, before = createHistory(detail.project, { events: detail.journal || [] }), journal = recordProjectChange(before, detail.project, project, { label: 'Rename document' }); project.historySequence = journal.sequence; const sealed = await sealDocument(key, userId, item.id, { project, journal: journal.events }); await request(`/api/documents/${item.id}`, { method: 'PUT', expectedUser: userId, expectedSession: sessionTag, storageId: storageIdFor(key), checkPlain: isUnencryptedKey(key), body: { sealed, baseRevision: detail.revision } }); await refresh(); }
   async function saveCopy(item) {
     const userId = account.user.id, sessionTag = account.sessionCacheTag, key = vaultKey.current;
     const epoch = sessionEpoch.current;
     if (item.legacy || item.unreadable) {
-      const stored = await request(`/api/documents/${item.id}`, { expectedUser: userId, expectedSession: sessionTag });
+      const stored = await request(`/api/documents/${item.id}`, { expectedUser: userId, expectedSession: sessionTag, storageId: storageIdFor(key) });
       if (epoch !== sessionEpoch.current) return;
       const hasProject = item.legacy && stored.project?.format === 'wraiter' && Array.isArray(stored.journal);
       const name = hasProject ? `${filename(item.title)} - earlier copy.wraiter`
@@ -263,7 +287,7 @@ function Root() {
         onProgress: ({ completed, total }) => { if (current()) setExportProgress(`Preparing ${completed} of ${total}`); },
         loadDocument: async id => {
           if (!flushed) { await api?.flush(); flushed = true; }
-          return request(`/api/documents/${encodeURIComponent(id)}`, { signal: controller.signal, expectedUser: userId, expectedSession: sessionTag });
+          return request(`/api/documents/${encodeURIComponent(id)}`, { signal: controller.signal, expectedUser: userId, expectedSession: sessionTag, storageId: storageIdFor(key) });
         }
       });
       if (current()) setNotice('Library download prepared.');
@@ -303,6 +327,14 @@ function Root() {
     await request('/api/auth/logout', { method: 'POST', ...expected, body: {} });
     await endAccountSession(expected.expectedUser, epoch);
   }
+  async function recoverEarlier(secret) {
+    const access = accessRef.current, key = vaultKey.current;
+    const { vaults } = await access.request('/api/vault/previous');
+    const count = await restorePrivateRecoveries(access.userId,vaults,secret,key,() => access.isCurrent() && vaultKey.current === key);
+    access.checkSession();
+    await refresh();
+    return count ? 'Earlier browser data recovered.' : 'This credential matched, but no browser drafts used this key.';
+  }
   async function discardDraft(record) {
     if (!confirm('Discard this browser recovery copy? Download it first if you need its edits.')) return;
     const removed = await discardRecovery(account.user.id, record);
@@ -326,7 +358,7 @@ function Root() {
     </div>}
     {editor ? <div className="web-editor-shell"><EditorBoundary key={editorKey}><SharedApp/></EditorBoundary></div>
       : <React.Suspense fallback={<div className="web-loading" role="status">Opening library…</div>}>
-        <DocumentLibrary listing={listing} recoveries={recoveries} query={query} onQuery={setQuery}
+        <DocumentLibrary unencrypted={accessRef.current?.state.vault?.version === 4} onRecoverEarlier={accessRef.current?.state.storageId ? recoverEarlier : null} listing={listing} recoveries={recoveries} query={query} onQuery={setQuery}
           busy={Boolean(busy)} notice={notice} exportProgress={exportProgress} onCancelExport={() => exportController.current?.abort()}
           onCreate={() => run('create', create)} onImport={() => run('import', importFile)} onRefresh={() => run('refresh', refresh)}
           onExport={downloadLibrary} onOpen={id => run(id, () => launch(id))} onRename={item => run('rename', () => rename(item))}

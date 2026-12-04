@@ -1,4 +1,4 @@
-import { openDocument, sealDocument } from '../cloud-vault.js';
+import { openDocument, sealDocument, storageIdFor } from '../cloud-vault.js';
 
 let connection;
 function database() {
@@ -26,7 +26,7 @@ const primaryKey = (userId, projectId) => `${userId}:${projectId}`;
 // Array keys share the existing object store without colliding with older string keys.
 const alternateKey = (userId, projectId, writer) => [userId, projectId, writer];
 
-export async function writeRecovery(userId, projectId, { sealed, revision, cloudId, pending, writer, continuedIV, upload }) {
+export async function writeRecovery(userId, projectId, { sealed, revision, cloudId, pending, writer, continuedIV, upload, storageId }) {
   const key = primaryKey(userId, projectId);
   return transaction('readwrite', store => {
     const request = store.get(key);
@@ -37,7 +37,7 @@ export async function writeRecovery(userId, projectId, { sealed, revision, cloud
         store.put({ ...current, key: alternateKey(userId, projectId, owner), projectId });
       }
       store.delete(alternateKey(userId, projectId, writer));
-      store.put({ key, userId, projectId, sealed, revision, cloudId, pending, writer, ...(pending && upload && { upload }), savedAt: new Date().toISOString() });
+      store.put({ key, userId, projectId, sealed, revision, cloudId, pending, writer, ...(storageId && { storageId }), ...(pending && upload && { upload }), savedAt: new Date().toISOString() });
     };
   });
 }
@@ -73,7 +73,8 @@ export function confirmRecovery(userId, projectId, { writer, iv, baseRevision, c
 
 export function acceptedUpload(upload, remote) {
   return Boolean(upload && upload.cloudId === remote.id && remote.revision === (upload.baseRevision ?? 0) + 1 &&
-    upload.payloadIV === remote.sealed?.payload?.iv && upload.metadataIV === remote.sealed?.metadata?.iv);
+    upload.payloadIV === (remote.unencrypted ? remote.receipt?.payloadIV : remote.sealed?.payload?.iv) &&
+    upload.metadataIV === (remote.unencrypted ? remote.receipt?.metadataIV : remote.sealed?.metadata?.iv));
 }
 
 async function openRecovery(userId, record, key, migrate = true) {
@@ -111,11 +112,15 @@ export async function readRecovery(userId, projectId, key) {
   requireKey(key);
   const record = await transaction('readonly', (store, done) => { const req = store.get(`${userId}:${projectId}`); req.onsuccess = () => done(req.result); });
   try { return await openRecovery(userId, record, key); }
-  catch { throw new Error('This browser recovery copy cannot be decrypted. Download or discard it from Library before opening this document. Its stored record has been preserved.'); }
+  catch {
+    // Older-mode drafts stay in the recovery list. A confirmed old cache or
+    // an offline edit must not prevent opening the current cloud revision.
+    if (storageIdFor(key) && record?.storageId !== storageIdFor(key)) return undefined;
+    throw new Error('This browser recovery copy cannot be decrypted. Download or discard it from Library before opening this document. Its stored record has been preserved.');
+  }
 }
-export async function listRecovery(userId, key) {
-  requireKey(key);
-  const keys = await transaction('readonly', (store, done) => {
+async function recoveryKeys(userId) {
+  return transaction('readonly', (store, done) => {
     const result = [];
     for (const range of [IDBKeyRange.bound(userId + ':', userId + ';', false, true), IDBKeyRange.bound([userId], [userId, []])]) {
       const request = store.getAllKeys(range);
@@ -123,6 +128,33 @@ export async function listRecovery(userId, key) {
     }
     done(result);
   });
+}
+
+export async function rekeyRecoveries(userId, oldKey, newKey, current, previousStorageId) {
+  let converted = 0;
+  for (const id of await recoveryKeys(userId)) {
+    if (!current()) break;
+    const record = await transaction('readonly', (store, done) => { const req = store.get(id); req.onsuccess = () => done(req.result); });
+    if (!record?.sealed || record.userId !== userId || (previousStorageId && record.storageId && record.storageId !== previousStorageId)) continue;
+    const value = await openDocument(oldKey, userId, record.projectId, record.sealed).catch(() => null);
+    if (!value) continue;
+    const sealed = await sealDocument(newKey, userId, record.projectId, value);
+    const changed = await transaction('readwrite', (store, done) => {
+      const req = store.get(id);
+      req.onsuccess = () => {
+        if (!current() || req.result?.sealed?.payload?.iv !== record.sealed.payload.iv) return done(false);
+        const { upload, ...latest } = req.result;
+        store.put({ ...latest, sealed, storageId: storageIdFor(newKey) }); done(true);
+      };
+    });
+    if (changed) converted++;
+  }
+  return converted;
+}
+
+export async function listRecovery(userId, key) {
+  requireKey(key);
+  const keys = await recoveryKeys(userId);
   const opened = [];
   // A library can contain hundreds of megabytes of confirmed manuscripts.
   // Keep only a few encrypted bodies at a time while checking their integrity.
@@ -141,6 +173,7 @@ export async function listRecovery(userId, key) {
         const value = await openRecovery(userId, record, key);
         return value?.pending ? value : undefined;
       } catch (error) {
+        if (!record.pending && storageIdFor(key) && record.storageId !== storageIdFor(key)) return undefined;
         const raw = error.record || record;
         const id = raw.projectId || (Array.isArray(raw.key) ? raw.key[1] : raw.key.slice(userId.length + 1));
         return { ...raw, raw, unreadable: true, project: { id, title: 'Unable to decrypt browser recovery' } };

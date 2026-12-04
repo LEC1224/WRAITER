@@ -6,6 +6,7 @@ const { Store, CloudError, encryptedInput } = require('./store.cjs');
 const auth = require('./auth.cjs');
 const mail = require('./mail.cjs');
 const { siteOrigins } = require('./site-origins.cjs');
+const { storageChanges } = require('./storage-changes.cjs');
 const { deviceApprovals } = require('./device-approvals.cjs');
 const { createSuggestions } = require('./suggestions.cjs');
 const { version: VERSION } = require('../package.json');
@@ -19,6 +20,7 @@ function createApplication(options = {}) {
   const sendMail = options.sendMail || mail.sendMail;
   const suggestions = createSuggestions({ store, env, selectSite, deliver: options.deliverSuggestionMail, pollMs: options.suggestionPollMs });
   const approvals = deviceApprovals(store);
+  const conversions = storageChanges(store);
   let hashing = 0;
   async function passwordWork(action) { if (hashing >= 3) throw new CloudError(429,'Too many sign-in requests. Please try again shortly.'); hashing++; try { return await action(); } finally { hashing--; } }
   function limited(key,max,time) { if (store.limited(key,max,time)) throw new CloudError(429,'Too many requests. Please try again later.'); }
@@ -79,6 +81,29 @@ function createApplication(options = {}) {
     }
     if (route==='/api/auth/me' && method==='GET') { const current=session(request,false); return json(response,{...store.account(current.user),sessionCacheTag:sessionCacheTag(current.hash)}); }
     const {user}=session(request); limited('api-user:'+user.id,2000,60000);
+    const generation = request.headers['x-wraiter-storage'];
+    const storageAware = request.headers['x-wraiter-storage-version'] === '1';
+    if (route === '/api/storage/check' && method === 'GET') {
+      store.requireStorage(user.id,generation);
+      return json(response,{ok:true});
+    }
+    if (route.startsWith('/api/storage-changes')) {
+      if (!storageAware) throw new CloudError(426,'Update WRAITER to change cloud storage.');
+      const ownerSession = session(request).hash;
+      if (route === '/api/storage-changes' && method === 'POST') {
+        store.requireStorage(user.id,generation);
+        limited('storage-change:'+user.id,12,HOUR);
+        return json(response,conversions.start(user.id,ownerSession,await authenticatedBody(request,user,1024)),201);
+      }
+      const change = /^\/api\/storage-changes\/([a-f0-9-]{36})(?:\/documents\/([A-Za-z0-9_-]{1,200}))?$/.exec(route);
+      if (!change) throw new CloudError(404,'Storage change not found.');
+      if (change[2] && method === 'PUT') return json(response,conversions.stage(user.id,ownerSession,change[1],change[2],await authenticatedBody(request,user)));
+      if (!change[2] && method === 'POST') return json(response,conversions.commit(user.id,ownerSession,change[1],await authenticatedBody(request,user,4096)));
+      if (!change[2] && method === 'DELETE') return json(response,conversions.cancel(user.id,ownerSession,change[1]));
+      throw new CloudError(405,'Unsupported storage change operation.');
+    }
+    if (route === '/api/vault/previous' && method === 'GET') return json(response,{ vaults:store.db.prepare('SELECT vault FROM previous_private_vaults WHERE user_id=?').all(user.id).map(row=>JSON.parse(row.vault)) });
+    if (route === '/api/documents' || route.startsWith('/api/documents/') || (route === '/api/vault' && method === 'PUT')) store.requireStorage(user.id,generation);
     if (route === '/api/device-approvals' && method === 'POST') {
       limited('device-approval-start:' + user.id, 12, 10 * 60000);
       const input = await authenticatedBody(request, user, 1024);
@@ -135,13 +160,14 @@ function createApplication(options = {}) {
     if (route==='/api/settings') { if(method==='GET') return json(response,JSON.parse(user.settings)); if(method==='PUT') { const input=await authenticatedBody(request,user,256*1024); return json(response,store.settings(user.id,input.settings || input)); } }
     if (route==='/api/vault') { if(method==='GET') {
       const state = store.vault(user.id);
+      if (state.storageId && !storageAware) throw new CloudError(426,'Update the WRAITER desktop app or reload the web editor to use this storage setting.','CLIENT_UPGRADE_REQUIRED');
       if (state.vault?.version === 3 && request.headers['x-wraiter-vault-version'] !== '3') throw new CloudError(426,'Update the WRAITER desktop app or reload the web editor to open this private vault.','CLIENT_UPGRADE_REQUIRED');
       return json(response,state);
     } if(method==='PUT') return json(response,store.saveVault(user.id,await authenticatedBody(request,user,16*1024))); }
     if (route==='/api/thesaurus' && method==='POST') throw new CloudError(410,'Thesaurus lookup now runs on your device so selected words stay private. Reload WRAITER or install the updated desktop app.','CLIENT_UPGRADE_REQUIRED');
-    if (route==='/api/documents') { if(method==='GET') return json(response,store.list(user.id)); if(method==='POST') { const input=await authenticatedBody(request,user); encryptedInput(input); if (typeof input.id !== 'string') throw new CloudError(400,'An encrypted document identifier is required.'); return json(response,store.save(user.id,input.id,input,true),201); } }
+    if (route==='/api/documents') { if(method==='GET') return json(response,store.list(user.id)); if(method==='POST') { const input=await authenticatedBody(request,user); encryptedInput(input); if (typeof input.id !== 'string') throw new CloudError(400,'An encrypted document identifier is required.'); return json(response,store.save(user.id,input.id,{...input,storageId:generation},true),201); } }
     const documentMatch=/^\/api\/documents\/([A-Za-z0-9_-]{1,200})$/.exec(route);
-    if(documentMatch) { const id=documentMatch[1]; if(method==='GET') return json(response,store.document(user.id,id)); if(method==='PUT') return json(response,store.save(user.id,id,await authenticatedBody(request,user))); if(method==='DELETE') { const input=await authenticatedBody(request,user,4096); return json(response,store.remove(user.id,id,input.baseRevision)); } }
+    if(documentMatch) { const id=documentMatch[1]; if(method==='GET') return json(response,store.document(user.id,id)); if(method==='PUT') return json(response,store.save(user.id,id,{...await authenticatedBody(request,user),storageId:generation})); if(method==='DELETE') { const input=await authenticatedBody(request,user,4096); store.requireStorage(user.id,generation); return json(response,store.remove(user.id,id,input.baseRevision)); } }
     throw new CloudError(404,'API endpoint not found.');
   }
   const server=http.createServer(async(request,response)=>{
@@ -174,7 +200,7 @@ function createApplication(options = {}) {
     } catch(error) { if(response.headersSent) { response.destroy(); return; } const status=error.status || (/document|chapter|format|history|reference|Invalid|damaged|preview supports/i.test(error.message)?400:500); if(status===500) console.error(JSON.stringify({event:'request-error',code:error.code||error.name})); json(response,{error:status===500?'The request could not be completed. Please try again.':error.message,...(error.code?{code:error.code}:{})},status); }
   });
   server.requestTimeout=300000; server.headersTimeout=15000; server.keepAliveTimeout=5000; server.maxRequestsPerSocket=1000;
-  const cleanup=setInterval(()=>store.cleanup(),HOUR); cleanup.unref(); server.on('close',()=>{clearInterval(cleanup); approvals.close(); suggestions.close(); if(!options.store)store.close();});
+  const cleanup=setInterval(()=>store.cleanup(),HOUR); cleanup.unref(); server.on('close',()=>{clearInterval(cleanup); conversions.close(); approvals.close(); suggestions.close(); if(!options.store)store.close();});
   return { server,store };
 }
 if(require.main===module) { const app=createApplication(); app.server.listen(Number(process.env.PORT || 3020),process.env.HOST || '127.0.0.1',()=>console.log(JSON.stringify({event:'listening',port:app.server.address().port,version:VERSION}))); for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>app.server.close()); }

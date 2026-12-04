@@ -88,6 +88,40 @@ function parseDocument(bytes) {
   return value;
 }
 
+const storageGenerations = new WeakMap();
+const readableKeys = new WeakSet();
+export const isUnencryptedKey = key => readableKeys.has(key);
+export const storageIdFor = key => storageGenerations.get(key);
+export function bindStorageKey(key, state) {
+  if (state.storageId) storageGenerations.set(key, state.storageId);
+  return key;
+}
+export async function openUnencryptedStorage(vault) {
+  if (vault?.version !== 4 || vault.storage !== 'unencrypted') fail('Invalid unencrypted cloud storage setting.');
+  const raw = unbase64(vault.transportKey, 32);
+  try {
+    const key = await importAES(raw);
+    readableKeys.add(key);
+    return key;
+  } finally { raw.fill(0); }
+}
+export async function createUnencryptedStorage() {
+  // Always generate a new key. Sending a private vault key would also give
+  // the service access to old encrypted copies and their editing history.
+  const raw = webCrypto().getRandomValues(new Uint8Array(32));
+  try {
+    const vault = { version: 4, storage: 'unencrypted', transportKey: base64(raw) };
+    return { vault, key: await openUnencryptedStorage(vault) };
+  } finally { raw.fill(0); }
+}
+export async function openStoredDocument(key, userId, id, detail) {
+  if (detail.unencrypted && readableKeys.has(key) && detail.project && Array.isArray(detail.journal)) {
+    return { project: detail.project, journal: detail.journal };
+  }
+  if (!detail.sealed) fail('Reopen your library to use its current cloud storage setting.');
+  return openDocument(key, userId, id, detail.sealed);
+}
+
 export async function createVault(userId, secret) {
   return passphraseVault(userId, secret, 1);
 }

@@ -1,4 +1,4 @@
-import { openDocument } from '../cloud-vault.js';
+import { openStoredDocument, storageIdFor } from '../cloud-vault.js';
 import { request } from './api.js';
 
 const encoder = new TextEncoder();
@@ -23,7 +23,7 @@ const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 
 // ZIP32 with streamed entries and data descriptors. At most one decrypted
 // document is processed at a time; supported browsers write straight to disk.
-export async function writeLibraryArchive({ documents, userId, key, onProgress = () => {}, signal, loadDocument = id => request('/api/documents/' + encodeURIComponent(id)) }, write) {
+export async function writeLibraryArchive({ documents, userId, key, onProgress = () => {}, signal, loadDocument = id => request('/api/documents/' + encodeURIComponent(id), { storageId: storageIdFor(key) }) }, write) {
   if (!key || !userId) throw new Error('Unlock your document library before downloading it.');
   if (!Array.isArray(documents) || !documents.length) throw new Error('Your library has no documents to download.');
   if (documents.length > 32760) throw new Error('This library has too many documents for a single ZIP archive.');
@@ -72,8 +72,8 @@ export async function writeLibraryArchive({ documents, userId, key, onProgress =
   for (const item of documents) {
     stopped(signal); currentTitle = item.title || 'Untitled manuscript'; progress();
     const detail = await loadDocument(item.id); stopped(signal);
-    if (!detail?.sealed) throw new Error('Finish encrypting your library before downloading it.');
-    const { project, journal } = await openDocument(key, userId, item.id, detail.sealed);
+    if (!detail?.sealed && !detail?.unencrypted) throw new Error('Finish encrypting your library before downloading it.');
+    const { project, journal } = await openStoredDocument(key, userId, item.id, detail);
     const base = safeTitle(project.title), baseKey = base.toLocaleLowerCase('en-US');
     let stem = base, nameKey = baseKey, number = nextSuffix.get(baseKey) || 2;
     while (names.has(nameKey)) {

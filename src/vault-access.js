@@ -1,4 +1,4 @@
-import { deviceTransfer, newApprovalCode, preparePrivateVault, unlockVault, verifyVaultKey } from './cloud-vault.js';
+import { createUnencryptedStorage, openStoredDocument, sealDocument, deviceTransfer, newApprovalCode, preparePrivateVault, unlockVault, verifyVaultKey } from './cloud-vault.js';
 
 // Keep an equality check for this sign-in in memory. It lets us reject password
 // reuse locally without retaining the login password or sending a passphrase.
@@ -11,8 +11,8 @@ export async function loginPasswordCheck(password) {
 }
 
 export class VaultAccess {
-  constructor({ userId, state, request, isCurrent, getKey, install, matchesPassword }) {
-    Object.assign(this, { userId, state, request, isCurrent, getKey, install, matchesPassword });
+  constructor({ userId, state, request, isCurrent, getKey, install, matchesPassword, beforeConversion }) {
+    Object.assign(this, { userId, state, request, isCurrent, getKey, install, matchesPassword, beforeConversion });
   }
 
   checkSession() {
@@ -111,13 +111,73 @@ export class VaultAccess {
     await this.request('/api/device-approvals/' + id, { method: 'DELETE' });
   }
 
+  async convert(prepared) {
+    this.checkSession();
+    const current = await this.request('/api/vault');
+    this.checkSession();
+    if (prepared.changeId && current.storageId === prepared.changeId && JSON.stringify(current.vault) === JSON.stringify(prepared.vault)) return current;
+    if (current.revision !== prepared.baseRevision) throw new Error('Your library changed. Reopen it before changing storage.');
+    await this.beforeConversion?.();
+    this.checkSession();
+    const sourceKey = this.getKey(), target = prepared.vault.version === 4 ? 'unencrypted' : 'encrypted';
+    if (current.vault && !sourceKey) throw new Error('Unlock this library before changing storage.');
+    const { id, documents } = await this.request('/api/storage-changes', { method: 'POST', body: { target, baseRevision: current.revision, confirmed: true } });
+    prepared.changeId = id;
+    const path = '/api/storage-changes/' + id;
+    try {
+      // A large library can cross the service's per-minute request budget.
+      // Stage the same revision again after the window, without dropping prior parts.
+      const transferRequest = async (route, options) => {
+        try { return await this.request(route, options); }
+        catch (error) {
+          if (error.status !== 429 && error.code !== 429) throw error;
+          await new Promise(resolve => setTimeout(resolve, 61_000));
+          this.checkSession();
+          return this.request(route, options);
+        }
+      };
+      for (const row of documents) {
+        this.checkSession();
+        const doc = encodeURIComponent(row.id);
+        const saved = await transferRequest('/api/documents/' + doc);
+        if (saved.revision !== row.revision) throw new Error('A manuscript changed. Reopen the library and try again.');
+        const contents = saved.legacy ? { project:saved.project, journal:Array.isArray(saved.journal) ? saved.journal : saved.journal?.events } : await openStoredDocument(sourceKey, this.userId, row.id, saved);
+        if (!contents.project || !Array.isArray(contents.journal)) throw new Error('A manuscript or its editing history could not be opened.');
+        const sealed = await sealDocument(prepared.key, this.userId, row.id, contents);
+        this.checkSession();
+        await transferRequest(path + '/documents/' + doc, { method: 'PUT', body: { baseRevision: row.revision, sealed } });
+      }
+      this.checkSession();
+      return await this.request(path, { method: 'POST', body: { vault: prepared.vault } });
+    } catch (error) {
+      this.checkSession();
+      const saved = await this.request('/api/vault').catch(() => null);
+      if (saved?.storageId === id && JSON.stringify(saved.vault) === JSON.stringify(prepared.vault)) return saved;
+      await this.request(path, { method: 'DELETE' }).catch(() => {});
+      throw error;
+    }
+  }
+
+  async disableEncryption({ confirmed } = {}) {
+    if (confirmed !== true) throw new Error('Confirm that the server may store your documents unencrypted.');
+    const current = await this.currentVault();
+    if (current.vault?.version === 4) throw new Error('This library already uses unencrypted storage.');
+    if (current.vault && !this.getKey()) throw new Error('Unlock your encrypted documents first.');
+    const prepared = await createUnencryptedStorage();
+    const saved = await this.convert({ ...prepared, baseRevision: current.revision });
+    this.checkSession();
+    this.state = saved;
+    await this.install(prepared.key, saved, false);
+  }
+
   async prepare(passphrase) {
     const { vault, revision } = await this.currentVault();
     if (await this.matchesPassword?.(passphrase)) throw new Error('Choose a different passphrase from your account password.');
-    const prepared = await preparePrivateVault(this.userId, passphrase, vault, this.getKey());
+    const changingStorage = vault?.version === 4;
+    const prepared = await preparePrivateVault(this.userId, passphrase, changingStorage ? null : vault, changingStorage ? null : this.getKey());
     this.checkSession();
     const id = crypto.randomUUID();
-    this.prepared = { id, key: prepared.key, vault: prepared.vault, baseRevision: revision };
+    this.prepared = { id, key: prepared.key, vault: prepared.vault, baseRevision: revision, changingStorage };
     return { id, recoveryKey: prepared.recoveryKey };
   }
 
@@ -126,7 +186,7 @@ export class VaultAccess {
     const prepared = this.prepared;
     if (!prepared || prepared.id !== id) throw new Error('Set up the document passphrase again on this device.');
     const { vault, baseRevision } = prepared;
-    let saved = await this.request('/api/vault');
+    let saved = prepared.changingStorage ? await this.convert(prepared) : await this.request('/api/vault');
     this.checkSession();
     // A previous write may have succeeded before its response was lost.
     if (saved.revision !== baseRevision + 1 || JSON.stringify(saved.vault) !== JSON.stringify(vault)) {

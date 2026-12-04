@@ -3,7 +3,7 @@ import { bindVaultToAccount, unlockVault } from '../cloud-vault.js';
 import { loginPasswordCheck } from '../vault-access.js';
 import { request } from './api.js';
 
-export default function PasswordChange({ user, sessionTag, documentKey, onChanged }) {
+export default function PasswordChange({ user, sessionTag, documentKey, onChanged, unencrypted }) {
   const [currentPassword, setCurrentPassword] = useState(''), [password, setPassword] = useState(''), [confirmation, setConfirmation] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState(''), [done, setDone] = useState(false);
   async function submit(event) {
     event.preventDefault(); setBusy(true); setError(''); setDone(false);
@@ -20,5 +20,5 @@ export default function PasswordChange({ user, sessionTag, documentKey, onChange
     } catch (err) { setError(err.message); }
     finally { setBusy(false); }
   }
-  return <details className="web-locked-account"><summary>Change password</summary><form onSubmit={submit}><p>Your documents remain encrypted with the same document key. Other sessions will be signed out.</p><label>Current password<input name="change-current-password" type="password" autoComplete="current-password" required value={currentPassword} onChange={event => setCurrentPassword(event.target.value)}/></label><label>New password<input name="change-new-password" type="password" autoComplete="new-password" required minLength={10} value={password} onChange={event => setPassword(event.target.value)}/></label><label>Confirm new password<input name="change-confirmation" type="password" autoComplete="new-password" required minLength={10} value={confirmation} onChange={event => setConfirmation(event.target.value)}/></label>{error && <div className="web-message error" role="alert">{error}</div>}{done && <p role="status">Password changed. Your documents are available.</p>}<button disabled={busy}>Change password</button></form></details>;
+  return <details className="web-locked-account"><summary>Change password</summary><form onSubmit={submit}><p>{unencrypted ? 'Changing your password keeps your current cloud storage setting.' : 'Your documents remain encrypted with the same document key.'} Other sessions will be signed out.</p><label>Current password<input name="change-current-password" type="password" autoComplete="current-password" required value={currentPassword} onChange={event => setCurrentPassword(event.target.value)}/></label><label>New password<input name="change-new-password" type="password" autoComplete="new-password" required minLength={10} value={password} onChange={event => setPassword(event.target.value)}/></label><label>Confirm new password<input name="change-confirmation" type="password" autoComplete="new-password" required minLength={10} value={confirmation} onChange={event => setConfirmation(event.target.value)}/></label>{error && <div className="web-message error" role="alert">{error}</div>}{done && <p role="status">Password changed. Your documents are available.</p>}<button disabled={busy}>Change password</button></form></details>;
 }

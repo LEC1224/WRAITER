@@ -4,7 +4,11 @@
 
 Open [wraiter.lecani.se](https://wraiter.lecani.se), create an email account and confirm the email. Account passwords require at least 10 characters with letters and numbers. Capitals and symbols are optional.
 
-Sign in with your account email and password. When creating a cloud library, choose a separate document passphrase and save the recovery key before opening your documents. On another device, sign in and enter the document passphrase or recovery key. Select **Remember document access on this device** on a personal device to reopen your library after signing in. Signing out forgets that device's saved key.
+Sign in with your account email and password. Private encryption is selected by default. When creating a private cloud library, choose a separate document passphrase and save the recovery key before opening your documents. On another device, sign in and enter the document passphrase or recovery key. Select **Remember document access on this device** on a personal device to reopen your library after signing in. Signing out forgets that device's saved key.
+
+To use your cloud library without a document passphrase, select **Use unencrypted storage…** during setup, or **Document access → Turn off cloud encryption…** in an unlocked library. Read the notice and select **Store my cloud documents unencrypted**. This changes every cloud document on both WRAITER sites. A fresh device can open the library after signing in. Your local desktop manuscripts are uploaded only when you choose to upload them.
+
+To encrypt the library again, select **Document access → Turn on cloud encryption**, choose a new document passphrase and save the recovery key. Older unencrypted backups may still exist. If the connection drops during conversion, reopen the library to check its current setting. An unsuccessful conversion preserves the original documents.
 
 Existing users can sign in as usual and open **Document access → Upgrade document protection** in web account options or the desktop Cloud library. Open the existing library first, using its earlier password, passphrase or saved recovery key if prompted. Update your other clients before upgrading. An unlocked device can set a new document passphrase. Account password resets restore sign-in. Keep your recovery key somewhere accessible if your devices are lost.
 

@@ -37,7 +37,7 @@ export default function AccountPopover({ account, used, quota, documentKey, acce
     <details className="cloud-vault-settings"><summary>Document access</summary>
       <VaultControls key={access.state.vault?.version} version={access.state.vault?.version} hasRecovery={Boolean(access.state.vault?.recovery)} unlocked actions={access} rememberDefault={remember}/>
     </details>
-    <PasswordChange user={account.user} sessionTag={account.sessionCacheTag} documentKey={documentKey} onChanged={onPasswordChange}/>
+    <PasswordChange unencrypted={access.state.vault?.version === 4} user={account.user} sessionTag={account.sessionCacheTag} documentKey={documentKey} onChanged={onPasswordChange}/>
     <a href="/privacy.html" target="_blank" rel="noreferrer">Privacy &amp; data</a>
     <button className="web-delete-account" aria-expanded={confirmDelete} onClick={() => setConfirmDelete(value => !value)}>Delete account…</button>
     {confirmDelete && <form className="web-delete-form" onSubmit={submitDelete}>

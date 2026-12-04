@@ -339,7 +339,7 @@ app.whenReady().then(async () => {
   handle('cloud:logout', () => serial(() => cloud.logout()));
   handle('cloud:list', () => cloud.list());
   handle('cloud:vault-status', () => cloud.vaultStatus());
-  for (const action of ['prepare', 'commit', 'unlock', 'startPairing', 'checkPairing', 'cancelPairing', 'approveDevice']) {
+  for (const action of ['prepare', 'commit', 'unlock', 'startPairing', 'checkPairing', 'cancelPairing', 'approveDevice', 'disableEncryption']) {
     handle('cloud:vault-' + action, (_event, input) => serial(() => cloud.vaultAction(action, input)));
   }
   handle('cloud:vault-lock', () => serial(() => cloud.lockVault()));

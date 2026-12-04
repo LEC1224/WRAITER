@@ -4,6 +4,8 @@ const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { canonicalBase64Length } = require('./base64.mjs');
 
+const { storedRow } = require('./plain-storage.cjs');
+
 const QUOTA = 1_000_000_000;
 const MAX_PAYLOAD_BYTES = 64 * 1024 * 1024 + 16;
 const MAX_METADATA_BYTES = 64 * 1024;
@@ -61,6 +63,9 @@ class Store {
       CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY,value TEXT NOT NULL);
       INSERT OR IGNORE INTO metadata VALUES('schema','1');`);
     if (!this.db.prepare('PRAGMA table_info(documents)').all().some(column => column.name === 'sealed')) this.db.exec('ALTER TABLE documents ADD COLUMN sealed TEXT');
+    if (!this.db.prepare('PRAGMA table_info(documents)').all().some(column => column.name === 'receipt')) this.db.exec('ALTER TABLE documents ADD COLUMN receipt TEXT');
+    if (!this.db.prepare('PRAGMA table_info(vaults)').all().some(column => column.name === 'storage_id')) this.db.exec('ALTER TABLE vaults ADD COLUMN storage_id TEXT');
+    this.db.exec('CREATE TABLE IF NOT EXISTS previous_private_vaults(user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, vault TEXT NOT NULL, PRIMARY KEY(user_id,vault))');
     // Older writers also maintain this index through SQLite. Only the small
     // encrypted header and public row fields are needed to open the library.
     this.db.exec(`CREATE INDEX IF NOT EXISTS documents_library ON documents
@@ -72,7 +77,7 @@ class Store {
   userById(id) { return this.db.prepare('SELECT * FROM users WHERE id=?').get(id); }
   publicUser(user) { return { id: user.id, email: user.email, verified: Boolean(user.verified), createdAt: user.created_at }; }
   createUser(email, passwordHash) { const user = { id: randomUUID(), email, password_hash: passwordHash, created_at: new Date().toISOString() }; this.db.prepare('INSERT INTO users(id,email,password_hash,created_at) VALUES(?,?,?,?)').run(user.id, email, passwordHash, user.created_at); return this.userById(user.id); }
-  used(userId) { return this.db.prepare('SELECT COALESCE(SUM(bytes),0) AS used FROM documents WHERE user_id=?').get(userId).used + (this.db.prepare('SELECT bytes FROM vaults WHERE user_id=?').get(userId)?.bytes || 0) + Buffer.byteLength(this.userById(userId)?.settings || '{}'); }
+  used(userId) { return this.db.prepare('SELECT COALESCE(SUM(bytes),0) AS used FROM documents WHERE user_id=?').get(userId).used + (this.db.prepare('SELECT bytes FROM vaults WHERE user_id=?').get(userId)?.bytes || 0) + Buffer.byteLength(this.userById(userId)?.settings || '{}') + this.db.prepare('SELECT COALESCE(SUM(length(vault)),0) AS bytes FROM previous_private_vaults WHERE user_id=?').get(userId).bytes; }
   account(user) { return { user: this.publicUser(user), settings: JSON.parse(user.settings), usedBytes: this.used(user.id), quotaBytes: this.quota }; }
   limited(key, maximum, milliseconds) { const now = Date.now(); return this.transaction(() => { const prior = this.db.prepare('SELECT * FROM limits WHERE key=?').get(key); if (prior && prior.expires > now && prior.count >= maximum) return true; this.db.prepare('INSERT INTO limits VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET count=excluded.count,expires=excluded.expires').run(key, prior?.expires > now ? prior.count + 1 : 1, prior?.expires > now ? prior.expires : now + milliseconds); return false; }); }
   createToken(userId, kind, hash, expires) { this.db.prepare('DELETE FROM tokens WHERE user_id=? AND kind=?').run(userId, kind); this.db.prepare('INSERT INTO tokens VALUES(?,?,?,?)').run(hash, userId, kind, expires); }
@@ -82,7 +87,16 @@ class Store {
   deleteSession(hash) { this.db.prepare('DELETE FROM sessions WHERE hash=?').run(hash); }
   verify(userId) { this.db.prepare('UPDATE users SET verified=1 WHERE id=?').run(userId); return this.userById(userId); }
   password(userId, hash) { this.db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(hash,userId); this.db.prepare('DELETE FROM sessions WHERE user_id=?').run(userId); }
-  vault(userId) { const row = this.db.prepare('SELECT vault,revision FROM vaults WHERE user_id=?').get(userId); return { vault:row ? JSON.parse(row.vault) : null,revision:row?.revision || 0,legacyDocuments:this.db.prepare('SELECT COUNT(*) AS count FROM documents WHERE user_id=? AND sealed IS NULL').get(userId).count }; }
+  vault(userId) {
+    const row = this.db.prepare('SELECT vault,revision,storage_id FROM vaults WHERE user_id=?').get(userId);
+    const vault = row ? JSON.parse(row.vault) : null;
+    return { vault, revision: row?.revision || 0, ...(row?.storage_id && { storageId: row.storage_id }),
+      legacyDocuments: vault?.version === 4 ? 0 : this.db.prepare('SELECT COUNT(*) AS count FROM documents WHERE user_id=? AND sealed IS NULL').get(userId).count };
+  }
+  requireStorage(userId, generation) {
+    const current = this.db.prepare('SELECT storage_id FROM vaults WHERE user_id=?').get(userId)?.storage_id;
+    if ((current || null) !== (generation || null)) throw new CloudError(409,'Cloud storage changed on another device. Reload the web app or refresh the desktop Cloud library before saving.','STORAGE_CONFLICT');
+  }
   saveVault(userId,input) {
     const prepared=vaultInput(input);
     return this.transaction(() => this.writeVault(userId,prepared));
@@ -91,6 +105,7 @@ class Store {
       const existing = this.db.prepare('SELECT revision,bytes,vault FROM vaults WHERE user_id=?').get(userId);
       if (baseRevision !== (existing?.revision || 0)) throw new CloudError(409,'Your document vault changed on another device. Reload and unlock its current version before trying again.','VAULT_CONFLICT');
       const prior = existing && JSON.parse(existing.vault);
+      if (prior?.version === 4) throw new CloudError(409,'Use the cloud encryption setting to convert this library.','STORAGE_CONFLICT');
       if (prior?.version === 3 && (vault.version !== 3 || JSON.stringify(vault.keyCheck) !== JSON.stringify(prior.keyCheck))) throw new CloudError(409,'This library already uses a private document key. Update WRAITER and unlock the existing vault.','VAULT_CONFLICT');
       if (vault.version === 3 && prior?.recovery && JSON.stringify(vault.recovery) !== JSON.stringify(prior.recovery)) throw new CloudError(409,'Keep the existing recovery key when updating this vault.','VAULT_CONFLICT');
       if (this.used(userId) - (existing?.bytes || 0) + bytes > this.quota) throw new CloudError(413,'Your 1 GB cloud storage is full. Download or remove documents to make space.','QUOTA_EXCEEDED');
@@ -114,19 +129,20 @@ class Store {
     });
   }
   list(userId) {
+    const plain = this.db.prepare("SELECT 1 FROM vaults WHERE user_id=? AND json_extract(vault,'$.version')=4").get(userId);
     const records = this.db.prepare(`SELECT id,${libraryTitle} AS title,sealed IS NOT NULL AS encrypted,
       ${libraryMetadata} AS metadata,revision,bytes,updated_at AS updatedAt
       FROM documents WHERE user_id=? ORDER BY updated_at DESC,id`).all(userId);
     const documents = records.map(({ title, encrypted, metadata, ...row }) => encrypted
       ? { ...row, encrypted: true, metadata: JSON.parse(metadata) }
-      : { ...row, legacy: true, title });
+      : { ...row, ...(plain ? { unencrypted: true } : { legacy: true }), title });
     return { documents,usedBytes:this.used(userId),quotaBytes:this.quota };
   }
   document(userId, id) {
     const row = this.db.prepare('SELECT * FROM documents WHERE user_id=? AND id=?').get(userId,id);
     if (!row) throw new CloudError(404, 'Document not found.');
     const info = { id: row.id, revision: row.revision, bytes: row.bytes, updatedAt: row.updated_at };
-    if (row.sealed === null) return { ...info, legacy: true, project: JSON.parse(row.project), journal: JSON.parse(row.journal) };
+    if (row.sealed === null) return { ...info, ...(row.receipt ? { unencrypted: true, receipt: JSON.parse(row.receipt) } : { legacy: true }), project: JSON.parse(row.project), journal: JSON.parse(row.journal) };
     // An unreadable envelope can still be downloaded exactly as it was stored.
     try { return { ...info, sealed: JSON.parse(row.sealed) }; }
     catch { return { ...info, sealed: row.sealed }; }
@@ -135,16 +151,19 @@ class Store {
     encryptedInput(input);
     if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,200}$/.test(id)) throw new CloudError(400, 'Invalid cloud document identifier.');
     if (input.id != null && input.id !== id) throw new CloudError(400,'Document identifier does not match.');
-    const sealedJSON = JSON.stringify(validateSealed(input.sealed)), bytes = Buffer.byteLength(sealedJSON);
+    const sealed = validateSealed(input.sealed);
     return this.transaction(() => {
-      if (!this.db.prepare('SELECT 1 FROM vaults WHERE user_id=?').get(userId)) throw new CloudError(409,'Set up your encrypted document vault in the updated WRAITER app before saving cloud documents.','VAULT_REQUIRED');
+      const storage = this.db.prepare('SELECT vault FROM vaults WHERE user_id=?').get(userId);
+      if (!storage) throw new CloudError(409,'Set up your encrypted document vault in the updated WRAITER app before saving cloud documents.','VAULT_REQUIRED');
+      this.requireStorage(userId,input.storageId);
+      const row = storedRow(JSON.parse(storage.vault), userId, id, sealed), { bytes } = row;
       const existing = this.db.prepare('SELECT revision,bytes FROM documents WHERE user_id=? AND id=?').get(userId,id);
       if (create && existing) throw new CloudError(409, 'This document already exists. Save as a new copy or reopen the cloud version.', 'REVISION_CONFLICT');
       if (!create && !existing) throw new CloudError(404, 'Document not found.');
       if (existing && input.baseRevision !== existing.revision) throw new CloudError(409, 'This document changed in another tab or device. Your local copy is preserved. Open the latest version or save a separate copy.', 'REVISION_CONFLICT');
       if (this.used(userId) - (existing?.bytes || 0) + bytes > this.quota) throw new CloudError(413, 'Your 1 GB cloud storage is full. Download or remove documents to make space.', 'QUOTA_EXCEEDED');
       const revision = (existing?.revision || 0) + 1, updatedAt = new Date().toISOString();
-      this.db.prepare('INSERT INTO documents(id,user_id,title,project,journal,revision,bytes,updated_at,sealed) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id,id) DO UPDATE SET title=excluded.title,project=excluded.project,journal=excluded.journal,revision=excluded.revision,bytes=excluded.bytes,updated_at=excluded.updated_at,sealed=excluded.sealed').run(id,userId,'Encrypted document','{}','[]',revision,bytes,updatedAt,sealedJSON);
+      this.db.prepare('INSERT INTO documents(id,user_id,title,project,journal,revision,bytes,updated_at,sealed,receipt) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id,id) DO UPDATE SET title=excluded.title,project=excluded.project,journal=excluded.journal,revision=excluded.revision,bytes=excluded.bytes,updated_at=excluded.updated_at,sealed=excluded.sealed,receipt=excluded.receipt').run(id,userId,row.title,row.project,row.journal,revision,bytes,updatedAt,row.sealed,row.receipt);
       return { id,revision,bytes,updatedAt,usedBytes:this.used(userId),quotaBytes:this.quota };
     });
   }
