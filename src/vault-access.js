@@ -1,4 +1,4 @@
-import { createUnencryptedStorage, openStoredDocument, sealDocument, deviceTransfer, newApprovalCode, preparePrivateVault, unlockVault, verifyVaultKey } from './cloud-vault.js';
+import { createUnencryptedStorage, openStoredDocument, sealDocument, deviceTransfer, newApprovalCode, prepareDeviceVault, preparePrivateVault, unlockVault, verifyVaultKey } from './cloud-vault.js';
 
 // Keep an equality check for this sign-in in memory. It lets us reject password
 // reuse locally without retaining the login password or sending a passphrase.
@@ -172,9 +172,11 @@ export class VaultAccess {
 
   async prepare(passphrase) {
     const { vault, revision } = await this.currentVault();
-    if (await this.matchesPassword?.(passphrase)) throw new Error('Choose a different passphrase from your account password.');
+    const device = passphrase?.method === 'trusted-device';
+    if (device && vault && vault.version !== 4) throw new Error('Unlock your existing library and remember this device.');
+    if (!device && await this.matchesPassword?.(passphrase)) throw new Error('Choose a different passphrase from your account password.');
     const changingStorage = vault?.version === 4;
-    const prepared = await preparePrivateVault(this.userId, passphrase, changingStorage ? null : vault, changingStorage ? null : this.getKey());
+    const prepared = device ? await prepareDeviceVault(this.userId) : await preparePrivateVault(this.userId, passphrase, changingStorage ? null : vault, changingStorage ? null : this.getKey());
     this.checkSession();
     const id = crypto.randomUUID();
     this.prepared = { id, key: prepared.key, vault: prepared.vault, baseRevision: revision, changingStorage };
@@ -195,7 +197,7 @@ export class VaultAccess {
     }
     this.checkSession();
     this.state = saved;
-    await this.install(prepared.key, saved, remember);
+    await this.install(prepared.key, saved, vault.unlockMethod === 'trusted-device' || remember);
     this.prepared = null;
   }
 }

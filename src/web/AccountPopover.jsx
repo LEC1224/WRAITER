@@ -37,7 +37,7 @@ export default function AccountPopover({ account, used, quota, documentKey, acce
     <p>{formatBytes(used)} of {formatBytes(quota)} used</p>
     <button onClick={onLogout} disabled={busy}><LogOut size={16}/>Sign out</button>
     <details className="cloud-vault-settings"><summary>Document access</summary>
-      <VaultControls key={access.state.vault?.version} version={access.state.vault?.version} hasRecovery={Boolean(access.state.vault?.recovery)} unlocked actions={access} rememberDefault={remember}/>
+      <VaultControls key={access.state.vault?.version} version={access.state.vault?.version} unlockMethod={access.state.vault?.unlockMethod} hasRecovery={Boolean(access.state.vault?.recovery)} unlocked actions={access} rememberDefault={remember}/>
     </details>
     <SignInMethods actions={socialActions}/>
     <PasswordChange unencrypted={access.state.vault?.version === 4} user={account.user} sessionTag={account.sessionCacheTag} documentKey={documentKey} onChanged={onPasswordChange}/>

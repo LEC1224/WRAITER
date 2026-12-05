@@ -21,7 +21,7 @@ export default function VaultGate({ user, state, sessionTag, actions, onSignOut,
   return <main className="web-vault-screen"><section className="web-vault-card">
     <div className="web-brand compact"><img className="web-brand-mark" src={appIcon} alt=""/><span>WRAITER<small>Document access</small></span></div>
     <p className="web-vault-account">{user.email}</p>
-    <VaultControls version={state.vault?.version} hasRecovery={Boolean(state.vault?.recovery)} unlocked={false} actions={actions}/>
+    <VaultControls version={state.vault?.version} unlockMethod={state.vault?.unlockMethod} hasRecovery={Boolean(state.vault?.recovery)} unlocked={false} actions={actions}/>
     <button className="web-text-button" onClick={() => onRefresh().catch(err => setError(err.message))}>Refresh document access</button>
     <button className="web-text-button" onClick={() => onSignOut().catch(err => setError(err.message))}>Sign out</button>
     {error && <p role="alert">{error}</p>}

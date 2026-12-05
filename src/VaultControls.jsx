@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { ApproveDevice, RequestApproval } from './DeviceApproval.jsx';
 import './vault-controls.css';
 
-export default function VaultControls({ version, unlocked, hasRecovery, actions, onDone, rememberDefault = false }) {
+export default function VaultControls({ version, unlockMethod, unlocked, hasRecovery, actions, onDone, rememberDefault = false }) {
   const [mode, setMode] = useState(!unlocked && !version ? 'setup' : 'home');
   const [secret, setSecret] = useState(''), [repeat, setRepeat] = useState('');
   const [remember, setRemember] = useState(rememberDefault), [draft, setDraft] = useState(null);
@@ -19,7 +19,7 @@ export default function VaultControls({ version, unlocked, hasRecovery, actions,
   }
   async function finish(prepared) {
     await actions.commit({ id: prepared.id, remember });
-    select('home'); setMessage(plain ? 'Cloud encryption is on.' : 'Document passphrase saved.');
+    select('home'); setMessage(prepared.device ? 'This device can open your private library.' : plain ? 'Cloud encryption is on.' : 'Document passphrase saved.');
     await onDone?.();
   }
   function submit(event) {
@@ -40,6 +40,12 @@ export default function VaultControls({ version, unlocked, hasRecovery, actions,
   }
   if (version === 3 && !unlocked && mode === 'request') return <RequestApproval actions={actions} remember={remember} setRemember={setRemember} onDone={onDone} onBack={() => select('home')}/>;
   if (version === 3 && unlocked && mode === 'approve') return <ApproveDevice actions={actions} onBack={() => select('home')}/>;
+  if (unlockMethod === 'trusted-device' && !unlocked && mode === 'home') return <section className="vault-controls">
+    <h3>Unlock your private library</h3>
+    <p>Approve this device from a device that already opens your documents, or enter your saved recovery key.</p>
+    <button className="primary-button" onClick={() => select('request')}>Approve from another device</button>
+    <button className="secondary-button" onClick={() => select('recovery')}>Use recovery key</button>
+  </section>;
   if (mode === 'unencrypted') return <section className="vault-controls" aria-label="Confirm unencrypted storage">
     <h3>Store cloud documents unencrypted?</h3>
     <p>You’ll be able to open your cloud library as soon as you sign in, without a document passphrase. LEC1224’s server will store your titles, manuscripts and editing history in readable form.</p>
@@ -53,10 +59,15 @@ export default function VaultControls({ version, unlocked, hasRecovery, actions,
   </section>;
   const editing = configuring || !unlocked;
   return <div className="vault-controls">
+    {configuring && (!version || plain) && !draft && <section>
+      <h3>Open private documents on this device</h3>
+      <p>On a personal device, WRAITER can remember your document key. Save a recovery key for new devices, or approve them from this one. Signing out forgets this device.</p>
+      <button className="primary-button" disabled={busy} onClick={() => perform(async () => setDraft({ ...await actions.prepare({ method: 'trusted-device' }), device: true }))}>Trust this device and get recovery key</button>
+    </section>}
     {editing ? <form onSubmit={submit}>
       {draft ? <>
         <h3>Save your recovery key</h3>
-        <p>Save this key in your password manager or another private place. It opens your documents if you lose your passphrase and trusted devices.</p>
+        <p>Save this key in your password manager or another private place. It opens your documents if you lose access to your trusted devices.</p>
         <label>Recovery key<input readOnly value={draft.recoveryKey} onFocus={event => event.target.select()} spellCheck={false}/></label>
         <button className="primary-button" disabled={busy}>I saved my recovery key</button>
       </> : <>
@@ -69,7 +80,7 @@ export default function VaultControls({ version, unlocked, hasRecovery, actions,
         {configuring && <label>Confirm document passphrase<input type="password" autoComplete="new-password" required value={repeat} onChange={event => setRepeat(event.target.value)}/></label>}
         <label className="vault-remember"><input type="checkbox" checked={remember} onChange={event => setRemember(event.target.checked)}/>Remember document access on this device</label>
         <button className="primary-button" disabled={busy}>{configuring ? 'Save document passphrase' : 'Unlock documents'}</button>
-        {!configuring && hasRecovery && <button className="secondary-button" disabled={busy} type="button" onClick={() => select(mode === 'recovery' ? 'home' : 'recovery')}>{mode === 'recovery' ? 'Use password or passphrase' : 'Use recovery key'}</button>}
+        {!configuring && hasRecovery && <button className="secondary-button" disabled={busy} type="button" onClick={() => select(mode === 'recovery' ? 'home' : 'recovery')}>{mode === 'recovery' ? (unlockMethod === 'trusted-device' ? 'Back to device approval' : 'Use password or passphrase') : 'Use recovery key'}</button>}
       </>}
       {(draft || (unlocked && configuring)) && <button className="secondary-button" disabled={busy} type="button" onClick={() => select(unlocked ? 'home' : 'setup')}>Back</button>}
     </form> : <button className="secondary-button" onClick={() => select('change')}>{plain ? 'Turn on cloud encryption' : version === 3 ? 'Set a new document passphrase' : 'Upgrade document protection'}</button>}

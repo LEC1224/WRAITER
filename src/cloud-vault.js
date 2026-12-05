@@ -145,6 +145,19 @@ export async function preparePrivateVault(userId, secret, previous, key) {
   return created;
 }
 
+// Retain the v3 recovery format so older installations can still approve a
+// device or use a saved recovery key. The random wrapping secret is discarded.
+export async function prepareDeviceVault(userId) {
+  const entropy = webCrypto().getRandomValues(new Uint8Array(32));
+  try {
+    const prepared = await preparePrivateVault(userId, base64(entropy));
+    prepared.vault.unlockMethod = 'trusted-device';
+    const recovered = await unlockVault(userId, prepared.vault, prepared.recoveryKey, { recovery: true });
+    await verifyVaultKey(userId, prepared.vault, recovered);
+    return prepared;
+  } finally { entropy.fill(0); }
+}
+
 export async function verifyVaultKey(userId, vault, key) {
   try {
     const marker = await decrypt(key, userId, '', 'vault-key-check', vault.keyCheck, 32);

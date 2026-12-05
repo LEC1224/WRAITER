@@ -151,7 +151,7 @@ class CloudClient {
       });
       this.access = access;
     }
-    return { remembered: Boolean(cache), exists: Boolean(result.vault), version: result.vault?.version, unlocked: Boolean(this.vaultKey && this.vaultUserId === state.userId), revision: result.revision, legacyDocuments: result.legacyDocuments || 0, migration: this.migration, needsLegacyMigration: result.vault?.version === 1, canUseRecoveryKey: Boolean(result.vault?.recovery) };
+    return { remembered: Boolean(cache), exists: Boolean(result.vault), unlockMethod: result.vault?.unlockMethod, version: result.vault?.version, unlocked: Boolean(this.vaultKey && this.vaultUserId === state.userId), revision: result.revision, legacyDocuments: result.legacyDocuments || 0, migration: this.migration, needsLegacyMigration: result.vault?.version === 1, canUseRecoveryKey: Boolean(result.vault?.recovery) };
   }
   async unlocked() {
     const state = await this.load();

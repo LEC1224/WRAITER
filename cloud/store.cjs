@@ -27,11 +27,14 @@ function validateVault(value) {
   const accountPassword = value?.version === 2;
   const keys = ['version','kdf','wrappedKey','recovery'];
   if (accountPassword) keys.push('credential');
-  if (value?.version === 3) keys.push('keyCheck');
+  if (value?.version === 3) {
+    keys.push('keyCheck');
+    if (value.unlockMethod === 'trusted-device') keys.push('unlockMethod');
+  }
   object(value,keys,'document vault');
   object(value.kdf,['name','hash','iterations','salt'],'vault key derivation');
   if (![1,2,3].includes(value.version) || (accountPassword && value.credential !== 'account-password') || value.kdf.name !== 'PBKDF2' || value.kdf.hash !== 'SHA-256' || value.kdf.iterations !== 600000) throw new CloudError(400,'Unsupported document vault. Reload the updated WRAITER app.','INVALID_ENCRYPTED_DATA');
-  return { version:value.version,...(accountPassword ? {credential:'account-password'} : {}), kdf:{ name:'PBKDF2',hash:'SHA-256',iterations:600000,salt:base64(value.kdf.salt,16,16,'vault salt') }, wrappedKey:box(value.wrappedKey,48,48,'wrapped vault key'), recovery:accountPassword && value.recovery === null ? null : box(value.recovery,48,48,'vault recovery key'), ...(value.version === 3 ? { keyCheck:box(value.keyCheck,32,32,'vault key check') } : {}) };
+  return { version:value.version,...(accountPassword ? {credential:'account-password'} : {}), kdf:{ name:'PBKDF2',hash:'SHA-256',iterations:600000,salt:base64(value.kdf.salt,16,16,'vault salt') }, wrappedKey:box(value.wrappedKey,48,48,'wrapped vault key'), recovery:accountPassword && value.recovery === null ? null : box(value.recovery,48,48,'vault recovery key'), ...(value.version === 3 ? { keyCheck:box(value.keyCheck,32,32,'vault key check') } : {}), ...(value.unlockMethod === 'trusted-device' && { unlockMethod: 'trusted-device' }) };
 }
 function vaultInput(input) { const vault=validateVault(input?.vault); if (!Number.isSafeInteger(input.baseRevision) || input.baseRevision < 0) throw new CloudError(400,'A vault revision is required. Reload your library.','VAULT_CONFLICT'); const json=JSON.stringify(vault); return {vault,json,bytes:Buffer.byteLength(json),baseRevision:input.baseRevision}; }
 function validateSealed(value) {

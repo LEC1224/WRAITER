@@ -34,6 +34,28 @@ async function fixture(t) {
 }
 const contents = { project:{id:'prose',title:'Private title',chapters:[{text:'A manuscript marker'}],snapshots:[{checkpoint:'preserved'}]},journal:[{edit:'an earlier draft'}] };
 
+test('device-based private setup supports recovery, device approval and adding an optional passphrase', async t => {
+  const {store,user,client} = await fixture(t);
+  const owner = client(user);
+  const setup = await owner.access.prepare({method:'trusted-device'});
+  assert.equal(store.vault(user).vault, null);
+  await owner.access.commit(setup);
+  const state = store.vault(user);
+  assert.equal(state.vault.unlockMethod, 'trusted-device');
+  assert.ok(!JSON.stringify(state).includes(setup.recoveryKey));
+  const other = client(user), recovered = client(user);
+  await recovered.access.unlock({secret:setup.recoveryKey, recovery:true});
+  const approval = await other.access.startPairing();
+  await recovered.access.approveDevice(approval.code);
+  assert.equal((await other.access.checkPairing(approval)).approved,true);
+  const changed = await other.access.prepare('an optional private passphrase');
+  await other.access.commit(changed);
+  const {verifyVaultKey} = await import('../src/cloud-vault.js');
+  assert.equal(store.vault(user).vault.unlockMethod,undefined);
+  await verifyVaultKey(user,store.vault(user).vault,owner.getKey());
+  await client(user).access.unlock({secret:setup.recoveryKey,recovery:true});
+});
+
 test('only an explicit choice stores readable manuscripts and journals, and re-encryption uses a fresh private key', async t => {
   const {store,user,client,stranger} = await fixture(t);
   const {sealDocument,openStoredDocument,openUnencryptedStorage,unlockVault,openDocument} = await import('../src/cloud-vault.js');
