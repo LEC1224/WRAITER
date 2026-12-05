@@ -17,7 +17,8 @@ const { launchBrowser } = require('./browser-launch.cjs');
   try {
     const landing = await page.goto(origin, { waitUntil: 'networkidle' }); assert.equal(landing.status(), 200); assert.equal(new URL(page.url()).protocol, 'https:');
     await page.getByRole('button', { name: 'Sign in', exact: true }).waitFor();
-    await page.getByText('Your cloud documents are encrypted by default. You can choose unencrypted storage in Document access.', { exact: true }).waitFor();
+    await page.getByText(/Google Drive, a private GitHub repository, or WRAITER Cloud\. Private encryption is the default\./).waitFor();
+    await page.getByText('250 MB included on WRAITER', { exact: true }).waitFor();
     const listing = await context.request.get(origin + '/api/social/providers');
     assert.equal(listing.status(), 200);
     const { providers } = await listing.json();
