@@ -6,6 +6,7 @@ const { requireSecureStorage } = require('./secure-storage.cjs');
 const { browserLogin } = require('./social-login.cjs');
 const vaultCrypto = import('../src/cloud-vault.js');
 const vaultModule = import('../src/vault-access.js');
+const providerModule = import('../src/provider-storage.js');
 
 const CLOUD_ORIGIN = 'https://wraiter.lecani.se';
 const digest = value => createHash('sha256').update(String(value)).digest('hex');
@@ -47,14 +48,41 @@ class CloudClient {
     await atomicWrite(this.filename, JSON.stringify({ version: 1, encrypted: this.safeStorage.encryptString(JSON.stringify(state)).toString('base64') }));
     this.state = state;
   }
-  async request(route, { method = 'GET', body, anonymous = false, expectedUserId, expectedToken, storageId } = {}) {
+  async request(route, options={}) {
+    if (!route.startsWith('/api/documents') && !route.includes('/external/')) return this.rawRequest(route,options);
+    const state=await this.load();
+    const bound={...options,expectedUserId:options.expectedUserId || state?.userId,expectedToken:options.expectedToken || state?.token};
+    return (await this.providerTransport()).dispatch(route,bound,bound.expectedUserId,this.providerSession===bound.expectedToken);
+  }
+  async providerTransport() {
+    const {providerStorage}=await providerModule;
+    this.transport ||= providerStorage((route,options)=>this.rawRequest(route,options),this.fetch);
+    return this.transport;
+  }
+  async manageStorage({action,input={}}) {
+    const state=await this.load();
+    if (!state?.token) throw new Error('Sign in before choosing storage.');
+    return (await this.providerTransport()).manage(action,input,state.userId,{expectedUserId:state.userId,expectedToken:state.token});
+  }
+  async moveDocument({id,destination}) {
+    const {state,key,storageId}=await this.unlocked(), saved=await this.get(id);
+    const journal=Array.isArray(saved.journal) ? saved.journal : saved.journal?.events;
+    const sealed=await (await vaultCrypto).sealDocument(key,state.userId,id,{project:saved.project,journal});
+    const result=await this.request('/api/documents/'+documentId(id),{method:'PUT',destination,expectedUserId:state.userId,expectedToken:state.token,storageId,body:{id,baseRevision:saved.revision,sealed}});
+    await this.sameAccount(state);
+    const latest=await this.load(), links={...latest.links};
+    for (const [local,link] of Object.entries(links)) if (link.id===id && link.revision===saved.revision) links[local]={...link,revision:result.revision};
+    await this.persist({...latest,links});
+    return result;
+  }
+  async rawRequest(route, { method = 'GET', body, anonymous = false, expectedUserId, expectedToken, storageId } = {}) {
     const state = anonymous ? null : await this.load();
     if (!anonymous && !state?.token) throw new Error('Sign in to your WRAITER cloud account first.');
     if (expectedUserId && state?.userId !== expectedUserId) throw new Error('Your cloud account changed. Sign in and unlock its document vault again.');
     if (expectedToken && state?.token !== expectedToken) throw new Error('Your cloud sign-in changed. Try again from its current session.');
     const response = await this.fetch(CLOUD_ORIGIN + route, {
       method, redirect: 'error', signal: AbortSignal.timeout(120000),
-      headers: { 'X-Wraiter-Request': '1', 'X-Wraiter-Vault-Version': '3', 'X-Wraiter-Storage-Version': '1', ...(storageId && { 'X-Wraiter-Storage': storageId }), ...(body ? { 'Content-Type': 'application/json' } : {}), ...(state?.token ? { Authorization: `Bearer ${state.token}` } : {}), ...(expectedUserId ? { 'X-Wraiter-User': expectedUserId } : {}) },
+      headers: { 'X-Wraiter-Request': '1', 'X-Wraiter-Vault-Version': '3', 'X-Wraiter-Storage-Version': '1', 'X-Wraiter-Provider-Storage':'1', ...(storageId && { 'X-Wraiter-Storage': storageId }), ...(body ? { 'Content-Type': 'application/json' } : {}), ...(state?.token ? { Authorization: `Bearer ${state.token}` } : {}), ...(expectedUserId ? { 'X-Wraiter-User': expectedUserId } : {}) },
       ...(body ? { body: JSON.stringify(body) } : {})
     });
     const result = await response.json().catch(() => ({}));
@@ -68,12 +96,17 @@ class CloudClient {
   async status() {
     const state = await this.load();
     if (!state?.token) return { connected: false, origin: CLOUD_ORIGIN };
-    try { return { ...(await this.request('/api/auth/me')), connected: true, origin: CLOUD_ORIGIN, vault: await this.vaultStatus() }; }
+    try {
+      const account=await this.request('/api/auth/me',{expectedUserId:state.userId,expectedToken:state.token});
+      await this.sameAccount(state);
+      this.providerSession=account.providerStorage ? state.token : null;
+      return {...account,connected:true,origin:CLOUD_ORIGIN,vault:await this.vaultStatus()};
+    }
     catch (error) { if (error.code === 401) return { connected: false, origin: CLOUD_ORIGIN, message: 'Your cloud sign-in expired. Sign in again.' }; throw error; }
   }
   cancelSocial() { this.socialPending?.abort(new Error('Desktop sign-in cancelled.')); }
   async socialStart({ provider, intent = 'signin' }, serialize = action => action()) {
-    if (!['google', 'facebook', 'github'].includes(provider) || !['signin','link','reauth'].includes(intent)) throw new Error('Choose an available sign-in method.');
+    if (!['google', 'facebook', 'github'].includes(provider) || !['signin','link','reauth','storage'].includes(intent)) throw new Error('Choose an available sign-in method.');
     requireSecureStorage(this.safeStorage);
     this.cancelSocial();
     const controller = new AbortController(); this.socialPending = controller;

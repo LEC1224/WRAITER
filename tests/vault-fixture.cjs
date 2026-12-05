@@ -6,6 +6,9 @@ async function seedAccountVault(store, userId, password) {
 }
 
 async function setupPrivateVault(scope, passphrase, remember = true) {
+  const option=scope.getByRole('button',{name:'Use a document passphrase',exact:true});
+  await Promise.race([option.waitFor(),scope.getByLabel('New document passphrase',{exact:true}).waitFor()]);
+  if (await option.isVisible()) await option.click();
   await scope.getByLabel('New document passphrase', { exact: true }).fill(passphrase);
   await scope.getByLabel('Confirm document passphrase', { exact: true }).fill(passphrase);
   await scope.getByLabel('Remember document access on this device').setChecked(remember);

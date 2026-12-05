@@ -77,14 +77,14 @@ class Store {
       (user_id,updated_at DESC,id,revision,bytes,${libraryTitle},sealed IS NOT NULL,${libraryMetadata})`);
     this.db.prepare("UPDATE metadata SET value='2' WHERE key='schema'").run();
   }
-  transaction(action) { this.db.exec('BEGIN IMMEDIATE'); try { const value = action(); this.db.exec('COMMIT'); return value; } catch (error) { this.db.exec('ROLLBACK'); throw error; } }
+  transaction(action) { if (this.db.isTransaction) return action(); this.db.exec('BEGIN IMMEDIATE'); try { const value = action(); this.db.exec('COMMIT'); return value; } catch (error) { this.db.exec('ROLLBACK'); throw error; } }
   user(email) { return this.db.prepare('SELECT * FROM users WHERE email=?').get(email); }
   userById(id) { return this.db.prepare('SELECT * FROM users WHERE id=?').get(id); }
   publicUser(user) { return { id: user.id, email: user.email, verified: Boolean(user.verified), createdAt: user.created_at, ...(user.password_hash === 'social-only' && { passwordless: true }) }; }
   createUser(email, passwordHash) { const user = { id: randomUUID(), email, password_hash: passwordHash, created_at: new Date().toISOString() }; this.db.prepare('INSERT INTO users(id,email,password_hash,created_at) VALUES(?,?,?,?)').run(user.id, email, passwordHash, user.created_at); return this.userById(user.id); }
   used(userId) { return this.db.prepare('SELECT COALESCE(SUM(bytes),0) AS used FROM documents WHERE user_id=?').get(userId).used + (this.db.prepare('SELECT bytes FROM vaults WHERE user_id=?').get(userId)?.bytes || 0) + Buffer.byteLength(this.userById(userId)?.settings || '{}') + this.db.prepare('SELECT COALESCE(SUM(length(vault)),0) AS bytes FROM previous_private_vaults WHERE user_id=?').get(userId).bytes; }
   checkGrowth(userId, added) {
-    if (added > 0 && this.used(userId) + added > this.quota) throw new CloudError(413, 'Your included WRAITER storage is full. Download or remove manuscripts to free space.', 'QUOTA_EXCEEDED');
+    if (added > 0 && this.used(userId) + added > this.quota) throw new CloudError(413, 'Your included WRAITER storage is full. Move manuscripts to your own Drive or repository, or download and remove them to free space.', 'QUOTA_EXCEEDED');
   }
   account(user) { return { user: this.publicUser(user), settings: JSON.parse(user.settings), usedBytes: this.used(user.id), quotaBytes: this.quota }; }
   limited(key, maximum, milliseconds) { const now = Date.now(); return this.transaction(() => { const prior = this.db.prepare('SELECT * FROM limits WHERE key=?').get(key); if (prior && prior.expires > now && prior.count >= maximum) return true; this.db.prepare('INSERT INTO limits VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET count=excluded.count,expires=excluded.expires').run(key, prior?.expires > now ? prior.count + 1 : 1, prior?.expires > now ? prior.expires : now + milliseconds); return false; }); }

@@ -344,6 +344,8 @@ app.whenReady().then(async () => {
   handle('cloud:social-proof', (_e, password) => serial(() => cloud.request('/api/social/password-proof', { method: 'POST', body: { password } })));
   handle('cloud:login', (_e, credentials) => serial(() => cloud.login(credentials)));
   handle('cloud:logout', () => serial(() => cloud.logout()));
+  handle('cloud:storage', (_e,input)=>serial(()=>cloud.manageStorage(input)));
+  handle('cloud:move', (_e,input)=>serial(()=>cloud.moveDocument(input)));
   handle('cloud:list', () => cloud.list());
   handle('cloud:vault-status', () => cloud.vaultStatus());
   for (const action of ['prepare', 'commit', 'unlock', 'startPairing', 'checkPairing', 'cancelPairing', 'approveDevice', 'disableEncryption']) {

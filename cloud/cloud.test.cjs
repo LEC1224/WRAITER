@@ -308,7 +308,7 @@ test('API rejects cross-site writes and the retired AI proxy; CSP permits only d
   const s=await setup(t);assert.equal((await s.request('/api/auth/login','POST',{}, {Origin:'https://attacker.invalid'})).status,403);assert.equal((await s.request('/api/auth/login','POST',{}, {'X-Wraiter-Request':''})).status,403);await s.account('writer@example.com');
   for(const action of ['generate','proofread','inline','agent','probe','models','checkpoint']){const denied=await s.request('/api/ai/'+action,'POST',{settings:{provider:'openai'},apiKey:'SYNTHETIC-NO-PROXY',request:{text:'Synthetic text must not be processed.'}});assert.equal(denied.status,410);assert.equal(denied.body.code,'CLIENT_UPGRADE_REQUIRED');}
   const csp=(await s.request('/api/health')).headers.get('content-security-policy'),connect=csp.match(/connect-src ([^;]+)/)[1];
-  assert.equal(connect,"'self' https://api.openai.com https://api.anthropic.com https://api.x.ai https://openrouter.ai https://generativelanguage.googleapis.com");
+  assert.equal(connect,"'self' https://www.googleapis.com https://api.github.com https://api.openai.com https://api.anthropic.com https://api.x.ai https://openrouter.ai https://generativelanguage.googleapis.com");
 });
 test('retired thesaurus endpoint rejects selection text without invoking lookup or echoing it',async t=>{
   const s=await setup(t);await s.account('thesaurus@example.com');const thesaurus=require('../electron/thesaurus.cjs'),lookup=thesaurus.lookup;let lookups=0;

@@ -44,7 +44,7 @@ export default function AccountPopover({ account, used, quota, documentKey, acce
     <a href="/privacy.html" target="_blank" rel="noreferrer">Privacy &amp; data</a>
     <button className="web-delete-account" aria-expanded={confirmDelete} onClick={() => setConfirmDelete(value => !value)}>Delete account…</button>
     {confirmDelete && <form className="web-delete-form" onSubmit={submitDelete}>
-      <p>This permanently deletes your cloud account, documents and settings. Download your documents first.</p>
+      <p>This permanently deletes your WRAITER account, hosted documents and settings. Files in your own Drive or repository stay there. Download your library first.</p>
       {account.user.passwordless ? <label><input type="checkbox" required/> I confirm permanent deletion of my cloud account and documents.</label> : <label>Current password<input name="password" type="password" autoComplete="current-password" required/></label>}
       <button disabled={busy}>Delete my account and data</button>
     </form>}

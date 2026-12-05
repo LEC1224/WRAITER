@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld('wraiter', {
   cloudVaultDisableEncryption: invoke('cloud:vault-disableEncryption'),
   cloudVaultStartPairing: invoke('cloud:vault-startPairing'), cloudVaultCheckPairing: invoke('cloud:vault-checkPairing'),
   cloudVaultCancelPairing: invoke('cloud:vault-cancelPairing'), cloudVaultApproveDevice: invoke('cloud:vault-approveDevice'),
+  cloudStorage: invoke('cloud:storage'), cloudMove: invoke('cloud:move'),
   cloudVaultStatus: invoke('cloud:vault-status'), cloudVaultPrepare: invoke('cloud:vault-prepare'), cloudVaultCommit: invoke('cloud:vault-commit'), cloudVaultUnlock: invoke('cloud:vault-unlock'), cloudVaultLock: invoke('cloud:vault-lock'), cloudVaultMigrate: invoke('cloud:vault-migrate'),
   reviewMenuState: state => ipcRenderer.send('review:state', state),
   diagnosticsStatus: invoke('diagnostics:status'), openLogFolder: invoke('diagnostics:open-folder'), openCrashDumpFolder: invoke('diagnostics:open-crash-folder'),

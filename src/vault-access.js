@@ -145,7 +145,7 @@ export class VaultAccess {
         if (!contents.project || !Array.isArray(contents.journal)) throw new Error('A manuscript or its editing history could not be opened.');
         const sealed = await sealDocument(prepared.key, this.userId, row.id, contents);
         this.checkSession();
-        await transferRequest(path + '/documents/' + doc, { method: 'PUT', body: { baseRevision: row.revision, sealed } });
+        await transferRequest(path + (row.provider ? '/external/' : '/documents/') + doc, { method: 'PUT', externalKey:prepared.key, body: { baseRevision: row.revision, sealed } });
       }
       this.checkSession();
       return await this.request(path, { method: 'POST', body: { vault: prepared.vault } });

@@ -11,7 +11,7 @@ const { hashPassword } = require(path.join(service, 'auth.cjs'));
 (async () => {
   const provider = await providerFixture(), directory = await fs.mkdtemp(path.join(os.tmpdir(), 'wraiter-social-ui-'));
   const port = Number(process.env.WRAITER_SOCIAL_TEST_PORT || 3068), origin = 'http://127.0.0.1:' + port, inbox = [];
-  const { store, server } = createApplication({ env: { ...provider.env, WRAITER_DATA_DIR:path.join(directory,'cloud'), WRAITER_ORIGIN:origin,
+  const { store, server } = createApplication({ env: { ...provider.env, WRAITER_STORAGE_GITHUB_CLIENT_ID:'storage-client',WRAITER_STORAGE_GITHUB_CLIENT_SECRET:'storage-secret',WRAITER_STORAGE_GITHUB_APP:'wraiter-documents',WRAITER_DATA_DIR:path.join(directory,'cloud'), WRAITER_ORIGIN:origin,
     WRAITER_STATIC_DIR:process.env.WRAITER_WEB_TEST_DIST, WRAITER_SECURE_COOKIES:'0' }, socialFetch:provider.network, sendMail:async (email,kind,code) => inbox.push({email,kind,code}) });
   const { preparePrivateVault, sealDocument } = await import('../src/cloud-vault.js');
   const { newProject } = await import('../src/document.js');
@@ -22,13 +22,21 @@ const { hashPassword } = require(path.join(service, 'auth.cjs'));
   const project = newProject(); project.title = 'Existing private manuscript';
   const sealed = await sealDocument(key,user.id,project.id,{project,journal:[]}); store.save(user.id,project.id,{sealed},true);
   await new Promise(resolve => server.listen(port,'127.0.0.1',resolve));
-  const browser = await launchBrowser(), errors = [];
-  let app;
+  const browser = await launchBrowser(), errors = [], files=require('./storage-provider-fixture.cjs').providerFiles();
+  let app,driveServer;
   const external = /^https:\/\/(?:accounts\.google\.com|www\.facebook\.com|github\.com)\//;
   const callback = url => provider.authorize(url, new URL(url).hostname === 'accounts.google.com' ? {email} : {});
   async function tab() {
     const ctx = await browser.newContext();
     ctx.on('page', p => p.on('pageerror', e => errors.push(e.message)));
+    await ctx.route(/^https:\/\/(?:www\.googleapis\.com\/(?:upload\/)?drive\/|api\.github\.com\/)/,async route=>{
+      const req=route.request(), headers=await req.allHeaders();
+      const cors={'access-control-allow-origin':origin,'access-control-allow-methods':'GET,POST,PUT,PATCH,DELETE,OPTIONS','access-control-allow-headers':'authorization,content-type,accept'};
+      if(req.method()==='OPTIONS')return route.fulfill({status:204,headers:cors});
+      const bytes=req.postDataBuffer(), body=headers['content-type']?.startsWith('multipart/') ? new Blob([bytes]) : bytes?.toString();
+      const result=await files.network(req.url(),{method:req.method(),headers:{Authorization:headers.authorization,'Content-Type':headers['content-type'],Accept:headers.accept},body});
+      await route.fulfill({status:result.status,headers:{...cors,'content-type':'application/json'},body:await result.text()});
+    });
     await ctx.route(external, route => route.fulfill({ status:302, headers:{ Location:callback(route.request().url()) }, body:'' }));
     // Intercept the external step in the same redirect chain as native/begin.
     // Carry the service's real browser-binding cookie through to its callback.
@@ -58,6 +66,36 @@ const { hashPassword } = require(path.join(service, 'auth.cjs'));
     await button(fresh,'Unlock documents').click(); await library(fresh);
     await fresh.getByText(project.title,{exact:true}).first().waitFor();
     assert.deepEqual(store.document(user.id,project.id).sealed,sealed);
+    await button(fresh,'Connect Google Drive').click(); await button(fresh,'Move to Google Drive').click();
+    await button(fresh,'Use WRAITER Cloud').waitFor();
+    await fresh.waitForFunction(()=>!Array.from(document.querySelectorAll('button')).some(el=>el.textContent==='Move to Google Drive'));
+    assert.equal(store.list(user.id).documents.length,0);
+    assert.ok([...files.drive.values()].some(file=>!file.trashed && !file.content.includes(project.title)));
+    await button(fresh,'Use WRAITER Cloud').click(); await button(fresh,'Move to WRAITER Cloud').click();
+    await fresh.waitForFunction(()=>!Array.from(document.querySelectorAll('button')).some(el=>el.textContent==='Move to WRAITER Cloud'));
+    assert.equal(store.list(user.id).documents.length,1);
+    await button(fresh,'Connect GitHub repository').click();
+    const storagePanel=fresh.getByRole('region',{name:'Document storage'});
+    try { await storagePanel.getByRole('combobox').selectOption('24'); }
+    catch (error) { throw new Error(error.message+'\n'+await storagePanel.innerText()); }
+    await button(fresh,'Use this repository').click();await button(fresh,'Move to GitHub').waitFor();
+    assert.equal(store.list(user.id).documents.length,1);
+    await button(fresh,'Move to GitHub').click();await button(fresh,'Move to GitHub').waitFor({state:'detached'});
+    assert.equal(store.list(user.id).documents.length,0);assert.equal(files.paths.size,1);
+    await button(fresh,'Use WRAITER Cloud').click();await button(fresh,'Move to WRAITER Cloud').click();
+    await button(fresh,'Move to WRAITER Cloud').waitFor({state:'detached'});assert.equal(store.list(user.id).documents.length,1);
+    const deviceUser=store.createUser('trusted-ui@example.test',store.user(email).password_hash);store.verify(deviceUser.id);
+    const device=await tab();await device.goto(origin);
+    await device.getByLabel('Email address').fill(deviceUser.email);await device.getByLabel('Password',{exact:true}).fill(password);
+    await button(device,'Sign in').click();await button(device,'Trust this device and get recovery key').click();
+    const recovery=await device.getByLabel('Recovery key',{exact:true}).inputValue();
+    assert.equal(store.vault(deviceUser.id).vault,null);
+    await button(device,'I saved my recovery key').click();await library(device);
+    await device.reload();await library(device);
+    const another=await tab();await another.goto(origin);
+    await another.getByLabel('Email address').fill(deviceUser.email);await another.getByLabel('Password',{exact:true}).fill(password);
+    await button(another,'Sign in').click();await button(another,'Use recovery key').click();
+    await another.getByLabel('Saved recovery key',{exact:true}).fill(recovery);await button(another,'Unlock documents').click();await library(another);
     const plain = await tab(); await plain.goto(origin); await button(plain,'Sign in with Facebook').click();
     await plain.getByLabel('Email address').fill('reader-facebook@example.test');
     await button(plain,'Email me a code').click(); await plain.getByLabel('Confirmation code').waitFor();
@@ -86,23 +124,33 @@ const { hashPassword } = require(path.join(service, 'auth.cjs'));
       const env = {...process.env,WRAITER_USER_DATA:profile}; delete env.ELECTRON_RUN_AS_NODE;
       app = await _electron.launch({ executablePath:path.resolve(env.WRAITER_EXECUTABLE), args:[], env, timeout:60000 });
       assert.equal(await app.evaluate(({app}) => app.isPackaged),true);
-      await app.evaluate(({app},base) => {
+      driveServer=require('node:http').createServer(async(req,res)=>{
+        try {
+          const chunks=[];for await (const chunk of req)chunks.push(chunk);
+          const bytes=Buffer.concat(chunks), type=req.headers['content-type'] || '';
+          const result=await files.network('https://www.googleapis.com'+req.url,{method:req.method,
+            headers:{Authorization:req.headers.authorization,'Content-Type':type},body:type.startsWith('multipart/') ? new Blob([bytes]) : bytes.toString()});
+          res.writeHead(result.status,{'Content-Type':'application/json'});res.end(Buffer.from(await result.arrayBuffer()));
+        } catch {res.writeHead(500);res.end();}
+      });
+      await new Promise(resolve=>driveServer.listen(0,'127.0.0.1',resolve));
+      await app.evaluate(({app},{base,drive}) => {
         const clientPath = process.getBuiltinModule('node:path').join(app.getAppPath(),'electron/cloud-client.cjs');
         const require = process.getBuiltinModule('node:module').createRequire(clientPath);
         const {CloudClient,CLOUD_ORIGIN} = require(clientPath), original = CloudClient.prototype.request;
         CloudClient.prototype.request = function (...args) {
-          this.fetch = (url, init) => fetch(base + url.slice(CLOUD_ORIGIN.length),init);
+          this.fetch = (url, init) => fetch(url.startsWith('https://www.googleapis.com/') ? drive + new URL(url).pathname + new URL(url).search : base + url.slice(CLOUD_ORIGIN.length),init);
           this.openExternal = async url => { globalThis.__socialBrowserUrl = base + url.slice(CLOUD_ORIGIN.length); globalThis.__socialBrowserOpened?.(globalThis.__socialBrowserUrl); };
           return original.apply(this,args);
         };
-      },origin);
+      },{base:origin,drive:'http://127.0.0.1:'+driveServer.address().port});
       const editor = await app.firstWindow(); editor.setDefaultTimeout(20000);
       await button(editor,'Cloud library').click(); const dialog = editor.getByRole('dialog',{name:'WRAITER cloud library'});
       const browserTab = await tab();
-      async function desktopSignIn(name) {
+      async function desktopSignIn(name,storage=false) {
         await app.evaluate(() => { globalThis.__socialBrowserUrl = null; });
-        await button(dialog,'Sign in with ' + name).click();
-        await button(dialog,'Cancel sign-in').waitFor();
+        await (storage ? dialog.getByRole('button',{name:/^(Connect|Reconnect) Google Drive$/}) : button(dialog,'Sign in with '+name)).click();
+        if (!storage) await button(dialog,'Cancel sign-in').waitFor();
         const destination = await app.evaluate(() => globalThis.__socialBrowserUrl || new Promise((resolve,reject) => {
           const timeout = setTimeout(() => reject(new Error('Desktop browser did not open.')),10000);
           globalThis.__socialBrowserOpened = url => { clearTimeout(timeout); resolve(url); };
@@ -116,6 +164,15 @@ const { hashPassword } = require(path.join(service, 'auth.cjs'));
       assert.equal((await editor.evaluate(() => window.wraiter.cloudStatus())).vault.unlocked,false);
       await dialog.getByLabel('Document passphrase',{exact:true}).fill(passphrase); await button(dialog,'Unlock documents').click();
       await dialog.getByText(project.title,{exact:true}).waitFor();
+      await desktopSignIn('Google',true);
+      await button(dialog,'Move to Google Drive').click();
+      await button(dialog,'Use WRAITER Cloud').waitFor();
+      await button(dialog,'Move to Google Drive').waitFor({state:'detached'});
+      assert.equal(store.list(user.id).documents.length,0);
+      assert.deepEqual((await editor.evaluate(()=>window.wraiter.cloudList())).documents.map(d=>[d.title,d.provider]),[[project.title,'google']]);
+      await button(dialog,'Use WRAITER Cloud').click();await button(dialog,'Move to WRAITER Cloud').click();
+      await button(dialog,'Move to WRAITER Cloud').waitFor({state:'detached'});
+      assert.equal(store.list(user.id).documents.length,1);
       await button(dialog,'Sign out').click(); await desktopSignIn('Facebook');
       await button(dialog,'Upload / update current manuscript').waitFor();
       const status = await editor.evaluate(() => window.wraiter.cloudStatus());
@@ -130,9 +187,10 @@ const { hashPassword } = require(path.join(service, 'auth.cjs'));
     await cleanup.getByRole('checkbox',{name:/confirm permanent deletion/}).check();
     await button(cleanup,'Delete my account and data').click(); await button(cleanup,'Sign in').waitFor();
     assert.equal(store.user('reader-facebook@example.test'),undefined);
-    assert.deepEqual(errors,[]); console.log('Social sign-in passed for existing private and opted-out libraries' + (app ? ' on web and packaged desktop.' : ' on web.'));
+    assert.deepEqual(errors,[]); console.log('Social sign-in, trusted-device setup and personal storage passed' + (app ? ' on web and packaged desktop.' : ' on web.'));
   } finally {
     await app?.evaluate(({app}) => app.exit(0)).catch(() => {}); await app?.close().catch(() => {});
+    if(driveServer)await new Promise(resolve=>driveServer.close(resolve));
     await browser.close(); await new Promise(resolve => server.close(resolve)); await fs.rm(directory,{recursive:true,force:true,maxRetries:5,retryDelay:200});
   }
 })().catch(err => { console.error(err); process.exitCode = 1; });

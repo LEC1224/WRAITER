@@ -7,7 +7,7 @@ export default function SocialComplete() {
     const result = await request('/api/social/finish', { method: 'POST', body: { code: proof } });
     if (result.desktop || result.intent === 'signin') { setDone(result.desktop ? 'Return to the desktop app' : 'Open WRAITER'); setFlow({ next: result.next, desktop: result.desktop }); location.replace(result.next); return; }
     if (typeof BroadcastChannel === 'function') { const channel = new BroadcastChannel('wraiter-signin-methods'); channel.postMessage('refresh'); channel.close(); }
-    setDone(result.intent === 'link' ? 'Sign-in method connected' : 'Sign-in confirmed'); window.close();
+    setDone(result.intent === 'storage' ? 'Storage provider connected' : result.intent === 'link' ? 'Sign-in method connected' : 'Sign-in confirmed'); window.close();
   }
   useEffect(() => {
     async function load() {

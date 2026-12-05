@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import { BookOpen, Cloud, Download, FileText, LoaderCircle, Plus, RefreshCw, Search, Settings2, Trash2, Upload } from 'lucide-react';
+import DocumentStorage, {storageNames} from '../DocumentStorage.jsx';
 import { download, filename, formatBytes } from './api.js';
 
-function DocumentCard({ item, busy, onOpen, onRename, onDownload, onRemove }) {
+function DocumentCard({ item, busy, preferred, onMove, onOpen, onRename, onDownload, onRemove }) {
   const readOnly = item.unreadable || item.legacy;
   const date = new Date(item.updatedAt).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
   return <article className="web-doc-card">
@@ -12,11 +13,12 @@ function DocumentCard({ item, busy, onOpen, onRename, onDownload, onRemove }) {
       <p>
         {item.legacy && <span className="web-unreadable">Earlier unencrypted copy. Download or delete it, or retry encryption.<br/></span>}
         {item.unreadable && <span className="web-unreadable">Download the encrypted record or delete it. Other documents are unaffected.<br/></span>}
-        {date} · {formatBytes(item.bytes || 0)}
+        {date} · {formatBytes(item.bytes || 0)} · {storageNames[item.provider || 'wraiter']}
       </p>
       <span className="web-doc-continue">Continue writing <span>→</span></span>
     </button>
     <div className="web-doc-actions">
+      {onMove && preferred && preferred!==(item.provider || 'wraiter') && <button disabled={busy || item.unreadable} onClick={()=>onMove(item,preferred)}>Move to {storageNames[preferred]}</button>}
       <button onClick={() => onRename(item)} disabled={busy || readOnly}>Rename</button>
       <button onClick={() => onDownload(item)} disabled={busy}
         title={item.unreadable ? 'Download encrypted record' : 'Download WRAITER document'}
@@ -56,8 +58,9 @@ function RecoveryDrafts({ records, onDiscard, onRecoverEarlier }) {
   </section>;
 }
 
-export default function DocumentLibrary({ unencrypted, onRecoverEarlier, listing, recoveries, query, onQuery, busy, notice, exportProgress, onCancelExport,
+export default function DocumentLibrary({ storageActions, onMove, unencrypted, onRecoverEarlier, listing, recoveries, query, onQuery, busy, notice, exportProgress, onCancelExport,
   onCreate, onImport, onRefresh, onExport, onOpen, onRename, onDownload, onRemove, onRetryEncryption, onDiscard }) {
+  const [preferred,setPreferred]=useState('');
   const documents = listing?.documents || [];
   const term = query.toLocaleLowerCase();
   const visible = term ? documents.filter(item => item.title.toLocaleLowerCase().includes(term)) : documents;
@@ -67,6 +70,7 @@ export default function DocumentLibrary({ unencrypted, onRecoverEarlier, listing
       <div><h1>Document library</h1><p>{unencrypted ? 'Cloud encryption is off.' : 'Documents are decrypted on this device.'}</p></div>
       <button className="web-submit" disabled={busy} onClick={onCreate}><Plus size={18}/>New document</button>
     </div>
+    {storageActions && <DocumentStorage actions={storageActions} onChange={setPreferred}/>}
     {notice && <div className="web-message success" role="status">{notice}</div>}
     <div className="web-library-tools">
       <label className="web-search"><Search size={18}/>
@@ -85,7 +89,7 @@ export default function DocumentLibrary({ unencrypted, onRecoverEarlier, listing
         <div className="web-section-heading"><h2>Documents <span>{documents.length}</span></h2><span>LAST EDITED</span></div>
         {busy && <div className="web-working" role="status"><LoaderCircle className="spin" size={17}/>Working…</div>}
         {visible.length ? <div className="web-doc-grid">
-          {visible.map(item => <DocumentCard key={item.id} item={item} busy={busy} onOpen={onOpen} onRename={onRename} onDownload={onDownload} onRemove={onRemove}/>)}
+          {visible.map(item => <DocumentCard key={item.id} item={item} preferred={preferred} onMove={onMove} busy={busy} onOpen={onOpen} onRename={onRename} onDownload={onDownload} onRemove={onRemove}/>)}
         </div> : <div className="web-empty">
           <BookOpen size={40}/><h3>{query ? 'No documents match your search.' : 'No documents'}</h3>
           <p>{query ? 'Try another title.' : 'Create or import a document.'}</p>
@@ -100,7 +104,7 @@ export default function DocumentLibrary({ unencrypted, onRecoverEarlier, listing
       </section>
       <aside className="web-library-aside">
         <div className="web-storage-card">
-          <Cloud size={22}/><h3>Cloud storage</h3><p>{unencrypted ? 'Your cloud documents are stored unencrypted on LEC1224’s server.' : 'Encrypted documents, titles and editing history count toward your storage limit.'}</p>
+          <Cloud size={22}/><h3>Included WRAITER storage</h3><p>This allowance covers documents kept on LEC1224’s server.</p>
           <div className="web-quota-track"><span style={{ width: `${Math.min(100, used / quota * 100)}%` }}/></div>
           <div className="web-quota-label"><strong>{formatBytes(used)}</strong><span>of {formatBytes(quota)}</span></div>
           <small>Includes documents, conversations, references and saved checkpoints.</small>

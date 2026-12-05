@@ -84,7 +84,7 @@ async function checkStorageChoice({ dialog, store, origin, passwordHash, marker 
     await dialog.getByText('Document access',{exact:true}).click();
     await dialog.getByRole('button',{name:'Turn off cloud encryption…'}).click();
     await dialog.getByRole('button',{name:'Store my cloud documents unencrypted'}).click();
-    await dialog.getByText('Your cloud documents are stored unencrypted on LEC1224’s server.',{exact:true}).waitFor();
+    await dialog.getByText('Your cloud documents are stored unencrypted in their chosen location.',{exact:true}).waitFor();
     const restored=store.document(account.id,row.id);
     assert.equal(restored.unencrypted,true); assert.deepEqual(restored.project,saved.project); assert.deepEqual(restored.journal,saved.journal);
     await page.reload(); await page.getByRole('heading',{name:'Document library',exact:true}).waitFor();

@@ -37,7 +37,7 @@ async function providerFixture() {
         const claims = { sub: f.subject, email: f.email, email_verified: true, nonce: f.params.get('nonce'),
           iss: 'https://accounts.google.com', aud: body.get('client_id'), ...f.claims };
         const id_token = await new SignJWT(claims).setProtectedHeader({ alg: 'RS256', kid: 'sample' }).setIssuedAt().setExpirationTime(f.expiry || '5m').sign(f.badSignature ? wrongKey.privateKey : key.privateKey);
-        return Response.json({ id_token });
+        return Response.json({ id_token, access_token:randomUUID(), scope:f.params.get('scope'), expires_in:3600 });
       }
       const token = randomUUID(); tokens.set(token, f); return Response.json({ access_token: token });
     }

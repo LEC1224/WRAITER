@@ -10,7 +10,7 @@ const collision = () => new CloudError(409, 'This email already has a WRAITER ac
 function requireRecent(user) {
   if (!(user.authenticated_at > Date.now() - lifetime)) throw new CloudError(403, 'Confirm your sign-in under Sign-in methods and try again.', 'RECENT_AUTH_REQUIRED');
 }
-function socialLogin({ env, network, store, secure, session, issueSession, body, json, limited, sendMail, passwordWork }) {
+function socialLogin({ env, network, store, secure, session, issueSession, body, json, limited, sendMail, passwordWork, storage }) {
   const service = providers(env, network);
   const pending = new Map();
   const cookieName = secure ? '__Host-wraiter-social' : 'wraiter-social';
@@ -55,7 +55,7 @@ function socialLogin({ env, network, store, secure, session, issueSession, body,
     Object.assign(flow, { type: 'browser', stage: 'provider', state: auth.token(), verifier: auth.token(), nonce: auth.token() });
     remember(key, flow);
     response.appendHeader('Set-Cookie', cookieName + '=' + key + '; Path=/; HttpOnly; SameSite=Lax; Max-Age=600' + (secure ? '; Secure' : ''));
-    return service.authorize(service.config(flow.provider, site), flow);
+    return service.authorize(service.config(flow.provider, site, flow.intent), flow);
   }
   function nativeReturn(flow, params) {
     const url = new URL('http://127.0.0.1:' + flow.native.port + '/wraiter-callback');
@@ -71,6 +71,11 @@ function socialLogin({ env, network, store, secure, session, issueSession, body,
   }
   function complete(f, request, response, device) {
     const actor = verifyActor(f, request), i = f.identity;
+    if (f.intent === 'storage') {
+      storage.authorize(actor,f.provider,i,f.storageGrant);
+      delete f.storageGrant;
+      return {ok:true};
+    }
     return store.transaction(() => {
       let id = owner(i);
       if (f.intent === 'signin') {
@@ -123,7 +128,7 @@ function socialLogin({ env, network, store, secure, session, issueSession, body,
     if (post && (route === 'start' || route === 'native/start')) {
       limited('social-start:' + ip, 60, lifetime);
       const input = await body(request, 4096), { provider, intent = 'signin' } = input;
-      if (!service.config(provider, site) || !['signin','link','reauth'].includes(intent)) throw new CloudError(400, 'Choose an available sign-in method.');
+      if (!service.config(provider, site, intent) || !['signin','link','reauth','storage'].includes(intent)) throw new CloudError(400, 'Choose an available sign-in method.');
       const actor = intent === 'signin' ? optionalSession(request) : session(request);
       if (intent === 'link') requireRecent(actor.user);
       const f = { origin: site.origin, provider, intent, actor: actor?.hash || null, next: input.admin === true ? '/?next=admin' : typeof input.document === 'string' && /^[A-Za-z0-9_-]{1,200}$/.test(input.document) ? '/?document=' + input.document : '/' };
@@ -152,7 +157,7 @@ function socialLogin({ env, network, store, secure, session, issueSession, body,
       try {
         const code = url.searchParams.get('code');
         if (url.searchParams.has('error') || !code || code.length > 8192) throw new CloudError(400, 'Provider sign-in was cancelled or declined.');
-        f.identity = await service.identify(service.config(f.provider, site), f, code);
+        f.identity = await service.identify(service.config(f.provider, site, f.intent), f, code);
         lookup(key, 'browser', site);
         if (!f.native) verifyActor(f, request);
         f.stage = nextStage(f, !site.alternate || emailConfigured);
@@ -199,6 +204,7 @@ function socialLogin({ env, network, store, secure, session, issueSession, body,
     throw new CloudError(400, 'This sign-in cannot continue. Start again in WRAITER.');
   }
   const timer = setInterval(prune, 60000); timer.unref();
+  handle.service = service;
   handle.close = () => { clearInterval(timer); pending.clear(); };
   return handle;
 }
