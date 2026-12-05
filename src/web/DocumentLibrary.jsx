@@ -70,7 +70,6 @@ export default function DocumentLibrary({ storageActions, onMove, unencrypted, o
       <div><h1>Document library</h1><p>{unencrypted ? 'Cloud encryption is off.' : 'Documents are decrypted on this device.'}</p></div>
       <button className="web-submit" disabled={busy} onClick={onCreate}><Plus size={18}/>New document</button>
     </div>
-    {storageActions && <DocumentStorage actions={storageActions} onChange={setPreferred}/>}
     {notice && <div className="web-message success" role="status">{notice}</div>}
     <div className="web-library-tools">
       <label className="web-search"><Search size={18}/>
@@ -108,6 +107,7 @@ export default function DocumentLibrary({ storageActions, onMove, unencrypted, o
           <div className="web-quota-track"><span style={{ width: `${Math.min(100, used / quota * 100)}%` }}/></div>
           <div className="web-quota-label"><strong>{formatBytes(used)}</strong><span>of {formatBytes(quota)}</span></div>
           <small>Includes documents, conversations, references and saved checkpoints.</small>
+          {storageActions && <DocumentStorage actions={storageActions} onChange={setPreferred}/>}
         </div>
         <div className="web-ai-note"><Settings2 size={18}/><div>
           <strong>AI connection</strong><p>Connect your own cloud provider in the editor’s Settings → Connections. Writing works without AI.</p>

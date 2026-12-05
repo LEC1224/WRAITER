@@ -1,5 +1,5 @@
 .document-storage { display: grid; gap: .55rem; margin-block: 1rem; text-align: left; }
-.document-storage h3, .document-storage p { margin: 0; }
+.document-storage p { margin: 0; }
 .document-storage p, .document-storage small { line-height: 1.45; }
 .document-storage-row { display: flex; align-items: center; flex-wrap: wrap; gap: .6rem; padding: .6rem 0; border-top: 1px solid var(--border, #87878755); }
 .document-storage-row > div { flex: 1 1 9rem; }
@@ -9,4 +9,9 @@
 .storage-repositories { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; }
 .storage-repositories label { display: grid; gap: .35rem; min-width: 0; }
 .storage-repositories select { max-width: 100%; color: inherit; background: var(--surface, Canvas); }
-.web-library > .document-storage { max-width: 48rem; }
+.storage-disclosure { min-width: 0; text-align: left; }
+.storage-disclosure > summary { cursor: pointer; font-weight: 600; padding-block: .5rem; }
+.storage-disclosure > summary:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.web-storage-card .storage-disclosure { margin-top: 1rem; border-top: 1px solid var(--line); padding-top: .25rem; font-size: 12px; }
+.web-storage-card .document-storage { color: var(--text); margin: .25rem 0 0; overflow-wrap: anywhere; }
+.web-storage-card .document-storage button, .web-storage-card .storage-repositories label { max-width: 100%; white-space: normal; }

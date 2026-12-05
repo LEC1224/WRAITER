@@ -66,33 +66,38 @@ export default function DocumentStorage({actions,onChange}) {
     await choose(row.provider);
   }
   const rows=state ? [...state.providers].sort((a,b)=>Number(b.provider===state.signedInWith)-Number(a.provider===state.signedInWith)).concat({provider:'wraiter',available:true,connected:true}) : [];
-  return <section className="document-storage" aria-label="Document storage">
-    <h3>Document storage</h3>
-    <p>Choose where new manuscripts are saved. Files in your Google Drive or GitHub repository use your own storage.</p>
-    {!state && !error && <p role="status">Loading storage options…</p>}
-    {rows.map(row=>{
-      const id=row.provider, Icon=icons[id], selected=id===state.preferred;
-      const detail=id==='google' ? (state.signedInWith==='google' ? 'Signed in with Google · WRAITER folder in your Drive' : 'WRAITER folder in your Drive') : id==='github' ? row.location?.name || 'A private repository you choose' : '250 MB included';
-      return <div key={id} className="document-storage-row"><Icon size={18} aria-hidden="true"/><div><strong>{storageNames[id]}</strong><small>{detail}</small>
-        {selected && <small className="storage-current">Default for new documents</small>}</div>
-        {!row.available ? <small>Unavailable on this site</small> : (!selected || !row.connected) ?
-          <button type="button" className="secondary-button" disabled={busy || !!pending} onClick={()=>run(()=>connect(row))}>
-            {row.connected ? 'Use' : row.location ? 'Reconnect' : 'Connect'} {id==='github' ? 'GitHub repository' : storageNames[id]}
-          </button> : id==='github' && <button type="button" className="secondary-button" disabled={busy || !!pending} onClick={()=>run(()=>choose(id,true))}>Change repository</button>}
-        {row.connected && id!=='wraiter' && <button type="button" className="text-button" disabled={busy || !!pending} onClick={()=>run(async()=>{await actions.manage('disconnect',{provider:id});await refresh();})}>Disconnect {storageNames[id]} storage on this device</button>}
-        {row.needsCleanup && !row.connected && <small>Reconnect to remove superseded files from this provider.</small>}
-      </div>;
-    })}
-    {pending && <p role="status">Finish connecting {storageNames[pending]} in your browser. <button type="button" className="text-button" onClick={()=>setPending('')}>Cancel</button></p>}
-    {repos && <div className="storage-repositories">
-      {repos.length ? <><label>GitHub repository<select value={chosen} onChange={event=>setChosen(event.target.value)}>{repos.map(repo=><option key={repo.repo} value={repo.repo}>{repo.name}</option>)}</select></label>
-        <button type="button" className="primary-button" disabled={busy || !chosen} onClick={()=>run(()=>select('github',repos.find(r=>String(r.repo)===chosen)))}>Use this repository</button></> :
-        <p>Give WRAITER access to a private repository on GitHub, then refresh this list.</p>}
-      <button type="button" className="text-button" onClick={()=>actions.openInstall(state.providers.find(p=>p.provider==='github').install)}>Choose repositories on GitHub</button>
-      <button type="button" className="text-button" disabled={busy} onClick={()=>run(()=>choose('github',true))}>Refresh repositories</button>
-      <button type="button" className="text-button" onClick={()=>setRepos(null)}>Cancel</button>
-    </div>}
-    {busy && <p role="status">Connecting storage…</p>}
-    {error && <p className="vault-error" role="alert">{error} <button type="button" className="text-button" onClick={()=>run(refresh)}>Refresh</button></p>}
-  </section>;
+  const destination = state?.preferred;
+  return <details className="storage-disclosure">
+    <summary>{destination && destination !== 'wraiter'
+      ? `Manage ${storageNames[destination]} storage`
+      : 'Save to GitHub or Google Drive'}</summary>
+    <section className="document-storage" aria-label="Document storage">
+      <p>Choose where new manuscripts are saved. Files in your Google Drive or GitHub repository use your own storage.</p>
+      {!state && !error && <p role="status">Loading storage options…</p>}
+      {rows.map(row=>{
+        const id=row.provider, Icon=icons[id], selected=id===state.preferred;
+        const detail=id==='google' ? (state.signedInWith==='google' ? 'Signed in with Google · WRAITER folder in your Drive' : 'WRAITER folder in your Drive') : id==='github' ? row.location?.name || 'A private repository you choose' : '250 MB included';
+        return <div key={id} className="document-storage-row"><Icon size={18} aria-hidden="true"/><div><strong>{storageNames[id]}</strong><small>{detail}</small>
+          {selected && <small className="storage-current">Default for new documents</small>}</div>
+          {!row.available ? <small>Unavailable on this site</small> : (!selected || !row.connected) ?
+            <button type="button" className="secondary-button" disabled={busy || !!pending} onClick={()=>run(()=>connect(row))}>
+              {row.connected ? 'Use' : row.location ? 'Reconnect' : 'Connect'} {id==='github' ? 'GitHub repository' : storageNames[id]}
+            </button> : id==='github' && <button type="button" className="secondary-button" disabled={busy || !!pending} onClick={()=>run(()=>choose(id,true))}>Change repository</button>}
+          {row.connected && id!=='wraiter' && <button type="button" className="text-button" disabled={busy || !!pending} onClick={()=>run(async()=>{await actions.manage('disconnect',{provider:id});await refresh();})}>Disconnect {storageNames[id]} storage on this device</button>}
+          {row.needsCleanup && !row.connected && <small>Reconnect to remove superseded files from this provider.</small>}
+        </div>;
+      })}
+      {pending && <p role="status">Finish connecting {storageNames[pending]} in your browser. <button type="button" className="text-button" onClick={()=>setPending('')}>Cancel</button></p>}
+      {repos && <div className="storage-repositories">
+        {repos.length ? <><label>GitHub repository<select value={chosen} onChange={event=>setChosen(event.target.value)}>{repos.map(repo=><option key={repo.repo} value={repo.repo}>{repo.name}</option>)}</select></label>
+          <button type="button" className="primary-button" disabled={busy || !chosen} onClick={()=>run(()=>select('github',repos.find(r=>String(r.repo)===chosen)))}>Use this repository</button></> :
+          <p>Give WRAITER access to a private repository on GitHub, then refresh this list.</p>}
+        <button type="button" className="text-button" onClick={()=>actions.openInstall(state.providers.find(p=>p.provider==='github').install)}>Choose repositories on GitHub</button>
+        <button type="button" className="text-button" disabled={busy} onClick={()=>run(()=>choose('github',true))}>Refresh repositories</button>
+        <button type="button" className="text-button" onClick={()=>setRepos(null)}>Cancel</button>
+      </div>}
+      {busy && <p role="status">Connecting storage…</p>}
+      {error && <p className="vault-error" role="alert">{error} <button type="button" className="text-button" onClick={()=>run(refresh)}>Refresh</button></p>}
+    </section>
+  </details>;
 }
