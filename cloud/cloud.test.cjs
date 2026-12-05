@@ -59,6 +59,18 @@ test('encrypted documents enforce ownership, revisions and quotas including the 
   assert.equal((await s.write(project,{create:false,baseRevision:2})).status,404);
   assert.equal((await s.request('/api/documents/'+project.id,'DELETE',{baseRevision:2})).status,404);
 });
+test('the included 250 MB limit preserves existing over-limit manuscripts and permits shrinking them', async t => {
+  const s = await setup(t);
+  const signed = await s.account('quota-change@example.test');
+  assert.equal(signed.body.quotaBytes, 250_000_000);
+  const draft = { ...makeProject(), notes: 'a'.repeat(4000) };
+  assert.equal((await s.write(draft)).status, 201);
+  s.store.quota = 500;
+  assert.equal((await s.request('/api/documents/' + draft.id)).status, 200);
+  assert.equal((await s.write({ ...draft, notes: draft.notes + 'longer' }, { create: false, baseRevision: 1 })).body.code, 'QUOTA_EXCEEDED');
+  assert.equal((await s.write({ ...draft, notes: '' }, { create: false, baseRevision: 1 })).status, 200);
+  assert.equal((await s.request('/api/documents/' + draft.id, 'DELETE', { baseRevision: 2 })).status, 200);
+});
 test('library listing projects only encrypted metadata out of SQLite, without transferring payloads into Node',async t=>{
   const s=await setup(t);await s.account('metadata-only@example.com');
   const project={...makeProject(),notes:'SYNTHETIC-LARGE-PRIVATE-PAYLOAD'.repeat(32768)};
@@ -229,8 +241,8 @@ test('failed password changes preserve the old password, vault and sessions, inc
   assert.equal(s.store.userById(f.userId).password_hash,originalHash);assert.deepEqual((await s.request('/api/vault')).body,originalVault);
   assert.equal((await s.request('/api/auth/me')).status,200);assert.equal(s.store.db.prepare('SELECT count(*) AS n FROM sessions').get().n,1);
   const oldQuota=s.store.quota;s.store.quota=(await s.request('/api/auth/me')).body.usedBytes-1;
-  try{assert.equal((await s.request('/api/account/password','POST',input)).body.code,'QUOTA_EXCEEDED');}finally{s.store.quota=oldQuota;}
-  assert.equal(s.store.userById(f.userId).password_hash,originalHash);assert.deepEqual((await s.request('/api/vault')).body,originalVault);
+  try{assert.equal((await s.request('/api/account/password','POST',input)).status,200);}finally{s.store.quota=oldQuota;}
+  assert.notEqual(s.store.userById(f.userId).password_hash,originalHash);
 });
 test('a concurrent vault rewrap prevents a stale password change after asynchronous password work',async t=>{
   const s=await setup(t),f=await accountVaultFixture(s,'password-vault-race@example.com'),auth=require('./auth.cjs'),originalCheck=auth.checkPassword;

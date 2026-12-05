@@ -41,7 +41,7 @@ Sources:
    client ID and subject (`sub`) to the document owner's internal account record.
    The internal ID remains a database relationship, not a separate password login.
    Email addresses and display names are not ownership keys.
-5. Each linked account retains its server-hosted library, settings, 1 GB quota,
+5. Each linked account retains its server-hosted library, settings, 250 MB quota,
    revision checks and local backup. Raw identity tokens are discarded after
    validation unless a documented integration requirement calls for retention.
 6. Existing WRAITER accounts can be linked only after proving control of both
@@ -79,7 +79,7 @@ Application form: https://openai.com/form/sign-in-with-chatgpt-interest/
   WRAITER is an independently developed writing application already distributed
   through the Microsoft Store, with a Windows desktop client and a mobile
   friendly browser version. Writers store private manuscripts and account
-  settings on our own server, with a 1 GB quota per user. We would like to offer
+  settings on our own server, with a 250 MB quota per user. We would like to offer
   ChatGPT sign-in as the primary account identity and let each eligible user
   explicitly authorize their own ChatGPT plan for writing suggestions,
   proofreading, rewrites and a manuscript assistant. Usage would remain tied to

@@ -6,7 +6,7 @@ const { canonicalBase64Length } = require('./base64.mjs');
 
 const { storedRow } = require('./plain-storage.cjs');
 
-const QUOTA = 1_000_000_000;
+const QUOTA = 250_000_000;
 const MAX_PAYLOAD_BYTES = 64 * 1024 * 1024 + 16;
 const MAX_METADATA_BYTES = 64 * 1024;
 const libraryTitle = 'CASE WHEN sealed IS NULL THEN title END';
@@ -80,6 +80,9 @@ class Store {
   publicUser(user) { return { id: user.id, email: user.email, verified: Boolean(user.verified), createdAt: user.created_at, ...(user.password_hash === 'social-only' && { passwordless: true }) }; }
   createUser(email, passwordHash) { const user = { id: randomUUID(), email, password_hash: passwordHash, created_at: new Date().toISOString() }; this.db.prepare('INSERT INTO users(id,email,password_hash,created_at) VALUES(?,?,?,?)').run(user.id, email, passwordHash, user.created_at); return this.userById(user.id); }
   used(userId) { return this.db.prepare('SELECT COALESCE(SUM(bytes),0) AS used FROM documents WHERE user_id=?').get(userId).used + (this.db.prepare('SELECT bytes FROM vaults WHERE user_id=?').get(userId)?.bytes || 0) + Buffer.byteLength(this.userById(userId)?.settings || '{}') + this.db.prepare('SELECT COALESCE(SUM(length(vault)),0) AS bytes FROM previous_private_vaults WHERE user_id=?').get(userId).bytes; }
+  checkGrowth(userId, added) {
+    if (added > 0 && this.used(userId) + added > this.quota) throw new CloudError(413, 'Your included WRAITER storage is full. Download or remove manuscripts to free space.', 'QUOTA_EXCEEDED');
+  }
   account(user) { return { user: this.publicUser(user), settings: JSON.parse(user.settings), usedBytes: this.used(user.id), quotaBytes: this.quota }; }
   limited(key, maximum, milliseconds) { const now = Date.now(); return this.transaction(() => { const prior = this.db.prepare('SELECT * FROM limits WHERE key=?').get(key); if (prior && prior.expires > now && prior.count >= maximum) return true; this.db.prepare('INSERT INTO limits VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET count=excluded.count,expires=excluded.expires').run(key, prior?.expires > now ? prior.count + 1 : 1, prior?.expires > now ? prior.expires : now + milliseconds); return false; }); }
   createToken(userId, kind, hash, expires) { this.db.prepare('DELETE FROM tokens WHERE user_id=? AND kind=?').run(userId, kind); this.db.prepare('INSERT INTO tokens VALUES(?,?,?,?)').run(hash, userId, kind, expires); }
@@ -116,7 +119,7 @@ class Store {
       if (prior?.version === 4) throw new CloudError(409,'Use the cloud encryption setting to convert this library.','STORAGE_CONFLICT');
       if (prior?.version === 3 && (vault.version !== 3 || JSON.stringify(vault.keyCheck) !== JSON.stringify(prior.keyCheck))) throw new CloudError(409,'This library already uses a private document key. Update WRAITER and unlock the existing vault.','VAULT_CONFLICT');
       if (vault.version === 3 && prior?.recovery && JSON.stringify(vault.recovery) !== JSON.stringify(prior.recovery)) throw new CloudError(409,'Keep the existing recovery key when updating this vault.','VAULT_CONFLICT');
-      if (this.used(userId) - (existing?.bytes || 0) + bytes > this.quota) throw new CloudError(413,'Your 1 GB cloud storage is full. Download or remove documents to make space.','QUOTA_EXCEEDED');
+      this.checkGrowth(userId, bytes - (existing?.bytes || 0));
       this.db.prepare('INSERT INTO vaults(user_id,vault,revision,bytes,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET vault=excluded.vault,revision=excluded.revision,bytes=excluded.bytes,updated_at=excluded.updated_at').run(userId,json,(existing?.revision || 0)+1,bytes,new Date().toISOString());
       return this.vault(userId);
   }
@@ -169,14 +172,14 @@ class Store {
       if (create && existing) throw new CloudError(409, 'This document already exists. Save as a new copy or reopen the cloud version.', 'REVISION_CONFLICT');
       if (!create && !existing) throw new CloudError(404, 'Document not found.');
       if (existing && input.baseRevision !== existing.revision) throw new CloudError(409, 'This document changed in another tab or device. Your local copy is preserved. Open the latest version or save a separate copy.', 'REVISION_CONFLICT');
-      if (this.used(userId) - (existing?.bytes || 0) + bytes > this.quota) throw new CloudError(413, 'Your 1 GB cloud storage is full. Download or remove documents to make space.', 'QUOTA_EXCEEDED');
+      this.checkGrowth(userId, bytes - (existing?.bytes || 0));
       const revision = (existing?.revision || 0) + 1, updatedAt = new Date().toISOString();
       this.db.prepare('INSERT INTO documents(id,user_id,title,project,journal,revision,bytes,updated_at,sealed,receipt) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id,id) DO UPDATE SET title=excluded.title,project=excluded.project,journal=excluded.journal,revision=excluded.revision,bytes=excluded.bytes,updated_at=excluded.updated_at,sealed=excluded.sealed,receipt=excluded.receipt').run(id,userId,row.title,row.project,row.journal,revision,bytes,updatedAt,row.sealed,row.receipt);
       return { id,revision,bytes,updatedAt,usedBytes:this.used(userId),quotaBytes:this.quota };
     });
   }
   remove(userId,id,revision) { return this.transaction(() => { const existing = this.document(userId,id); if (revision !== existing.revision) throw new CloudError(409,'Document changed before deletion. Refresh your library.', 'REVISION_CONFLICT'); this.db.prepare('DELETE FROM documents WHERE user_id=? AND id=?').run(userId,id); return { deleted:true }; }); }
-  settings(userId, value) { const clean = withoutSecrets(value); if (!clean || typeof clean !== 'object' || Array.isArray(clean)) throw new CloudError(400,'Invalid settings.'); const json = JSON.stringify(clean); if (Buffer.byteLength(json) > 256 * 1024) throw new CloudError(413,'Settings are too large.'); this.transaction(() => { const old = this.userById(userId); if (this.used(userId) - Buffer.byteLength(old.settings) + Buffer.byteLength(json) > this.quota) throw new CloudError(413,'Your cloud storage is full.', 'QUOTA_EXCEEDED'); this.db.prepare('UPDATE users SET settings=? WHERE id=?').run(json,userId); }); return clean; }
+  settings(userId, value) { const clean = withoutSecrets(value); if (!clean || typeof clean !== 'object' || Array.isArray(clean)) throw new CloudError(400,'Invalid settings.'); const json = JSON.stringify(clean); if (Buffer.byteLength(json) > 256 * 1024) throw new CloudError(413,'Settings are too large.'); this.transaction(() => { const old = this.userById(userId); this.checkGrowth(userId, Buffer.byteLength(json) - Buffer.byteLength(old.settings)); this.db.prepare('UPDATE users SET settings=? WHERE id=?').run(json,userId); }); return clean; }
   removeAccount(userId) { this.db.prepare('DELETE FROM users WHERE id=?').run(userId); }
   cleanup() { const now = Date.now(); for (const table of ['sessions','tokens','limits']) this.db.prepare(`DELETE FROM ${table} WHERE expires<?`).run(now); }
   close() { this.db.close(); }

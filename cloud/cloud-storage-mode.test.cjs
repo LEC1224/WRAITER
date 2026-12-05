@@ -96,6 +96,8 @@ test('partial, malformed, over-quota and concurrent conversions preserve the ori
   await stage(owner,job,'b',original); await assert.rejects(finish(job),e=>e.status===409);
   assert.equal(store.list(user).documents.filter(d=>d.encrypted).length,2);
   await stage(owner,job,'b',output.key);
+  const larger = { ...contents, project: { ...contents.project, notes: 'x'.repeat(8000) } };
+  await owner.request('/api/storage-changes/'+job+'/documents/b',{method:'PUT',body:{baseRevision:1,sealed:await sealDocument(output.key,user,'b',larger)}});
   const quota=store.quota; store.quota=1; await assert.rejects(finish(job),e=>e.status===413); store.quota=quota;
   await other.request('/api/documents/b',{method:'PUT',body:{baseRevision:1,sealed:await sealDocument(original,user,'b',contents)}});
   await assert.rejects(finish(job),e=>e.status===409);

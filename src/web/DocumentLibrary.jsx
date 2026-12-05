@@ -61,7 +61,7 @@ export default function DocumentLibrary({ unencrypted, onRecoverEarlier, listing
   const documents = listing?.documents || [];
   const term = query.toLocaleLowerCase();
   const visible = term ? documents.filter(item => item.title.toLocaleLowerCase().includes(term)) : documents;
-  const used = listing?.usedBytes || 0, quota = listing?.quotaBytes || 1e9;
+  const used = listing?.usedBytes || 0, quota = listing?.quotaBytes ?? 250_000_000;
   return <main className="web-library">
     <div className="web-library-heading">
       <div><h1>Document library</h1><p>{unencrypted ? 'Cloud encryption is off.' : 'Documents are decrypted on this device.'}</p></div>

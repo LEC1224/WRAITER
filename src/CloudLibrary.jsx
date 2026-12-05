@@ -4,7 +4,7 @@ import { Cloud, Download, Upload, RefreshCw } from 'lucide-react';
 import { SocialButtons, SignInMethods } from './SocialSignIn.jsx';
 import VaultControls from './VaultControls.jsx';
 
-const size = bytes => `${((bytes || 0) / 1024 / 1024).toFixed(1)} MB`;
+const size = bytes => `${Number(((bytes || 0) / 1_000_000).toFixed(1))} MB`;
 export default function CloudLibrary({ Modal, onClose, project, onOpen, onUpload }) {
   const api = window.wraiter;
   const [status, setStatus] = useState(null), [library, setLibrary] = useState(null), [email, setEmail] = useState(''), [password, setPassword] = useState('');
@@ -30,7 +30,7 @@ export default function CloudLibrary({ Modal, onClose, project, onOpen, onUpload
       <button className="primary-button" disabled={busy}>Sign in</button>
       <SocialButtons actions={social} disabled={busy} onSignedIn={refresh}/>
     </form> : <>
-      <div className="cloud-account-row"><div><Cloud size={18} /><strong>{status.user?.email}</strong><small>{size(library?.usedBytes ?? status.usedBytes)} of 1 GB used</small></div><button className="secondary-button" disabled={busy} onClick={() => perform(refresh)}><RefreshCw size={14} />Refresh</button><button className="secondary-button" disabled={busy} onClick={() => perform(signOut)}>Sign out</button></div>
+      <div className="cloud-account-row"><div><Cloud size={18} /><strong>{status.user?.email}</strong><small>{size(library?.usedBytes ?? status.usedBytes)} of {size(library?.quotaBytes ?? status.quotaBytes ?? 250_000_000)} used</small></div><button className="secondary-button" disabled={busy} onClick={() => perform(refresh)}><RefreshCw size={14} />Refresh</button><button className="secondary-button" disabled={busy} onClick={() => perform(signOut)}>Sign out</button></div>
       <SignInMethods actions={social}/>
       {!status.vault?.unlocked ? <VaultControls key={status.user.id + ':' + status.vault.revision} version={status.vault.version} hasRecovery={status.vault.canUseRecoveryKey} unlocked={false} actions={actions} onDone={refresh}/> : <>
         <details className="cloud-vault-settings"><summary>Document access</summary>

@@ -49,7 +49,7 @@ function storageChanges(store) {
     if (!part || part.revision !== baseRevision) throw conflict();
     const json = JSON.stringify(validateSealed(sealed)), bytes = Buffer.byteLength(json);
     const used = db.prepare('SELECT COALESCE(SUM(bytes),0) AS n FROM storage_parts WHERE job=?').get(id).n;
-    if (used - part.bytes + bytes > store.quota * 2 + 4096) throw new CloudError(413,'This conversion exceeds the cloud storage limit.');
+    if (used - part.bytes + bytes > Math.max(store.quota, store.used(owner)) * 2 + 4096) throw new CloudError(413,'This conversion exceeds the cloud storage limit.');
     if (db.prepare('SELECT COALESCE(SUM(bytes),0) AS n FROM storage_parts').get().n - part.bytes + bytes > 4_000_000_000) throw new CloudError(429,'Cloud conversion storage is busy. Try again shortly.');
     db.prepare('UPDATE storage_parts SET sealed=?,bytes=? WHERE job=? AND doc=?').run(json,bytes,id,doc);
     db.prepare('UPDATE storage_jobs SET expires=? WHERE id=?').run(Date.now()+lifetime,id);
@@ -57,7 +57,7 @@ function storageChanges(store) {
   }
   function commit(owner, session, id, input) {
     return store.transaction(() => {
-      const job = find(owner,session,id), previous = store.vault(owner);
+      const job = find(owner,session,id), previous = store.vault(owner), priorUsage = store.used(owner);
       let vault;
       if (job.target === 'unencrypted' && plainVault(input.vault)) vault = input.vault;
       if (job.target === 'encrypted' && input.vault?.version === 3) vault = validateVault(input.vault);
@@ -77,7 +77,7 @@ function storageChanges(store) {
       db.prepare(`INSERT INTO vaults(user_id,vault,revision,bytes,updated_at,storage_id) VALUES(?,?,?,?,?,?)
         ON CONFLICT(user_id) DO UPDATE SET vault=excluded.vault,revision=excluded.revision,bytes=excluded.bytes,updated_at=excluded.updated_at,storage_id=excluded.storage_id`)
         .run(owner,json,job.revision+1,Buffer.byteLength(json),new Date().toISOString(),id);
-      if (store.used(owner) > store.quota) throw new CloudError(413,'Your cloud storage is full. Free space and try again.','QUOTA_EXCEEDED');
+      if (store.used(owner) > Math.max(priorUsage, store.quota)) throw new CloudError(413,'Your cloud storage is full. Free space and try again.','QUOTA_EXCEEDED');
       discard(id);
       return store.vault(owner);
     });

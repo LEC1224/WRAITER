@@ -12,7 +12,7 @@ Save important manuscripts as named files in a folder you control. Those files r
 
 ## Optional cloud account and documents
 
-The browser beta at [wraiter.lecani.se](https://wraiter.lecani.se) and the desktop Cloud library share one WRAITER account. The publisher's server stores your email address, account settings, cloud documents in your chosen storage format and a salted password hash if you set a WRAITER password. Passwords are never stored as plaintext. Each account has a 1 GB quota, measured using the encrypted stored data. The desktop's uploads and updates are explicit; opening a cloud document makes a local copy rather than continuously synchronizing a desktop file.
+The browser beta at [wraiter.lecani.se](https://wraiter.lecani.se) and the desktop Cloud library share one WRAITER account. The publisher's server stores your email address, account settings, cloud documents in your chosen storage format and a salted password hash if you set a WRAITER password. Passwords are never stored as plaintext. Each account has a 250 MB quota, measured using the encrypted stored data. The desktop's uploads and updates are explicit; opening a cloud document makes a local copy rather than continuously synchronizing a desktop file.
 
 If you choose Google, Facebook or GitHub to sign in, that provider sees the WRAITER authorization request. WRAITER stores the connected provider and its account identifier. Provider passwords stay with the provider. WRAITER uses provider tokens during sign-in and discards them. Document contents, passphrases and keys stay outside this exchange. Disconnect a provider under **Sign-in methods**. Deleting your WRAITER account removes all its connections from the active database.
 
