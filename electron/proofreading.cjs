@@ -163,6 +163,15 @@ function parseProofreadResult(raw, input, { inlineLevel } = {}) {
     const issue = inlineLevel && Number.isInteger(value.issue) && value.issue >= 1 && value.issue <= 48 ? value.issue : undefined;
     const finding = { passageId: passage.id, ...edit, end: edit.start + edit.original.length, severity, category, reason, order: passage.order,
       ...(issue !== undefined && { issue }) };
+    if (inlineLevel && typeof value.context === 'string' && value.context.length > value.original.length && value.context.length <= passage.text.length) {
+      const inside = uniqueOffset(value.context, value.original), from = start - inside, to = from + value.context.length;
+      // Only a verbatim quote at this occurrence can support the hint. Store
+      // its bounds relative to the target so they follow edits elsewhere.
+      if (inside >= 0 && from >= 0 && from <= finding.start && to >= finding.end && passage.text.startsWith(value.context, from)) {
+        finding.evidenceStart = from - finding.start;
+        finding.evidenceEnd = to - finding.start;
+      }
+    }
     if (!inlineLevel || acceptsInlineFinding(inlineLevel, finding, passage.text)) candidates.push(finding);
   }
   const rank = { definite: 0, likely: 1, optional: 2 };

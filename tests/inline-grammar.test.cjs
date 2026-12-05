@@ -145,6 +145,18 @@ test('a unique verbatim quote identifies a repeated error even with an incorrect
   ];
   const result = await runInlineProofread({ async generateStructured() { return JSON.stringify({ findings }); } }, {}, '', input);
   assert.deepEqual(result.findings.map(finding => finding.start), [text.indexOf('form'), text.lastIndexOf('form')]);
+  assert.deepEqual(result.findings.map(finding => finding.evidenceEnd), ['form here'.length, 'form there'.length]);
+});
+
+test('only verbatim evidence at the reported grammar error can support keeping it while drafting', async () => {
+  const passages = [{ id: 'a', text: 'Her boots was wet.' }, { id: 'b', text: 'His shoes was dry.' }];
+  const findings = passages.map(({ id, text }) => ({
+    passageId: id, start: text.indexOf('was'), original: 'was', replacement: 'were',
+    severity: 'definite', category: 'agreement-tense', context: 'Her boots was'
+  }));
+  const result = await runInlineProofread({ generateStructured: async () => JSON.stringify({ findings }) }, {}, '', { ...request(), passages });
+  assert.deepEqual(result.findings.map(finding => [finding.passageId, finding.evidenceStart, finding.evidenceEnd]),
+    [['a', -'Her boots '.length, 'was'.length], ['b', undefined, undefined]]);
 });
 
 test('guided local checks request findings directly and size the output window for the batch', async () => {
@@ -172,7 +184,7 @@ test('issue numbers identify alternatives within each passage and missing metada
     start: passages.find(p => p.id === passageId).text.indexOf(original) }));
   const result = await runInlineProofread({ generateStructured: async () => JSON.stringify({ findings: candidates }) }, {}, '', { ...request(), passages });
   assert.deepEqual(result.findings.map(item => item.related), [
-    [{ offset: 8, original: 'went' }], [{ offset: -8, original: 'did' }], [], [], undefined
+    [{ offset: 8, original: 'went', replacement: 'go' }], [{ offset: -8, original: 'did', replacement: '' }], [], [], undefined
   ]);
 });
 

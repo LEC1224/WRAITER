@@ -48,12 +48,14 @@ test('AI hints validate UTF-16 ranges, exact originals, overlap and grammar conf
   assert.equal(result.length, 1); assert.equal(result[0].from, 17); assert.equal(result[0].to, 22);
 });
 
-test('AI decorations do not alter manuscript and clear when their sentence punctuation changes', () => {
+test('AI decorations preserve the manuscript and follow the target while the writer punctuates its sentence', () => {
   let state = stateFor([paragraph('She walkd home.')]);
   const hints = inlineGrammarFindings({ findings: [finding()] }, inlineGrammarPassage(state)), before = state.doc.toJSON();
   state = state.apply(state.tr.setMeta(aiGrammarKey, hints));
   assert.deepEqual(state.doc.toJSON(), before); assert.equal(aiGrammarKey.getState(state).decorations.find().length, 1);
   state = state.apply(state.tr.insertText('!', 16));
+  assert.equal(aiGrammarKey.getState(state).hints[0].id, hints[0].id);
+  state = state.apply(state.tr.insertText('walked', hints[0].from, hints[0].to));
   assert.equal(aiGrammarKey.getState(state).hints.length, 0);
   assert.throws(() => aiGrammarTransaction(state, hints[0]), /changed/);
 });
@@ -193,7 +195,7 @@ test('editing another paragraph preserves hints and moving their positions retai
   state = state.apply(aiGrammarTransaction(state, next)); assert.match(state.doc.textContent, /She walked home/);
 });
 
-test('another sentence can change while a hint stays, but its own subject or word boundary invalidates it', () => {
+test('incoming results can survive another sentence changing but require their original grammatical context', () => {
   const original = publishFinding(stateFor([paragraph('She walkd home. The sun shone.')]));
   const other = original.state.tr.insertText('bright ', 25);
   assert.equal(mapGrammarHint(original.hint, other), original.hint);
@@ -203,6 +205,84 @@ test('another sentence can change while a hint stays, but its own subject or wor
   const moved = publishFinding(stateFor([paragraph('The sun shone. She walkd home.')]));
   const next = mapGrammarHint(moved.hint, moved.state.tr.insertText('bright ', 5));
   assert.equal(next.from, moved.hint.from + 7); assert.equal(next.context.text, 'She walkd home.');
+});
+
+test('continuing an unfinished sentence retains its detected error through typing, backspace, and a paragraph break', () => {
+  const found = publishFinding(stateFor([paragraph('They was outside')]), 0, 'was', 'were', 'agreement-tense');
+  let state = found.state;
+  for (const suffix of [' in', ' the rain', '.', ' More writing']) {
+    state = state.apply(state.tr.insertText(suffix, state.doc.content.size - 1));
+    const [kept] = aiGrammarKey.getState(state).hints;
+    assert.equal(kept.id, found.hint.id);
+    assert.equal(kept.needsConfirmation, false);
+  }
+  const end = state.doc.content.size - 1;
+  state = state.apply(state.tr.delete(end - ' More writing'.length, end));
+  state = state.apply(state.tr.split(state.doc.content.size - 1));
+  const [kept] = aiGrammarKey.getState(state).hints;
+  state = state.apply(aiGrammarTransaction(state, kept));
+  assert.equal(state.doc.firstChild.textContent, 'They were outside in the rain.');
+});
+
+test('typing on either side keeps a live contextual hint actionable until the edited sentence is checked', () => {
+  const { state: checked, hint } = publishFinding(stateFor([paragraph('Their boots was wet.')]), 0, 'was', 'were', 'agreement-tense');
+  const typing = checked.tr.insertText('still ', hint.from);
+  assert.equal(mapGrammarHint(hint, typing), null, 'A late reply cannot add a new finding based on the old wording');
+  let state = checked.apply(typing);
+  let [kept] = aiGrammarKey.getState(state).hints;
+  assert.equal(kept.id, hint.id); assert.equal(kept.from, hint.from + 6); assert.equal(kept.needsConfirmation, true);
+  state = state.apply(state.tr.insertText(' soaking', kept.to));
+  [kept] = aiGrammarKey.getState(state).hints;
+  assert.equal(kept.id, hint.id);
+  state = state.apply(aiGrammarTransaction(state, kept));
+  assert.equal(state.doc.textContent, 'Their boots still were soaking wet.');
+  assert.deepEqual(aiGrammarKey.getState(state).hints, []);
+});
+
+test('drafting on either side of the supporting quote keeps the confirmed error at its own occurrence', () => {
+  let state = stateFor([paragraph('By morning her boots was wet, and his coat was wet too.')]);
+  const passage = inlineGrammarPassage(state), start = passage.text.indexOf('was');
+  const [hint] = inlineGrammarFindings({ findings: [{ ...finding('was', 'were'), start, end: start + 3,
+    category: 'agreement-tense', evidenceStart: -'her boots '.length, evidenceEnd: 3 }] }, passage);
+  state = state.apply(state.tr.setMeta(aiGrammarKey, [hint]));
+  state = state.apply(state.tr.insertText('early ', 1 + passage.text.indexOf('morning')));
+  const [shifted] = aiGrammarKey.getState(state).hints;
+  assert.equal(shifted.id, hint.id);
+  assert.equal(shifted.needsConfirmation, false);
+  state = state.apply(state.tr.insertText(' still', shifted.to));
+  const [kept] = aiGrammarKey.getState(state).hints;
+  assert.equal(kept.id, hint.id);
+  assert.equal(kept.needsConfirmation, false);
+  assert.equal(state.apply(aiGrammarTransaction(state, kept)).doc.textContent, 'By early morning her boots were still wet, and his coat was wet too.');
+});
+
+test('typing a suggested prefix or suffix by hand immediately retires the finding, including a late reply', () => {
+  for (const [line, original, replacement, category, added, side] of [
+    ['On Tues we leave.', 'Tues', 'Tues.', 'spelling', '.', 'to'],
+    ['Despite having suspected a trick.', 'having suspected', 'Ben having suspected', 'grammar', 'Ben ', 'from']
+  ]) {
+    const { state, hint } = publishFinding(stateFor([paragraph(line)]), 0, original, replacement, category);
+    const typing = state.tr.insertText(added, hint[side]);
+    assert.deepEqual(aiGrammarKey.getState(state.apply(typing)).hints, []);
+    assert.equal(mapGrammarHint(hint, typing), null);
+  }
+  const end = publishFinding(stateFor([paragraph('She walked home')]), 0, 'home', 'home.', 'punctuation');
+  const continued = end.state.apply(end.state.tr.insertText(' slowly', end.hint.to));
+  assert.deepEqual(aiGrammarKey.getState(continued).hints, [], 'Continuing moves the sentence end past the suggested period');
+});
+
+test('typing a correction at a linked word boundary clears both alternatives and preserves an independent hint', async () => {
+  let state = stateFor([paragraph("Let's eat Grandma on the night.")]);
+  const [p] = inlineGrammarPassages(state);
+  const findings = [['eat', 'eat,', 1], ['Grandma', 'with Grandma', 1], ['on', 'in', 2]].map(([original, replacement, issue]) => ({
+    passageId: p.id, start: p.text.indexOf(original), original, replacement, issue, category: 'grammar', severity: 'definite'
+  }));
+  const result = await inline.runInlineProofread({ generateStructured: async () => JSON.stringify({ findings }) }, {}, '',
+    { id: 'check-1', projectId: 'test', scope: 'selection', language: 'en-US', passages: [p] });
+  const hints = inlineGrammarFindings(result, p);
+  state = state.apply(state.tr.setMeta(aiGrammarKey, hints));
+  state = state.apply(state.tr.insertText(',', hints[0].to));
+  assert.deepEqual(aiGrammarKey.getState(state).hints.map(hint => hint.id), [hints[2].id]);
 });
 
 test('consecutive AI corrections keep the other underlines actionable at their new positions', () => {
@@ -285,7 +365,7 @@ test('spelling follows the complete word as the same sentence changes, including
   assert.equal(mapGrammarHint(contextual.hint, contextual.state.tr.insertText('likes', 5, 9)), null, 'Real-word mix-ups still depend on their sentence');
 });
 
-test('new complete sentences can be appended without hiding an earlier hint; extending its sentence invalidates it', () => {
+test('an incoming finding for an older sentence is accepted only when its supporting sentence is unchanged', () => {
   const complete = publishFinding(stateFor([paragraph('She walkd home.')]));
   assert.equal(mapGrammarHint(complete.hint, complete.state.tr.insertText(' The sun shone.', 16)), complete.hint);
   assert.equal(mapGrammarHint(complete.hint, complete.state.tr.insertText('!', 16)), null);

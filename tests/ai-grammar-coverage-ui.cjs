@@ -41,7 +41,8 @@ const paragraph = text => ({ type: 'paragraph', content: [{ type: 'text', text }
       [...p.text.matchAll(/\b(walkd|lmap|distsant|(?<=(?:boots|doors|windows) )was|(?<=lamps )is|Tues(?!\.)|Noon)\b|,,/g)]
       .filter(match => match[0] !== 'Noon' || !p.text.includes('lit, but')).map(match => ({
         passageId: p.id, start: match.index, end: match.index + match[0].length, original: match[0], replacement: corrections[match[0]][0],
-        category: corrections[match[0]][1], severity: 'definite', reason: 'Check “' + match[0] + '”.'
+        category: corrections[match[0]][1], severity: 'definite', reason: 'Check “' + match[0] + '”.',
+        ...(match[0] === 'was' && p.text.includes('Her boots was') && { context: 'Her boots was' })
       })));
     const reply = () => { if (!res.destroyed) res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ findings }) } }] })); };
     if (gated) held.push(reply); else reply();
@@ -112,6 +113,40 @@ const paragraph = text => ({ type: 'paragraph', content: [{ type: 'text', text }
     assert.equal(await word.getAttribute('data-ai-grammar-id'), retainedId, 'An omitted but still valid spelling hint stays actionable');
     assert.equal(await agreement.getAttribute('data-ai-grammar-id'), agreementId, 'An omitted hint on an unchanged sentence stays actionable');
     await editor.locator('p').filter({ hasText: 'Her boots was wet.' }).screenshot({ path: path.join(output, 'ai-spelling-and-grammar-waves.png') });
+    gated = true;
+    await editor.evaluate((el, id) => {
+      const ed = el.editor;
+      ed.commands.focus();
+      ed.state.doc.descendants((node, pos) => {
+        const phrase = 'Her boots was';
+        if (node.isTextblock && node.textContent.includes(phrase))
+          ed.commands.setTextSelection(pos + 1 + node.textContent.indexOf(phrase) + phrase.length);
+      });
+      el.lostAgreement = false;
+      el.watchAgreement = () => { if (!el.querySelector('[data-ai-grammar-id="' + id + '"]')) el.lostAgreement = true; };
+      ed.on('transaction', el.watchAgreement);
+    }, agreementId);
+    await page.keyboard.type(' still');
+    await page.keyboard.press('Backspace');
+    await page.keyboard.type('l');
+    await waitFor(() => held.length > 0, 'a recheck while continuing the sentence');
+    await editor.evaluate(el => {
+      el.editor.state.doc.descendants((node, pos) => {
+        if (node.isTextblock && node.textContent.includes('wet.'))
+          el.editor.commands.setTextSelection(pos + 1 + node.textContent.indexOf('wet.') + 3);
+      });
+    });
+    await page.keyboard.type(' in the rain');
+    assert.deepEqual(await agreement.allTextContents(), ['was'], 'Continuing to type must keep the detected agreement error visible.');
+    await agreement.click();
+    const pendingReview = page.getByRole('dialog', { name: 'AI grammar suggestion' });
+    assert.equal(await pendingReview.locator('ins').innerText(), 'were');
+    await pendingReview.getByRole('button', { name: 'Close suggestion' }).click();
+    gated = false; while (held.length) held.shift()();
+    await waitFor(async () => requests.flat().some(p => p.text.includes('was still wet in the rain.')) &&
+      /finished/i.test(await page.locator('.ai-grammar-status').innerText()), 'the completed check of the extended sentence');
+    assert.equal(await agreement.getAttribute('data-ai-grammar-id'), agreementId, 'Omitting an unchanged error after continued writing must keep its underline.');
+    assert.equal(await editor.evaluate(el => { el.editor.off('transaction', el.watchAgreement); return el.lostAgreement; }), false);
     await editor.evaluate(el => {
       const ed = el.editor; let start;
       ed.state.doc.descendants((node, pos) => { if (node.isTextblock && node.textContent.includes('Her boots')) start = pos + 1 + node.textContent.indexOf('boots'); });
@@ -198,8 +233,8 @@ const paragraph = text => ({ type: 'paragraph', content: [{ type: 'text', text }
     await editor.evaluate(el => el.editor.commands.insertContentAt(el.editor.state.doc.content.size - 1, ' More walkd errors.'));
     await pause(900); assert.equal(requests.length, stopped, 'Opt-out stops automatic requests');
     assert.deepEqual(errors, []);
-    await fs.writeFile(path.join(output, 'ai-grammar-coverage-results.json'), JSON.stringify({ passed: true, packaged: !!process.env.WRAITER_EXECUTABLE, requests: requests.length, profile, checks: ['automatic multi-paragraph scan', 'late response survives unrelated sentence edit and position shifts', 'hints persist outside their sentence', 'subject edit invalidates stale hint', 'consecutive fixes while recheck is pending', 'occurrence-specific Ignore without a request', 'late and current responses reconcile with remaining underlines', 'inactive chapter coverage', 'unchanged manuscript/chapter cache', 'real multiline paste', 'progress', 'opt-out'] }, null, 2));
-    console.log('AI grammar coverage, consecutive Apply and Ignore with a delayed provider, stale responses, cache, paste and opt-out passed.');
+    await fs.writeFile(path.join(output, 'ai-grammar-coverage-results.json'), JSON.stringify({ passed: true, packaged: !!process.env.WRAITER_EXECUTABLE, requests: requests.length, profile, checks: ['automatic multi-paragraph scan', 'late response survives unrelated sentence edit and position shifts', 'hints persist through typing, backspace and a delayed recheck', 'subject edit invalidates stale hint', 'consecutive fixes while recheck is pending', 'occurrence-specific Ignore without a request', 'late and current responses reconcile with remaining underlines', 'inactive chapter coverage', 'unchanged manuscript/chapter cache', 'real multiline paste', 'progress', 'opt-out'] }, null, 2));
+    console.log('AI grammar hints stayed actionable while typing. Delayed rechecks, consecutive Apply and Ignore, cache, paste and opt-out passed.');
   } catch (error) {
     console.error('Coverage diagnostics:', { requests: requests.map(passages => passages.map(p => p.text.slice(0, 90))), status: await page?.locator('.ai-grammar-status').innerText().catch(() => ''), errors }); throw error;
   } finally {

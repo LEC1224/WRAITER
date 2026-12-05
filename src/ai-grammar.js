@@ -9,6 +9,7 @@ import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 import { diffChars } from 'diff';
 import { suggestText, trackModeKey, trackedReviewTransaction } from './tracked-editor.js';
 import { updateHintDecorations } from './grammar-decorations.js';
+import { grammarEditFamily } from './grammar-edit-family.js';
 import { acceptsInlineFinding, defaultInlineGrammarLevel, protectsInlineNames, unchangedAffixes } from './inline-grammar-levels.js';
 import { withoutAIGrammarIgnore } from '../electron/ai-grammar-ignore.mjs';
 
@@ -52,7 +53,7 @@ export const AIGrammar = Extension.create({
         // Resolving thousands of absolute positions separately walks the same
         // top-level siblings repeatedly. Index this transaction once.
         const blocks = !update && previous.hints.length >= 32 ? paragraphPositions(tr.doc) : null;
-        const hints = update ?? previous.hints.map(hint => mapGrammarHint(hint, tr, blocks)).filter(Boolean);
+        const hints = update ?? previous.hints.map(hint => mapGrammarHint(hint, tr, blocks, true)).filter(Boolean);
         return { hints, decorations: updateHintDecorations(tr, previous.decorations, previous.hints, hints, hintDecoration) };
       }
     }, props: { decorations: state => aiGrammarKey.getState(state).decorations } })];
@@ -306,6 +307,10 @@ function mapRelated(hint, tr, mappedStart, blocks) {
     if (from.deletedAcross || to.deletedAcross || to.pos - from.pos !== peer.original.length) return null;
     const context = grammarContext(tr.doc, from.pos, to.pos, blocks);
     if (!context || context.text.slice(from.pos - context.from, to.pos - context.from) !== peer.original) return null;
+    if (completedEdgeCorrection(peer, start, tr, from.pos, to.pos, blocks)) return null;
+    const previous = hint.context && start >= hint.context.from && start + peer.original.length <= hint.context.to
+      ? hint.context : grammarContext(tr.before, start, start + peer.original.length);
+    if (!previous || changedWordBoundaries(previous, start, start + peer.original.length, context, from.pos, to.pos)) return null;
     const offset = from.pos - mappedStart;
     if (offset !== peer.offset) {
       if (related === hint.related) related = related.slice();
@@ -315,8 +320,58 @@ function mapRelated(hint, tr, mappedStart, blocks) {
   return related;
 }
 
-// A result is attached to its original occurrence, never found again by text search.
-export function mapGrammarHint(hint, tr, blocks) {
+// A manual prefix or suffix can complete the suggestion without touching its
+// quote, e.g. typing the period after "Tues". Only inspect this occurrence.
+function containsEdgeCorrection(doc, from, to, replacement, blocks) {
+  const block = hintBlock(doc, from, to, blocks);
+  if (!block) return false;
+  const text = paragraphData(block.node).text;
+  return text.slice(Math.max(0, to - block.start - replacement.length), from - block.start + replacement.length).includes(replacement);
+}
+
+function completedEdgeCorrection({ original, replacement }, start, tr, from, to, blocks) {
+  return typeof replacement === 'string' && replacement.length > original.length && replacement.includes(original) &&
+    containsEdgeCorrection(tr.doc, from, to, replacement, blocks) &&
+    !containsEdgeCorrection(tr.before, start, start + original.length, replacement);
+}
+
+function changedWordBoundaries(before, start, end, next, from, to) {
+  return insideWord(before.text, start - before.from) !== insideWord(next.text, from - next.from) ||
+    insideWord(before.text, end - before.from) !== insideWord(next.text, to - next.from);
+}
+
+// Follow the supporting quote through edits on either side. Without one,
+// keep the words of the original sentence while the writer extends its end.
+function continuedContext(hint, context, next, mapping) {
+  const quoted = hint.evidenceStart !== undefined;
+  const includesLeftContext = quoted && hint.evidenceStart < 0;
+  const start = includesLeftContext ? hint.from + hint.evidenceStart : context.from;
+  const end = quoted ? hint.from + hint.evidenceEnd :
+    Math.max(hint.to, context.from + context.text.replace(/[\s.!?…。！？"'”’\])}]+$/u, '').length);
+  if (start < context.from || end > context.to || context.revisions) return null;
+  const from = mapping.map(start, 1), to = mapping.map(end, -1);
+  const left = from - next.from, right = to - next.from;
+  const text = context.text.slice(start - context.from, end - context.from);
+  if (left < 0 || (!includesLeftContext && left !== 0) || right > next.text.length ||
+      to - from !== text.length || next.text.slice(left, right) !== text ||
+      insideWord(next.text, left) || insideWord(next.text, right) ||
+      (next.revisions && JSON.parse(next.revisions).some(([revisionStart, revisionEnd]) => revisionStart < right && left < revisionEnd))) return null;
+  return from === context.from && to === context.to ? context : { from, to, text };
+}
+
+function changedAgreementSubject(hint, context, next, mapping) {
+  const offset = hint.from - context.from;
+  if (hint.category !== 'agreement-tense' && grammarEditFamily({ ...hint, from: offset, to: hint.to - context.from }, context.text) !== 'agreement') return false;
+  const word = /([\p{L}\p{M}’'-]+)[ \t]+$/u.exec(context.text.slice(0, offset));
+  if (!word) return false;
+  const start = context.from + word.index;
+  const from = mapping.map(start, 1) - next.from, to = mapping.map(start + word[1].length, -1) - next.from;
+  return from < 0 || next.text.slice(from, to) !== word[1] || insideWord(next.text, from) || insideWord(next.text, to);
+}
+
+// Visible hints can await confirmation in place. A late reply for an older
+// sentence must still establish its original context before adding a hint.
+export function mapGrammarHint(hint, tr, blocks, alreadyShown = false) {
   if (!hint || !tr.docChanged) return hint;
   const applied = tr.getMeta?.(appliedGrammarHint);
   if (applied && touchesGrammarIssue(hint, applied.ranges)) return null;
@@ -326,16 +381,23 @@ export function mapGrammarHint(hint, tr, blocks) {
   if (from.deletedAcross || to.deletedAcross || from.pos >= to.pos) return null;
   const next = grammarContext(tr.doc, from.pos, to.pos, blocks, context.word);
   if (!next || next.text.slice(from.pos - next.from, to.pos - next.from) !== hint.original) return null;
+  if (completedEdgeCorrection(hint, hint.from, tr, from.pos, to.pos, blocks)) return null;
   const related = mapRelated(hint, tr, from.pos, blocks);
   if (related === null) return null;
   const start = tr.mapping.mapResult(context.from, 1), end = tr.mapping.mapResult(context.to, -1);
   if (start.deletedAcross || end.deletedAcross || next.from !== start.pos || next.to !== end.pos || next.text !== context.text || next.revisions !== context.revisions) {
-    // A reviewed correction can change the sentence around another target.
-    // Keep that exact occurrence actionable until its new context is checked.
-    if (!applied || context.word ||
-        insideWord(context.text, hint.from - context.from) !== insideWord(next.text, from.pos - next.from) ||
-        insideWord(context.text, hint.to - context.from) !== insideWord(next.text, to.pos - next.from)) return null;
-    const checkedTogether = applied.issueCheck && applied.issueCheck === hint.issueCheck && (hint.related !== undefined || applied.ranges.length > 1);
+    if ((!applied && !alreadyShown) || context.word || changedWordBoundaries(context, hint.from, hint.to, next, from.pos, to.pos)) return null;
+    if (!applied) {
+      // A suggested full stop belongs at the sentence end. Continuing past
+      // that point must not offer to insert it in the middle of the new text.
+      if (hint.category === 'punctuation' && hint.to === context.to && to.pos < next.to &&
+          hint.replacement.startsWith(hint.original) && /^[.!?…。！？]+$/u.test(hint.replacement.slice(hint.original.length))) return null;
+      const continued = continuedContext(hint, context, next, tr.mapping);
+      if (continued) return hint.from === from.pos && hint.to === to.pos && continued === context && related === hint.related
+        ? hint : { ...hint, from: from.pos, to: to.pos, context: continued, related };
+      if (context.revisions !== next.revisions || changedAgreementSubject(hint, context, next, tr.mapping)) return null;
+    }
+    const checkedTogether = applied?.issueCheck && applied.issueCheck === hint.issueCheck && (hint.related !== undefined || applied.ranges.length > 1);
     return { ...hint, from: from.pos, to: to.pos, context: next, related, needsConfirmation: hint.needsConfirmation || !checkedTogether };
   }
   return from.pos === hint.from && to.pos === hint.to && next.from === context.from && next.to === context.to && related === hint.related
@@ -408,10 +470,14 @@ export function inlineGrammarFindings(result, passage, level = defaultInlineGram
       const start = item.start + peer.offset;
       return start >= 0 && (start >= item.end || start + peer.original.length <= item.start) && passage.text.startsWith(peer.original, start);
     }) ? item.related : undefined;
+    const context = word || contextInText(passage.text, sentences ??= sentenceRanges(passage.text), item.start, item.end, passage.from);
+    const hasEvidence = context && !word && Number.isInteger(item.evidenceStart) && item.evidenceStart <= 0 &&
+      Number.isInteger(item.evidenceEnd) && item.evidenceEnd >= item.original.length &&
+      passage.from + item.start + item.evidenceStart >= context.from && passage.from + item.start + item.evidenceEnd <= context.to;
     // A moved finding must not collide with a new finding at its old position.
     hints.push({ id: `ai-${++findingSequence}`, from: passage.from + item.start, to: passage.from + item.end,
       original: item.original, replacement: item.replacement, reason: typeof item.reason === 'string' ? item.reason.trim().slice(0, 800) : '', category: item.category, severity: item.severity,
-      context: word || contextInText(passage.text, sentences ??= sentenceRanges(passage.text), item.start, item.end, passage.from),
+      context, ...(hasEvidence && { evidenceStart: item.evidenceStart, evidenceEnd: item.evidenceEnd }),
       needsConfirmation: !!item.needsConfirmation, related, issueCheck: item.issueCheck });
   }
   return hints;

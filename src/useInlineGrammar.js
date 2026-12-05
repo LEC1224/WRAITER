@@ -7,7 +7,7 @@ import { defaultInlineGrammarLevel } from './inline-grammar-levels.js';
 const errorText = error => String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 const hintKey = h => JSON.stringify([h.from, h.to, h.original, h.replacement]);
 const sameRelated = (a, b) => a === b || (a && b && a.length === b.length &&
-  a.every((peer, i) => peer.offset === b[i].offset && peer.original === b[i].original));
+  a.every((peer, i) => peer.offset === b[i].offset && peer.original === b[i].original && peer.replacement === b[i].replacement));
 
 // Sample the writing pane when choosing a request. Scrolling during a slow
 // response changes the next batch without moving the caret or cancelling work.
@@ -76,6 +76,7 @@ export default function useInlineGrammar({ editor, api, prefs, projectId, chapte
         if (!retained) result.push(hint);
         else if (retained.reason === hint.reason && retained.category === hint.category && retained.severity === hint.severity &&
           retained.needsConfirmation === hint.needsConfirmation && retained.issueCheck === hint.issueCheck &&
+          retained.evidenceStart === hint.evidenceStart && retained.evidenceEnd === hint.evidenceEnd &&
           sameRelated(retained.related, hint.related)) result.push(retained);
         else result.push({ ...hint, id: retained.id });
       }
@@ -128,8 +129,8 @@ export default function useInlineGrammar({ editor, api, prefs, projectId, chapte
         if (hint.needsConfirmation && entry?.checked) continue;
         const start = hint.from - passage.from, end = hint.to - passage.from;
         if (entry?.findings.some(item => item.start < end && start < item.end)) continue;
-        const { original, replacement, category, severity, reason, needsConfirmation, related, issueCheck } = hint;
-        cacheFindings(key, [...(entry?.findings || []), { start, end, original, replacement, category, severity, reason, needsConfirmation, related, issueCheck }], !!entry?.checked);
+        const { original, replacement, category, severity, reason, needsConfirmation, related, issueCheck, evidenceStart, evidenceEnd } = hint;
+        cacheFindings(key, [...(entry?.findings || []), { start, end, original, replacement, category, severity, reason, needsConfirmation, related, issueCheck, evidenceStart, evidenceEnd }], !!entry?.checked);
       }
     }
     function refresh(all) {
