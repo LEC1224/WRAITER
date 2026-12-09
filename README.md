@@ -20,7 +20,7 @@ WRAITER 0.22.0 runs on Windows, macOS and Linux. Choose the download for your co
 
 On a Mac, open the disk image and drag WRAITER into Applications. The Mac builds use ad-hoc signatures and have no Apple notarization. Windows direct downloads are unsigned. The release includes SHA-256 checksums. On Ubuntu 24.04, use the Debian package if the system restricts the Chromium sandbox required by the AppImage. [Release notes and checksums](https://github.com/LEC1224/WRAITER/releases/tag/v0.22.0)
 
-You can also write in a browser. Use the same hostname when returning to your account. [WRAITER on nounderscores](https://wraiter.nounderscores.com) · [WRAITER on lecani](https://wraiter.lecani.se)
+You can also write in a browser. Use the same hostname when returning to your account. [WRAITER on lecani](https://wraiter.lecani.se)
 
 WRAITER is free under the MIT license. An eligible Codex or Claude Code account is separate, and AI requests use that provider's allowance or billing. Internet access is needed to connect those services. You can also write with AI turned off, or use a local AI model through the advanced settings.
 
